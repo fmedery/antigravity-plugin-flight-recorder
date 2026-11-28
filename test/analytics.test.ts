@@ -207,7 +207,7 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
   const unknownOnly = aggregateCosts(
     [
       {
-        model: "gemini-4-neon-high",
+        model: "custom-internal-model-v1",
         inputTokens: 20_000,
         cacheReadTokens: 50_000,
         outputTokens: 2_000
@@ -216,7 +216,7 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
     DEFAULT_PRICING_RULES
   );
   assert.equal(unknownOnly.estimatedCostUsd, null);
-  assert.deepEqual(unknownOnly.unpricedModels, ["gemini-4-neon-high"]);
+  assert.deepEqual(unknownOnly.unpricedModels, ["custom-internal-model-v1"]);
 
   const proOnly = aggregateCosts(
     [
@@ -229,20 +229,55 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
     ],
     DEFAULT_PRICING_RULES
   );
-  // 1.25 + 0.3125 + 10.0 = 11.5625
+  // 1.25 + 0.125 + 10.0 = 11.375
   assert.ok(proOnly.estimatedCostUsd !== null);
-  assert.ok(Math.abs(proOnly.estimatedCostUsd - 11.5625) < 1e-6);
+  assert.ok(Math.abs(proOnly.estimatedCostUsd - 11.375) < 1e-6);
   assert.deepEqual(proOnly.unpricedModels, []);
 
-  // Every built-in default pricing rule must carry explicit source attribution
-  for (const rule of DEFAULT_PRICING_RULES) {
-    assert.ok(
-      DEFAULT_PRICING_SOURCE_INFO[rule.id],
-      `Missing DEFAULT_PRICING_SOURCE_INFO for ${rule.id}`
+  // Verify official Google Gemini API & Anthropic Claude API built-in catalog rates
+  const expectedPer1MSum: Array<[string, number]> = [
+    ["gemini-4-neon-high", 3.0 + 0.15 + 15.0],
+    ["gemini-4-hydrogen-high", 1.5 + 0.075 + 7.5],
+    ["gemini-4-carbon-high", 2.0 + 0.1 + 10.0],
+    ["gemini-3.1-pro-high", 2.0 + 0.2 + 12.0],
+    ["gemini-3.8-flash-high", 0.75 + 0.075 + 3.75],
+    ["claude-opus-5-5-medium", 4.0 + 0.2 + 20.0],
+    ["claude-sonnet-5-5-high", 2.0 + 0.1 + 10.0]
+  ];
+  for (const [model, expectedUsd] of expectedPer1MSum) {
+    const res = aggregateCosts(
+      [
+        {
+          model,
+          inputTokens: 1_000_000,
+          cacheReadTokens: 1_000_000,
+          outputTokens: 1_000_000
+        }
+      ],
+      DEFAULT_PRICING_RULES
     );
+    assert.ok(res.estimatedCostUsd !== null, `Expected ${model} to be priced`);
+    assert.ok(
+      Math.abs(res.estimatedCostUsd - expectedUsd) < 1e-6,
+      `Expected ${model} total ${expectedUsd}, got ${res.estimatedCostUsd}`
+    );
+    assert.deepEqual(res.unpricedModels, []);
+  }
+
+  // Every built-in default pricing rule must carry explicit source attribution + URL
+  for (const rule of DEFAULT_PRICING_RULES) {
+    const info = DEFAULT_PRICING_SOURCE_INFO[rule.id];
+    assert.ok(info, `Missing DEFAULT_PRICING_SOURCE_INFO for ${rule.id}`);
+    assert.match(info.url, /^https:\/\//);
+    assert.ok(info.tier.length > 0);
+    assert.ok(info.verifiedDate.length > 0);
+
     const builtinSrc = describePricingRuleSource(rule);
     assert.equal(builtinSrc.kind, "builtin");
     assert.ok(builtinSrc.label.length > 0);
+    assert.equal(builtinSrc.url, info.url);
+    assert.equal(builtinSrc.tier, info.tier);
+    assert.equal(builtinSrc.verifiedDate, info.verifiedDate);
     assert.match(builtinSrc.detail, /Not live-fetched/i);
 
     const editedSrc = describePricingRuleSource({
@@ -251,11 +286,12 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
     });
     assert.equal(editedSrc.kind, "edited_default");
     assert.equal(editedSrc.label, "Custom (edited)");
+    assert.equal(editedSrc.url, undefined);
   }
   const customSrc = describePricingRuleSource({
     id: "custom-123",
-    pattern: "gemini-4-neon*",
-    label: "Gemini 4 Neon",
+    pattern: "orchestrator-carbon*",
+    label: "Orchestrator Carbon",
     inputPer1M: 0,
     cacheReadPer1M: 0,
     outputPer1M: 0,
@@ -2637,11 +2673,11 @@ test("aggregateCosts excludes unknown/auto placeholders from unpricedModels and 
   const mixed = aggregateCosts(
     [
       { model: "unknown", inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 },
-      { model: "gemini-4-neon-high", inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 }
+      { model: "custom-internal-model-v1", inputTokens: 1000, cacheReadTokens: 0, outputTokens: 100 }
     ],
     DEFAULT_PRICING_RULES
   );
-  assert.deepEqual(mixed.unpricedModels, ["gemini-4-neon-high"]);
+  assert.deepEqual(mixed.unpricedModels, ["custom-internal-model-v1"]);
 
   // Default retired patterns
   assert.equal(isModelRetired("gemini-2.5-pro", DEFAULT_PRICING_RULES), true);
@@ -2661,21 +2697,11 @@ test("aggregateCosts excludes unknown/auto placeholders from unpricedModels and 
       true
     );
 
-    const updated = [
-      ...initialRules.map((r) =>
-        r.id === "gemini-2.5-pro" ? { ...r, retired: false } : r
-      ),
-      {
-        id: "custom-neon",
-        pattern: "gemini-4-neon*",
-        label: "Gemini 4 Neon",
-        inputPer1M: 1.5,
-        cacheReadPer1M: 0.3,
-        outputPer1M: 10.0,
-        enabled: true,
-        retired: true
-      }
-    ];
+    const updated = initialRules.map((r) => {
+      if (r.id === "gemini-2.5-pro") return { ...r, retired: false };
+      if (r.id === "gemini-4-neon") return { ...r, retired: true };
+      return r;
+    });
     db.savePricingRules(updated);
 
     const reloaded = db.getPricingRules();
@@ -3179,42 +3205,42 @@ test("getRemainingUnpricedModels and addPricingRuleForModel update draft pricing
   const unpriced = [
     "unknown",
     "auto",
-    "claude-opus-5-5-medium",
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-alpha",
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ];
 
   assert.deepEqual(getRemainingUnpricedModels(unpriced, DEFAULT_PRICING_RULES), [
-    "claude-opus-5-5-medium",
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-alpha",
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ]);
 
   let seq = 0;
   const nextId = () => `custom-test-${++seq}`;
 
-  // Adds a new rule once and immediately hides it from remaining unpriced models
+  // Adds an unlisted model at $0 once and immediately hides it from remaining unpriced models
   const afterFirstAdd = addPricingRuleForModel(
     DEFAULT_PRICING_RULES,
-    "claude-opus-5-5-medium",
+    "custom-internal-alpha",
     nextId
   );
   assert.equal(afterFirstAdd.length, DEFAULT_PRICING_RULES.length + 1);
   const addedRule = afterFirstAdd[afterFirstAdd.length - 1];
   assert.equal(addedRule.id, "custom-test-1");
-  assert.equal(addedRule.pattern, "claude-opus-5-5-medium");
-  assert.equal(addedRule.label, "claude-opus-5-5-medium");
+  assert.equal(addedRule.pattern, "custom-internal-alpha");
+  assert.equal(addedRule.label, "custom-internal-alpha");
   assert.equal(addedRule.enabled, true);
   assert.equal(addedRule.inputPer1M, 0);
   assert.deepEqual(getRemainingUnpricedModels(unpriced, afterFirstAdd), [
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ]);
 
   // Repeated clicks / calls for the same model are idempotent
   const afterDuplicateAdd = addPricingRuleForModel(
     afterFirstAdd,
-    "claude-opus-5-5-medium",
+    "custom-internal-alpha",
     nextId
   );
   assert.equal(afterDuplicateAdd, afterFirstAdd);
@@ -3223,15 +3249,15 @@ test("getRemainingUnpricedModels and addPricingRuleForModel update draft pricing
   // Wildcard rule in draft removes all matching unpriced models and blocks duplicate adds
   const withWildcard = addPricingRuleForModel(
     afterFirstAdd,
-    "claude-opus-5-5-*",
+    "custom-internal-*",
     nextId
   );
   assert.deepEqual(getRemainingUnpricedModels(unpriced, withWildcard), [
-    "gemini-4-neon-high"
+    "orchestrator-carbon"
   ]);
   const afterCoveredAdd = addPricingRuleForModel(
     withWildcard,
-    "claude-opus-5-5-high",
+    "custom-internal-beta",
     nextId
   );
   assert.equal(afterCoveredAdd, withWildcard);
@@ -3241,31 +3267,54 @@ test("getRemainingUnpricedModels and addPricingRuleForModel update draft pricing
     r.id === "custom-test-1" ? { ...r, enabled: false } : r
   );
   assert.deepEqual(getRemainingUnpricedModels(unpriced, withDisabled), [
-    "claude-opus-5-5-medium",
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-alpha",
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ]);
 
   // Re-adding a model with an existing disabled exact-match rule re-enables it instead of duplicating
   const reenabled = addPricingRuleForModel(
     withDisabled,
-    "claude-opus-5-5-medium",
+    "custom-internal-alpha",
     nextId
   );
   assert.equal(reenabled.length, withDisabled.length);
   assert.equal(reenabled.find((r) => r.id === "custom-test-1")?.enabled, true);
   assert.deepEqual(getRemainingUnpricedModels(unpriced, reenabled), [
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ]);
 
   // Removing the rule restores it to remaining unpriced models
   const removed = reenabled.filter((r) => r.id !== "custom-test-1");
   assert.deepEqual(getRemainingUnpricedModels(unpriced, removed), [
-    "claude-opus-5-5-medium",
-    "claude-opus-5-5-high",
-    "gemini-4-neon-high"
+    "custom-internal-alpha",
+    "custom-internal-beta",
+    "orchestrator-carbon"
   ]);
+
+  // Adding a cataloged model missing from current rules restores its exact official rule & rates
+  const restoredOfficial = addPricingRuleForModel([], "claude-opus-5-5-medium", nextId);
+  assert.equal(restoredOfficial.length, 1);
+  assert.equal(restoredOfficial[0].id, "claude-opus-5-5");
+  assert.equal(restoredOfficial[0].pattern, "claude-opus-5-5*");
+  assert.equal(restoredOfficial[0].inputPer1M, 4.0);
+  assert.equal(restoredOfficial[0].cacheReadPer1M, 0.2);
+  assert.equal(restoredOfficial[0].outputPer1M, 20.0);
+
+  // If the official rule ID is present but disabled, adding a specific variant uses official rates with a fresh ID
+  const disabledOfficial = restoredOfficial.map((r) => ({ ...r, enabled: false }));
+  const filledCustom = addPricingRuleForModel(
+    disabledOfficial,
+    "claude-opus-5-5-medium",
+    nextId
+  );
+  assert.equal(filledCustom.length, 2);
+  assert.equal(filledCustom[1].id, "custom-test-3");
+  assert.equal(filledCustom[1].pattern, "claude-opus-5-5-medium");
+  assert.equal(filledCustom[1].inputPer1M, 4.0);
+  assert.equal(filledCustom[1].cacheReadPer1M, 0.2);
+  assert.equal(filledCustom[1].outputPer1M, 20.0);
 
   // Placeholders and blanks are ignored
   assert.equal(addPricingRuleForModel(removed, "unknown", nextId), removed);
@@ -3321,20 +3370,14 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     const noop = () => {};
     const noopAsync = async () => {};
 
-    // 1. Active custom rule + built-in retired rules: retired rules hidden by default
-    const activeRule = {
-      id: "custom-neon",
-      pattern: "gemini-4-neon-high",
-      label: "Gemini 4 Neon High",
-      inputPer1M: 1.5,
-      cacheReadPer1M: 0.3,
-      outputPer1M: 10.0,
-      enabled: true
-    };
+    const activeCount = DEFAULT_PRICING_RULES.filter((r) => !r.retired).length;
+    const retiredCount = DEFAULT_PRICING_RULES.filter((r) => Boolean(r.retired)).length;
+
+    // 1. Default catalog (active + retired rules): retired rules hidden by default, clickable official sources shown
     const withActiveHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
-        rules: [...DEFAULT_PRICING_RULES, activeRule],
-        unpricedModels: ["gemini-4-neon-high", "claude-opus-5-5-medium"],
+        rules: DEFAULT_PRICING_RULES,
+        unpricedModels: ["gemini-4-neon-high", "orchestrator-carbon"],
         saving: false,
         onClose: noop,
         onSave: noopAsync
@@ -3344,28 +3387,34 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.match(withActiveHtml, /class="pricing-table-toolbar"/);
     assert.match(withActiveHtml, /class="pricing-table-scroll"/);
     assert.match(withActiveHtml, /Filter rules by pattern or label/);
-    assert.match(withActiveHtml, /Show retired \(5\)/);
-    assert.match(withActiveHtml, /1 of 6 rules/);
-    assert.match(withActiveHtml, /value="gemini-4-neon-high"/);
+    assert.match(withActiveHtml, new RegExp(`Show retired \\(${retiredCount}\\)`));
+    assert.match(
+      withActiveHtml,
+      new RegExp(`${activeCount} of ${DEFAULT_PRICING_RULES.length} rules`)
+    );
+    assert.match(withActiveHtml, /value="gemini-4-neon\*"/);
+    assert.match(withActiveHtml, /value="claude-opus-5-5\*"/);
     assert.doesNotMatch(withActiveHtml, /value="gemini-2\.5-pro\*"/);
-    assert.match(withActiveHtml, /\+ Add rate for claude-opus-5-5-medium/);
+    assert.match(withActiveHtml, /badge-source-link/);
+    assert.match(withActiveHtml, /\+ Add rate for orchestrator-carbon/);
     assert.doesNotMatch(withActiveHtml, /\+ Add rate for gemini-4-neon-high/);
     assert.doesNotMatch(withActiveHtml, />\s*Close\s*<\/button>/);
     assert.match(withActiveHtml, />\s*Cancel\s*<\/button>/);
     assert.match(withActiveHtml, />\s*Save Pricing\s*<\/button>/);
 
-    // 2. Only built-in retired rules: Show retired defaults to checked and rows render immediately
+    // 2. Only retired rules: Show retired defaults to checked and rows render immediately
+    const retiredOnly = DEFAULT_PRICING_RULES.filter((r) => Boolean(r.retired));
     const defaultsOnlyHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
-        rules: DEFAULT_PRICING_RULES,
-        unpricedModels: ["claude-opus-5-5-medium"],
+        rules: retiredOnly,
+        unpricedModels: ["orchestrator-carbon"],
         saving: false,
         onClose: noop,
         onSave: noopAsync
       })
     );
-    assert.match(defaultsOnlyHtml, /Show retired \(5\)/);
-    assert.match(defaultsOnlyHtml, /5 rules/);
+    assert.match(defaultsOnlyHtml, new RegExp(`Show retired \\(${retiredOnly.length}\\)`));
+    assert.match(defaultsOnlyHtml, new RegExp(`${retiredOnly.length} rules`));
     assert.match(defaultsOnlyHtml, /value="gemini-2\.5-pro\*"/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -3378,4 +3427,111 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
   assert.match(css, /\.pricing-unpriced-banner\s*\{[^}]*max-height:\s*96px;[^}]*overflow-y:\s*auto;/s);
   assert.match(css, /\.pricing-table-scroll\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/s);
   assert.match(css, /\.pricing-table-scroll\s+table\.data-table\s+thead\s+th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
+});
+
+test("TrackerDatabase automatically syncs new official pricing rules for existing DBs without overwriting user edits or resurrecting deleted rules", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-pricing-sync-"));
+  try {
+    // 1. Seed a legacy v0.6.2 database state with the 5 old built-in rows (one user-edited)
+    const db1 = new TrackerDatabase(tmpDir);
+    db1.db.exec("DELETE FROM app_meta WHERE key = 'seeded_builtin_pricing_ids_json';");
+    db1.savePricingRules([
+      {
+        id: "gemini-2.5-pro",
+        pattern: "gemini-2.5-pro*",
+        label: "Gemini 2.5 Pro",
+        inputPer1M: 1.25,
+        cacheReadPer1M: 0.3125,
+        outputPer1M: 10.0,
+        enabled: true,
+        retired: true
+      },
+      {
+        id: "gemini-2.5-flash",
+        pattern: "gemini-2.5-flash*",
+        label: "Gemini 2.5 Flash",
+        inputPer1M: 0.15,
+        cacheReadPer1M: 0.0375,
+        outputPer1M: 0.6,
+        enabled: true,
+        retired: true
+      },
+      {
+        id: "gemini-2.0-flash",
+        pattern: "gemini-2.0-flash*",
+        label: "Gemini 2.0 Flash",
+        inputPer1M: 0.1,
+        cacheReadPer1M: 0.025,
+        outputPer1M: 0.4,
+        enabled: true,
+        retired: true
+      },
+      {
+        id: "claude-sonnet-4",
+        pattern: "claude-sonnet-4*",
+        label: "Claude Sonnet 4",
+        inputPer1M: 9.99,
+        cacheReadPer1M: 0.99,
+        outputPer1M: 99.99,
+        enabled: true,
+        retired: true
+      },
+      {
+        id: "claude-opus-4",
+        pattern: "claude-opus-4*",
+        label: "Claude Opus 4",
+        inputPer1M: 15.0,
+        cacheReadPer1M: 1.5,
+        outputPer1M: 75.0,
+        enabled: true,
+        retired: true
+      }
+    ]);
+    db1.close();
+
+    // 2. Reopen DB: new official rules are added, untouched legacy 2.5 rates are updated, user edits stay intact
+    const db2 = new TrackerDatabase(tmpDir);
+    const synced = db2.getPricingRules();
+    assert.equal(synced.length, DEFAULT_PRICING_RULES.length);
+
+    const neon = synced.find((r) => r.id === "gemini-4-neon");
+    assert.ok(neon);
+    assert.equal(neon.inputPer1M, 3.0);
+    assert.equal(neon.cacheReadPer1M, 0.15);
+    assert.equal(neon.outputPer1M, 15.0);
+
+    const opus55 = synced.find((r) => r.id === "claude-opus-5-5");
+    assert.ok(opus55);
+    assert.equal(opus55.inputPer1M, 4.0);
+    assert.equal(opus55.cacheReadPer1M, 0.2);
+    assert.equal(opus55.outputPer1M, 20.0);
+
+    const pro25 = synced.find((r) => r.id === "gemini-2.5-pro");
+    assert.equal(pro25?.cacheReadPer1M, 0.125);
+
+    const flash25 = synced.find((r) => r.id === "gemini-2.5-flash");
+    assert.equal(flash25?.inputPer1M, 0.3);
+    assert.equal(flash25?.cacheReadPer1M, 0.03);
+    assert.equal(flash25?.outputPer1M, 2.5);
+
+    const customSonnet = synced.find((r) => r.id === "claude-sonnet-4");
+    assert.equal(customSonnet?.inputPer1M, 9.99);
+    assert.equal(customSonnet?.cacheReadPer1M, 0.99);
+    assert.equal(customSonnet?.outputPer1M, 99.99);
+
+    // 3. Deleting an official rule via savePricingRules() must not resurrect it on next startup
+    db2.savePricingRules(synced.filter((r) => r.id !== "gemini-4-neon"));
+    db2.close();
+
+    const db3 = new TrackerDatabase(tmpDir);
+    const afterRestart = db3.getPricingRules();
+    assert.equal(
+      afterRestart.some((r) => r.id === "gemini-4-neon"),
+      false
+    );
+    assert.equal(afterRestart.length, DEFAULT_PRICING_RULES.length - 1);
+    db3.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -10171,17 +10171,265 @@ import { createRequire } from "node:module";
 import path2 from "node:path";
 
 // src/shared/pricing.ts
+var PRICING_CATALOG_VERIFIED_DATE = "2026-11-28", GEMINI_PRICING_DOCS_URL = "https://ai.google.dev/gemini-api/docs/pricing", ANTHROPIC_PRICING_DOCS_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
 function isUnpriceablePlaceholderModel(model) {
   let normalized = (model || "").trim().toLowerCase();
   return !normalized || normalized === "auto" || normalized === "unknown";
 }
+function makeGeminiSource(tier, anchor, extraNote) {
+  let url = anchor ? `${GEMINI_PRICING_DOCS_URL}#${anchor}` : GEMINI_PRICING_DOCS_URL, suffix = extraNote ? ` ${extraNote}` : "";
+  return {
+    shortLabel: "Gemini API",
+    provider: "Google Gemini API",
+    tier,
+    verifiedDate: PRICING_CATALOG_VERIFIED_DATE,
+    detail: `Built-in static reference rate from official Google Gemini API (${tier}, verified ${PRICING_CATALOG_VERIFIED_DATE}).${suffix} Not live-fetched and not Antigravity plan or credit billing.`,
+    url
+  };
+}
+function makeAnthropicSource(tier, extraNote) {
+  let suffix = extraNote ? ` ${extraNote}` : "";
+  return {
+    shortLabel: "Anthropic API",
+    provider: "Anthropic Claude API",
+    tier,
+    verifiedDate: PRICING_CATALOG_VERIFIED_DATE,
+    detail: `Built-in static reference rate from official Anthropic Claude API (${tier}, verified ${PRICING_CATALOG_VERIFIED_DATE}).${suffix} Not live-fetched and not Antigravity plan or credit billing.`,
+    url: ANTHROPIC_PRICING_DOCS_URL
+  };
+}
+var DEFAULT_PRICING_SOURCE_INFO = {
+  // Active Google Gemini 4 models
+  "gemini-4-carbon": makeGeminiSource(
+    "Paid Intro (thru Nov 30, 2026)",
+    "gemini-4-carbon",
+    "Standard paid rate becomes $4.00 / $0.20 / $20.00 starting Dec 1, 2026."
+  ),
+  "gemini-4-neon": makeGeminiSource(
+    "Standard Paid (1M flat)",
+    "gemini-4-neon"
+  ),
+  "gemini-4-hydrogen": makeGeminiSource(
+    "Standard Paid (1M flat)",
+    "gemini-4-hydrogen"
+  ),
+  // Active Anthropic Claude 5 / 5.5 models
+  "claude-opus-5-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-5-5": makeAnthropicSource("Standard"),
+  "claude-haiku-5-5": makeAnthropicSource(
+    "Standard (\u2264100k)",
+    "Prompts >100k tokens: $0.50 / $0.05 / $2.50."
+  ),
+  "claude-opus-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-5": makeAnthropicSource("Standard"),
+  // Retired / Legacy Google Gemini models
+  "gemini-4-argon": makeGeminiSource(
+    "Paid Intro (thru Nov 30, 2026)",
+    "gemini-4-argon",
+    "Standard paid rate becomes $4.00 / $0.20 / $20.00 starting Dec 1, 2026."
+  ),
+  "gemini-3.8-flash": makeGeminiSource(
+    "Paid Intro (thru Dec 31, 2026)",
+    "gemini-3.8-flash",
+    "Standard paid rate becomes $1.50 / $0.15 / $7.50 starting Jan 1, 2027."
+  ),
+  "gemini-3.6-flash": makeGeminiSource(
+    "Paid Intro (thru Dec 31, 2026)",
+    "gemini-3.6-flash",
+    "Standard paid rate becomes $1.50 / $0.15 / $7.50 starting Jan 1, 2027."
+  ),
+  "gemini-3.5-flash-lite": makeGeminiSource(
+    "Standard Paid",
+    "gemini-3.5-flash-lite"
+  ),
+  "gemini-3.1-pro": makeGeminiSource(
+    "Standard Paid (\u2264200k)",
+    "gemini-3.1-pro-preview",
+    "Prompts >200k tokens: $4.00 / $0.40 / $18.00."
+  ),
+  "gemini-3.1-flash-lite": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-3.1-flash-lite"
+  ),
+  "gemini-3-flash": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-3-flash-preview"
+  ),
+  "gemini-2.5-pro": makeGeminiSource(
+    "Standard Paid (\u2264200k)",
+    "gemini-2.5-pro",
+    "Prompts >200k tokens: $2.50 / $0.25 / $15.00."
+  ),
+  "gemini-2.5-flash": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-2.5-flash"
+  ),
+  "gemini-2.5-flash-lite": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-2.5-flash-lite"
+  ),
+  "gemini-2.0-flash": makeGeminiSource("Legacy Standard Paid"),
+  // Retired / Legacy Anthropic Claude models
+  "claude-opus-4-8": makeAnthropicSource("Standard"),
+  "claude-opus-4-7": makeAnthropicSource("Standard"),
+  "claude-opus-4-6": makeAnthropicSource("Standard"),
+  "claude-opus-4-5": makeAnthropicSource("Standard"),
+  "claude-haiku-4-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-4": makeAnthropicSource("Standard"),
+  "claude-opus-4": makeAnthropicSource("Standard")
+};
 var DEFAULT_PRICING_RULES = [
+  // Active Google Gemini 4 models
+  {
+    id: "gemini-4-carbon",
+    pattern: "gemini-4-carbon*",
+    label: "Gemini 4 Carbon",
+    inputPer1M: 2,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10,
+    enabled: !0
+  },
+  {
+    id: "gemini-4-neon",
+    pattern: "gemini-4-neon*",
+    label: "Gemini 4 Neon",
+    inputPer1M: 3,
+    cacheReadPer1M: 0.15,
+    outputPer1M: 15,
+    enabled: !0
+  },
+  {
+    id: "gemini-4-hydrogen",
+    pattern: "gemini-4-hydrogen*",
+    label: "Gemini 4 Hydrogen",
+    inputPer1M: 1.5,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 7.5,
+    enabled: !0
+  },
+  // Active Anthropic Claude 5 / 5.5 models
+  {
+    id: "claude-opus-5-5",
+    pattern: "claude-opus-5-5*",
+    label: "Claude Opus 5.5",
+    inputPer1M: 4,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 20,
+    enabled: !0
+  },
+  {
+    id: "claude-sonnet-5-5",
+    pattern: "claude-sonnet-5-5*",
+    label: "Claude Sonnet 5.5",
+    inputPer1M: 2,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10,
+    enabled: !0
+  },
+  {
+    id: "claude-haiku-5-5",
+    pattern: "claude-haiku-5-5*",
+    label: "Claude Haiku 5.5",
+    inputPer1M: 0.1,
+    cacheReadPer1M: 0.01,
+    outputPer1M: 0.5,
+    enabled: !0
+  },
+  {
+    id: "claude-opus-5",
+    pattern: "claude-opus-5*",
+    label: "Claude Opus 5",
+    inputPer1M: 5,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25,
+    enabled: !0
+  },
+  {
+    id: "claude-sonnet-5",
+    pattern: "claude-sonnet-5*",
+    label: "Claude Sonnet 5",
+    inputPer1M: 2,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 10,
+    enabled: !0
+  },
+  // Retired / Legacy Google Gemini models
+  {
+    id: "gemini-4-argon",
+    pattern: "gemini-4-argon*",
+    label: "Gemini 4 Argon",
+    inputPer1M: 2,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3.8-flash",
+    pattern: "gemini-3.8-flash*",
+    label: "Gemini 3.8 Flash",
+    inputPer1M: 0.75,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 3.75,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3.6-flash",
+    pattern: "gemini-3.6-flash*",
+    label: "Gemini 3.6 Flash",
+    inputPer1M: 0.75,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 3.75,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    pattern: "gemini-3.5-flash-lite*",
+    label: "Gemini 3.5 Flash-Lite",
+    inputPer1M: 0.3,
+    cacheReadPer1M: 0.03,
+    outputPer1M: 2.5,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3.1-pro",
+    pattern: "gemini-3.1-pro*",
+    label: "Gemini 3.1 Pro",
+    inputPer1M: 2,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 12,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3.1-flash-lite",
+    pattern: "gemini-3.1-flash-lite*",
+    label: "Gemini 3.1 Flash-Lite",
+    inputPer1M: 0.25,
+    cacheReadPer1M: 0.025,
+    outputPer1M: 1.5,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-3-flash",
+    pattern: "gemini-3-flash*",
+    label: "Gemini 3 Flash",
+    inputPer1M: 0.5,
+    cacheReadPer1M: 0.05,
+    outputPer1M: 3,
+    enabled: !0,
+    retired: !0
+  },
   {
     id: "gemini-2.5-pro",
     pattern: "gemini-2.5-pro*",
     label: "Gemini 2.5 Pro",
     inputPer1M: 1.25,
-    cacheReadPer1M: 0.3125,
+    cacheReadPer1M: 0.125,
     outputPer1M: 10,
     enabled: !0,
     retired: !0
@@ -10190,9 +10438,19 @@ var DEFAULT_PRICING_RULES = [
     id: "gemini-2.5-flash",
     pattern: "gemini-2.5-flash*",
     label: "Gemini 2.5 Flash",
-    inputPer1M: 0.15,
-    cacheReadPer1M: 0.0375,
-    outputPer1M: 0.6,
+    inputPer1M: 0.3,
+    cacheReadPer1M: 0.03,
+    outputPer1M: 2.5,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    pattern: "gemini-2.5-flash-lite*",
+    label: "Gemini 2.5 Flash-Lite",
+    inputPer1M: 0.1,
+    cacheReadPer1M: 0.01,
+    outputPer1M: 0.4,
     enabled: !0,
     retired: !0
   },
@@ -10203,6 +10461,57 @@ var DEFAULT_PRICING_RULES = [
     inputPer1M: 0.1,
     cacheReadPer1M: 0.025,
     outputPer1M: 0.4,
+    enabled: !0,
+    retired: !0
+  },
+  // Retired / Legacy Anthropic Claude models
+  {
+    id: "claude-opus-4-8",
+    pattern: "claude-opus-4-8*",
+    label: "Claude Opus 4.8",
+    inputPer1M: 5,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "claude-opus-4-7",
+    pattern: "claude-opus-4-7*",
+    label: "Claude Opus 4.7",
+    inputPer1M: 5,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "claude-opus-4-6",
+    pattern: "claude-opus-4-6*",
+    label: "Claude Opus 4.6",
+    inputPer1M: 5,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "claude-opus-4-5",
+    pattern: "claude-opus-4-5*",
+    label: "Claude Opus 4.5",
+    inputPer1M: 5,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25,
+    enabled: !0,
+    retired: !0
+  },
+  {
+    id: "claude-haiku-4-5",
+    pattern: "claude-haiku-4-5*",
+    label: "Claude Haiku 4.5",
+    inputPer1M: 1,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 5,
     enabled: !0,
     retired: !0
   },
@@ -10226,7 +10535,20 @@ var DEFAULT_PRICING_RULES = [
     enabled: !0,
     retired: !0
   }
-];
+], LEGACY_DEFAULT_PRICING_UPDATES = {
+  "gemini-2.5-pro": {
+    pattern: "gemini-2.5-pro*",
+    inputPer1M: 1.25,
+    cacheReadPer1M: 0.3125,
+    outputPer1M: 10
+  },
+  "gemini-2.5-flash": {
+    pattern: "gemini-2.5-flash*",
+    inputPer1M: 0.15,
+    cacheReadPer1M: 0.0375,
+    outputPer1M: 0.6
+  }
+};
 function wildcardMatch(text, rawPattern) {
   let pat = rawPattern.trim().toLowerCase().slice(0, 128).replace(/\*+/g, "*"), str = text.slice(0, 256), tIdx = 0, pIdx = 0, starIdx = -1, matchIdx = 0;
   for (; tIdx < str.length; )
@@ -10896,7 +11218,7 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
           fs3.existsSync(target) && fs3.chmodSync(target, mode);
         } catch {
         }
-    this.migrate(), this.seedDefaultPricing();
+    this.migrate(), this.syncDefaultPricing();
   }
   close() {
     this.db.close();
@@ -11075,6 +11397,11 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         PRIMARY KEY (conversation_id, model),
         FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS app_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `), this.db.prepare("PRAGMA table_info(planner_steps)").all().some((c) => c.name === "seq_index") || this.db.exec(`
         DROP TABLE IF EXISTS planner_steps;
         CREATE TABLE planner_steps (
@@ -11120,28 +11447,121 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         PRAGMA user_version = 9;
       `);
   }
-  seedDefaultPricing() {
-    let row = this.db.prepare("SELECT COUNT(*) AS cnt FROM model_pricing").get();
-    if (row && Number(row.cnt) > 0)
-      return;
-    let insert = this.db.prepare(`
+  syncDefaultPricing() {
+    let SEEDED_META_KEY = "seeded_builtin_pricing_ids_json", LEGACY_ORIGINAL_IDS = [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+      "claude-sonnet-4",
+      "claude-opus-4"
+    ], metaRow = this.db.prepare("SELECT value FROM app_meta WHERE key = ?").get(SEEDED_META_KEY), existingRows = this.db.prepare(
+      "SELECT id, pattern, input_per_1m, cache_read_per_1m, output_per_1m, sort_order FROM model_pricing"
+    ).all(), insertRule = this.db.prepare(`
       INSERT INTO model_pricing (
         id, pattern, label, input_per_1m, cache_read_per_1m, output_per_1m, enabled, retired, sort_order
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `), upsertMeta = this.db.prepare(`
+      INSERT INTO app_meta (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
-    DEFAULT_PRICING_RULES.forEach((rule, index) => {
-      insert.run(
-        rule.id,
-        rule.pattern,
-        rule.label,
-        rule.inputPer1M,
-        rule.cacheReadPer1M,
-        rule.outputPer1M,
-        rule.enabled ? 1 : 0,
-        typeof rule.retired == "boolean" ? rule.retired ? 1 : 0 : null,
-        index
-      );
-    });
+    if (existingRows.length === 0 && !metaRow) {
+      this.db.exec("BEGIN");
+      try {
+        DEFAULT_PRICING_RULES.forEach((rule, index) => {
+          insertRule.run(
+            rule.id,
+            rule.pattern,
+            rule.label,
+            rule.inputPer1M,
+            rule.cacheReadPer1M,
+            rule.outputPer1M,
+            rule.enabled ? 1 : 0,
+            typeof rule.retired == "boolean" ? rule.retired ? 1 : 0 : null,
+            index
+          );
+        }), upsertMeta.run(
+          SEEDED_META_KEY,
+          JSON.stringify(DEFAULT_PRICING_RULES.map((r) => r.id))
+        ), this.db.exec("COMMIT");
+      } catch (err) {
+        throw this.db.exec("ROLLBACK"), err;
+      }
+      return;
+    }
+    let defaultById = new Map(DEFAULT_PRICING_RULES.map((r) => [r.id, r])), seededIds = null;
+    if (typeof metaRow?.value == "string")
+      try {
+        let parsed = JSON.parse(metaRow.value);
+        Array.isArray(parsed) && (seededIds = new Set(parsed.map((v) => String(v))));
+      } catch {
+        seededIds = null;
+      }
+    let existingIds = new Set(existingRows.map((r) => String(r.id)));
+    if (!seededIds) {
+      seededIds = new Set(LEGACY_ORIGINAL_IDS);
+      for (let id of existingIds)
+        defaultById.has(id) && seededIds.add(id);
+    }
+    let missingDefaults = DEFAULT_PRICING_RULES.filter(
+      (r) => !seededIds.has(r.id) && !existingIds.has(r.id)
+    ), legacyUpdates = [];
+    for (let row of existingRows) {
+      let id = String(row.id), legacy = LEGACY_DEFAULT_PRICING_UPDATES[id], currentDefault = defaultById.get(id);
+      !legacy || !currentDefault || String(row.pattern).trim() === legacy.pattern && Number(row.input_per_1m) === legacy.inputPer1M && Number(row.cache_read_per_1m) === legacy.cacheReadPer1M && Number(row.output_per_1m) === legacy.outputPer1M && legacyUpdates.push({
+        id,
+        inputPer1M: currentDefault.inputPer1M,
+        cacheReadPer1M: currentDefault.cacheReadPer1M,
+        outputPer1M: currentDefault.outputPer1M
+      });
+    }
+    if (!(metaRow && missingDefaults.length === 0 && legacyUpdates.length === 0)) {
+      this.db.exec("BEGIN");
+      try {
+        if (legacyUpdates.length > 0) {
+          let updateLegacy = this.db.prepare(
+            "UPDATE model_pricing SET input_per_1m = ?, cache_read_per_1m = ?, output_per_1m = ? WHERE id = ?"
+          );
+          for (let u of legacyUpdates)
+            updateLegacy.run(u.inputPer1M, u.cacheReadPer1M, u.outputPer1M, u.id);
+        }
+        if (missingDefaults.length > 0) {
+          let activeMissing = missingDefaults.filter((r) => !r.retired), retiredMissing = missingDefaults.filter((r) => !!r.retired), minSort = existingRows.reduce(
+            (m, r) => Math.min(m, Number(r.sort_order)),
+            0
+          ), maxSort = existingRows.reduce(
+            (m, r) => Math.max(m, Number(r.sort_order)),
+            -1
+          ), nextActiveSort = minSort - activeMissing.length;
+          for (let rule of activeMissing)
+            insertRule.run(
+              rule.id,
+              rule.pattern,
+              rule.label,
+              rule.inputPer1M,
+              rule.cacheReadPer1M,
+              rule.outputPer1M,
+              rule.enabled ? 1 : 0,
+              typeof rule.retired == "boolean" ? rule.retired ? 1 : 0 : null,
+              nextActiveSort++
+            ), seededIds.add(rule.id);
+          for (let rule of retiredMissing)
+            maxSort += 1, insertRule.run(
+              rule.id,
+              rule.pattern,
+              rule.label,
+              rule.inputPer1M,
+              rule.cacheReadPer1M,
+              rule.outputPer1M,
+              rule.enabled ? 1 : 0,
+              typeof rule.retired == "boolean" ? rule.retired ? 1 : 0 : null,
+              maxSort
+            ), seededIds.add(rule.id);
+        }
+        upsertMeta.run(SEEDED_META_KEY, JSON.stringify(Array.from(seededIds))), this.db.exec("COMMIT");
+      } catch (err) {
+        throw this.db.exec("ROLLBACK"), err;
+      }
+    }
   }
   getIndexedFile(filePath) {
     let row = this.db.prepare(

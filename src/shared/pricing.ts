@@ -5,6 +5,12 @@ import type {
 } from "./types.js";
 
 export const MODEL_INACTIVE_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;
+export const PRICING_CATALOG_VERIFIED_DATE = "2026-11-28";
+
+export const GEMINI_PRICING_DOCS_URL =
+  "https://ai.google.dev/gemini-api/docs/pricing";
+export const ANTHROPIC_PRICING_DOCS_URL =
+  "https://platform.claude.com/docs/en/about-claude/pricing";
 
 export const DEFAULT_RETIRED_MODEL_PATTERNS: readonly string[] = [
   "gemini-1.*",
@@ -15,7 +21,8 @@ export const DEFAULT_RETIRED_MODEL_PATTERNS: readonly string[] = [
   "gemini-4-argon*",
   "claude-3*",
   "claude-sonnet-4*",
-  "claude-opus-4*"
+  "claude-opus-4*",
+  "claude-haiku-4*"
 ];
 
 export function isUnpriceablePlaceholderModel(model: string): boolean {
@@ -26,54 +33,136 @@ export function isUnpriceablePlaceholderModel(model: string): boolean {
 export interface DefaultPricingSourceInfo {
   shortLabel: string;
   provider: string;
+  tier: string;
+  verifiedDate: string;
   detail: string;
   url: string;
+}
+
+function makeGeminiSource(
+  tier: string,
+  anchor?: string,
+  extraNote?: string
+): DefaultPricingSourceInfo {
+  const url = anchor
+    ? `${GEMINI_PRICING_DOCS_URL}#${anchor}`
+    : GEMINI_PRICING_DOCS_URL;
+  const suffix = extraNote ? ` ${extraNote}` : "";
+  return {
+    shortLabel: "Gemini API",
+    provider: "Google Gemini API",
+    tier,
+    verifiedDate: PRICING_CATALOG_VERIFIED_DATE,
+    detail: `Built-in static reference rate from official Google Gemini API (${tier}, verified ${PRICING_CATALOG_VERIFIED_DATE}).${suffix} Not live-fetched and not Antigravity plan or credit billing.`,
+    url
+  };
+}
+
+function makeAnthropicSource(
+  tier: string,
+  extraNote?: string
+): DefaultPricingSourceInfo {
+  const suffix = extraNote ? ` ${extraNote}` : "";
+  return {
+    shortLabel: "Anthropic API",
+    provider: "Anthropic Claude API",
+    tier,
+    verifiedDate: PRICING_CATALOG_VERIFIED_DATE,
+    detail: `Built-in static reference rate from official Anthropic Claude API (${tier}, verified ${PRICING_CATALOG_VERIFIED_DATE}).${suffix} Not live-fetched and not Antigravity plan or credit billing.`,
+    url: ANTHROPIC_PRICING_DOCS_URL
+  };
 }
 
 export const DEFAULT_PRICING_SOURCE_INFO: Readonly<
   Record<string, DefaultPricingSourceInfo>
 > = {
-  "gemini-2.5-pro": {
-    shortLabel: "Gemini API",
-    provider: "Google Gemini API",
-    detail:
-      "Built-in static reference rate from public Google Gemini API standard-tier (≤200k context) pricing. Not live-fetched and not Antigravity plan or credit billing.",
-    url: "https://ai.google.dev/gemini-api/docs/pricing"
-  },
-  "gemini-2.5-flash": {
-    shortLabel: "Gemini API",
-    provider: "Google Gemini API",
-    detail:
-      "Built-in static reference rate from public Google Gemini API standard-tier pricing. Not live-fetched and not Antigravity plan or credit billing.",
-    url: "https://ai.google.dev/gemini-api/docs/pricing"
-  },
-  "gemini-2.0-flash": {
-    shortLabel: "Gemini API",
-    provider: "Google Gemini API",
-    detail:
-      "Built-in static reference rate from public Google Gemini API standard-tier pricing. Not live-fetched and not Antigravity plan or credit billing.",
-    url: "https://ai.google.dev/gemini-api/docs/pricing"
-  },
-  "claude-sonnet-4": {
-    shortLabel: "Anthropic API",
-    provider: "Anthropic API",
-    detail:
-      "Built-in static reference rate from public Anthropic API standard pricing. Not live-fetched and not Antigravity plan or credit billing.",
-    url: "https://docs.anthropic.com/en/docs/about-claude/pricing"
-  },
-  "claude-opus-4": {
-    shortLabel: "Anthropic API",
-    provider: "Anthropic API",
-    detail:
-      "Built-in static reference rate from public Anthropic API standard pricing. Not live-fetched and not Antigravity plan or credit billing.",
-    url: "https://docs.anthropic.com/en/docs/about-claude/pricing"
-  }
+  // Active Google Gemini 4 models
+  "gemini-4-carbon": makeGeminiSource(
+    "Paid Intro (thru Nov 30, 2026)",
+    "gemini-4-carbon",
+    "Standard paid rate becomes $4.00 / $0.20 / $20.00 starting Dec 1, 2026."
+  ),
+  "gemini-4-neon": makeGeminiSource(
+    "Standard Paid (1M flat)",
+    "gemini-4-neon"
+  ),
+  "gemini-4-hydrogen": makeGeminiSource(
+    "Standard Paid (1M flat)",
+    "gemini-4-hydrogen"
+  ),
+  // Active Anthropic Claude 5 / 5.5 models
+  "claude-opus-5-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-5-5": makeAnthropicSource("Standard"),
+  "claude-haiku-5-5": makeAnthropicSource(
+    "Standard (≤100k)",
+    "Prompts >100k tokens: $0.50 / $0.05 / $2.50."
+  ),
+  "claude-opus-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-5": makeAnthropicSource("Standard"),
+  // Retired / Legacy Google Gemini models
+  "gemini-4-argon": makeGeminiSource(
+    "Paid Intro (thru Nov 30, 2026)",
+    "gemini-4-argon",
+    "Standard paid rate becomes $4.00 / $0.20 / $20.00 starting Dec 1, 2026."
+  ),
+  "gemini-3.8-flash": makeGeminiSource(
+    "Paid Intro (thru Dec 31, 2026)",
+    "gemini-3.8-flash",
+    "Standard paid rate becomes $1.50 / $0.15 / $7.50 starting Jan 1, 2027."
+  ),
+  "gemini-3.6-flash": makeGeminiSource(
+    "Paid Intro (thru Dec 31, 2026)",
+    "gemini-3.6-flash",
+    "Standard paid rate becomes $1.50 / $0.15 / $7.50 starting Jan 1, 2027."
+  ),
+  "gemini-3.5-flash-lite": makeGeminiSource(
+    "Standard Paid",
+    "gemini-3.5-flash-lite"
+  ),
+  "gemini-3.1-pro": makeGeminiSource(
+    "Standard Paid (≤200k)",
+    "gemini-3.1-pro-preview",
+    "Prompts >200k tokens: $4.00 / $0.40 / $18.00."
+  ),
+  "gemini-3.1-flash-lite": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-3.1-flash-lite"
+  ),
+  "gemini-3-flash": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-3-flash-preview"
+  ),
+  "gemini-2.5-pro": makeGeminiSource(
+    "Standard Paid (≤200k)",
+    "gemini-2.5-pro",
+    "Prompts >200k tokens: $2.50 / $0.25 / $15.00."
+  ),
+  "gemini-2.5-flash": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-2.5-flash"
+  ),
+  "gemini-2.5-flash-lite": makeGeminiSource(
+    "Standard Paid (text/image/video)",
+    "gemini-2.5-flash-lite"
+  ),
+  "gemini-2.0-flash": makeGeminiSource("Legacy Standard Paid"),
+  // Retired / Legacy Anthropic Claude models
+  "claude-opus-4-8": makeAnthropicSource("Standard"),
+  "claude-opus-4-7": makeAnthropicSource("Standard"),
+  "claude-opus-4-6": makeAnthropicSource("Standard"),
+  "claude-opus-4-5": makeAnthropicSource("Standard"),
+  "claude-haiku-4-5": makeAnthropicSource("Standard"),
+  "claude-sonnet-4": makeAnthropicSource("Standard"),
+  "claude-opus-4": makeAnthropicSource("Standard")
 };
 
 export interface PricingRuleSourceBadge {
   kind: "builtin" | "edited_default" | "custom";
   label: string;
   detail: string;
+  url?: string;
+  tier?: string;
+  verifiedDate?: string;
 }
 
 export function describePricingRuleSource(
@@ -91,7 +180,10 @@ export function describePricingRuleSource(
       return {
         kind: "builtin",
         label: sourceInfo.shortLabel,
-        detail: sourceInfo.detail
+        detail: sourceInfo.detail,
+        url: sourceInfo.url,
+        tier: sourceInfo.tier,
+        verifiedDate: sourceInfo.verifiedDate
       };
     }
     return {
@@ -108,12 +200,157 @@ export function describePricingRuleSource(
 }
 
 export const DEFAULT_PRICING_RULES: ModelPricingRule[] = [
+  // Active Google Gemini 4 models
+  {
+    id: "gemini-4-carbon",
+    pattern: "gemini-4-carbon*",
+    label: "Gemini 4 Carbon",
+    inputPer1M: 2.0,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10.0,
+    enabled: true
+  },
+  {
+    id: "gemini-4-neon",
+    pattern: "gemini-4-neon*",
+    label: "Gemini 4 Neon",
+    inputPer1M: 3.0,
+    cacheReadPer1M: 0.15,
+    outputPer1M: 15.0,
+    enabled: true
+  },
+  {
+    id: "gemini-4-hydrogen",
+    pattern: "gemini-4-hydrogen*",
+    label: "Gemini 4 Hydrogen",
+    inputPer1M: 1.5,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 7.5,
+    enabled: true
+  },
+  // Active Anthropic Claude 5 / 5.5 models
+  {
+    id: "claude-opus-5-5",
+    pattern: "claude-opus-5-5*",
+    label: "Claude Opus 5.5",
+    inputPer1M: 4.0,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 20.0,
+    enabled: true
+  },
+  {
+    id: "claude-sonnet-5-5",
+    pattern: "claude-sonnet-5-5*",
+    label: "Claude Sonnet 5.5",
+    inputPer1M: 2.0,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10.0,
+    enabled: true
+  },
+  {
+    id: "claude-haiku-5-5",
+    pattern: "claude-haiku-5-5*",
+    label: "Claude Haiku 5.5",
+    inputPer1M: 0.1,
+    cacheReadPer1M: 0.01,
+    outputPer1M: 0.5,
+    enabled: true
+  },
+  {
+    id: "claude-opus-5",
+    pattern: "claude-opus-5*",
+    label: "Claude Opus 5",
+    inputPer1M: 5.0,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25.0,
+    enabled: true
+  },
+  {
+    id: "claude-sonnet-5",
+    pattern: "claude-sonnet-5*",
+    label: "Claude Sonnet 5",
+    inputPer1M: 2.0,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 10.0,
+    enabled: true
+  },
+  // Retired / Legacy Google Gemini models
+  {
+    id: "gemini-4-argon",
+    pattern: "gemini-4-argon*",
+    label: "Gemini 4 Argon",
+    inputPer1M: 2.0,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 10.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3.8-flash",
+    pattern: "gemini-3.8-flash*",
+    label: "Gemini 3.8 Flash",
+    inputPer1M: 0.75,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 3.75,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3.6-flash",
+    pattern: "gemini-3.6-flash*",
+    label: "Gemini 3.6 Flash",
+    inputPer1M: 0.75,
+    cacheReadPer1M: 0.075,
+    outputPer1M: 3.75,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    pattern: "gemini-3.5-flash-lite*",
+    label: "Gemini 3.5 Flash-Lite",
+    inputPer1M: 0.3,
+    cacheReadPer1M: 0.03,
+    outputPer1M: 2.5,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3.1-pro",
+    pattern: "gemini-3.1-pro*",
+    label: "Gemini 3.1 Pro",
+    inputPer1M: 2.0,
+    cacheReadPer1M: 0.2,
+    outputPer1M: 12.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3.1-flash-lite",
+    pattern: "gemini-3.1-flash-lite*",
+    label: "Gemini 3.1 Flash-Lite",
+    inputPer1M: 0.25,
+    cacheReadPer1M: 0.025,
+    outputPer1M: 1.5,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-3-flash",
+    pattern: "gemini-3-flash*",
+    label: "Gemini 3 Flash",
+    inputPer1M: 0.5,
+    cacheReadPer1M: 0.05,
+    outputPer1M: 3.0,
+    enabled: true,
+    retired: true
+  },
   {
     id: "gemini-2.5-pro",
     pattern: "gemini-2.5-pro*",
     label: "Gemini 2.5 Pro",
     inputPer1M: 1.25,
-    cacheReadPer1M: 0.3125,
+    cacheReadPer1M: 0.125,
     outputPer1M: 10.0,
     enabled: true,
     retired: true
@@ -122,9 +359,19 @@ export const DEFAULT_PRICING_RULES: ModelPricingRule[] = [
     id: "gemini-2.5-flash",
     pattern: "gemini-2.5-flash*",
     label: "Gemini 2.5 Flash",
-    inputPer1M: 0.15,
-    cacheReadPer1M: 0.0375,
-    outputPer1M: 0.6,
+    inputPer1M: 0.3,
+    cacheReadPer1M: 0.03,
+    outputPer1M: 2.5,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "gemini-2.5-flash-lite",
+    pattern: "gemini-2.5-flash-lite*",
+    label: "Gemini 2.5 Flash-Lite",
+    inputPer1M: 0.1,
+    cacheReadPer1M: 0.01,
+    outputPer1M: 0.4,
     enabled: true,
     retired: true
   },
@@ -135,6 +382,57 @@ export const DEFAULT_PRICING_RULES: ModelPricingRule[] = [
     inputPer1M: 0.1,
     cacheReadPer1M: 0.025,
     outputPer1M: 0.4,
+    enabled: true,
+    retired: true
+  },
+  // Retired / Legacy Anthropic Claude models
+  {
+    id: "claude-opus-4-8",
+    pattern: "claude-opus-4-8*",
+    label: "Claude Opus 4.8",
+    inputPer1M: 5.0,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "claude-opus-4-7",
+    pattern: "claude-opus-4-7*",
+    label: "Claude Opus 4.7",
+    inputPer1M: 5.0,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "claude-opus-4-6",
+    pattern: "claude-opus-4-6*",
+    label: "Claude Opus 4.6",
+    inputPer1M: 5.0,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "claude-opus-4-5",
+    pattern: "claude-opus-4-5*",
+    label: "Claude Opus 4.5",
+    inputPer1M: 5.0,
+    cacheReadPer1M: 0.5,
+    outputPer1M: 25.0,
+    enabled: true,
+    retired: true
+  },
+  {
+    id: "claude-haiku-4-5",
+    pattern: "claude-haiku-4-5*",
+    label: "Claude Haiku 4.5",
+    inputPer1M: 1.0,
+    cacheReadPer1M: 0.1,
+    outputPer1M: 5.0,
     enabled: true,
     retired: true
   },
@@ -159,6 +457,31 @@ export const DEFAULT_PRICING_RULES: ModelPricingRule[] = [
     retired: true
   }
 ];
+
+export const LEGACY_DEFAULT_PRICING_UPDATES: Readonly<
+  Record<
+    string,
+    {
+      pattern: string;
+      inputPer1M: number;
+      cacheReadPer1M: number;
+      outputPer1M: number;
+    }
+  >
+> = {
+  "gemini-2.5-pro": {
+    pattern: "gemini-2.5-pro*",
+    inputPer1M: 1.25,
+    cacheReadPer1M: 0.3125,
+    outputPer1M: 10.0
+  },
+  "gemini-2.5-flash": {
+    pattern: "gemini-2.5-flash*",
+    inputPer1M: 0.15,
+    cacheReadPer1M: 0.0375,
+    outputPer1M: 0.6
+  }
+};
 
 function wildcardMatch(text: string, rawPattern: string): boolean {
   const pat = rawPattern
@@ -355,6 +678,24 @@ export function addPricingRuleForModel(
     return rules.map((r, idx) =>
       idx === disabledIdx ? { ...r, enabled: true } : r
     );
+  }
+  const catalogMatch = matchPricingRule(trimmed, DEFAULT_PRICING_RULES);
+  if (catalogMatch) {
+    if (!rules.some((r) => r.id === catalogMatch.id)) {
+      return [...rules, { ...catalogMatch, enabled: true }];
+    }
+    return [
+      ...rules,
+      {
+        id: createId(),
+        pattern: trimmed,
+        label: trimmed,
+        inputPer1M: catalogMatch.inputPer1M,
+        cacheReadPer1M: catalogMatch.cacheReadPer1M,
+        outputPer1M: catalogMatch.outputPer1M,
+        enabled: true
+      }
+    ];
   }
   return [
     ...rules,

@@ -166,18 +166,23 @@ You don't have to open the dashboard. Ask your agent directly — the bundled `f
 
 Costs are **local API-equivalent USD estimates** calculated per 1M **uncached input / cached read / output** tokens — they are **never fetched live** and do **not** represent official Antigravity subscription, quota, or AI-credit billing.
 
-On first run (or via **Reset Defaults**), Flight Recorder seeds 5 static reference rules in [src/shared/pricing.ts](./src/shared/pricing.ts) based on public provider API list prices (standard tier, ≤200k context):
+On first run, automatically on upgrade (non-destructively, without touching user-edited or deleted rules), or via **Reset Defaults**, Flight Recorder loads verified static reference rules in [src/shared/pricing.ts](./src/shared/pricing.ts) from official provider API documentation (verified **2026-11-28**):
 
-| Model Pattern | Input / 1M | Cache Read / 1M | Output / 1M | Static Reference Source |
-|---|---:|---:|---:|---|
-| `gemini-2.5-pro*` | `$1.25` | `$0.3125` | `$10.00` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) (≤200k standard tier) |
-| `gemini-2.5-flash*` | `$0.15` | `$0.0375` | `$0.60` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) (standard tier) |
-| `gemini-2.0-flash*` | `$0.10` | `$0.025` | `$0.40` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) (standard tier) |
-| `claude-sonnet-4*` | `$3.00` | `$0.30` | `$15.00` | [Anthropic API Pricing](https://docs.anthropic.com/en/docs/about-claude/pricing) (standard tier) |
-| `claude-opus-4*` | `$15.00` | `$1.50` | `$75.00` | [Anthropic API Pricing](https://docs.anthropic.com/en/docs/about-claude/pricing) (standard tier) |
+| Model Pattern | Status | Input / 1M | Cache Read / 1M | Output / 1M | Official Reference Source |
+|---|---|---:|---:|---:|---|
+| `gemini-4-carbon*` | Active | `$2.00` | `$0.10` | `$10.00` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon) (intro thru Nov 30, 2026; `$4/$0.20/$20` Dec 1) |
+| `gemini-4-neon*` | Active | `$3.00` | `$0.15` | `$15.00` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon) (1M flat standard paid) |
+| `gemini-4-hydrogen*` | Active | `$1.50` | `$0.075` | `$7.50` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) (1M flat standard paid) |
+| `claude-opus-5-5*` | Active | `$4.00` | `$0.20` | `$20.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
+| `claude-sonnet-5-5*` | Active | `$2.00` | `$0.10` | `$10.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
+| `claude-haiku-5-5*` | Active | `$0.10` | `$0.01` | `$0.50` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (≤100k; >100k: `$0.50/$0.05/$2.50`) |
+| `claude-opus-5*` | Active | `$5.00` | `$0.50` | `$25.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
+| `claude-sonnet-5*` | Active | `$2.00` | `$0.20` | `$10.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
+| Legacy Gemini (`3.8/3.6/3.5/3.1/3/2.5/2.0` & `4-argon`) | Retired | `$0.10–$2.00` | `$0.01–$0.20` | `$0.40–$12.00` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) (standard / intro tier) |
+| Legacy Claude (`4.8/4.7/4.6/4.5/4`) | Retired | `$1.00–$15.00` | `$0.10–$1.50` | `$5.00–$75.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
 
-- **No guessed prices:** Any model outside those patterns (including newer models) is honestly labeled **`Unpriced`** rather than guessed.
-- **Explicit custom rates:** Click **Pricing** (or any `Unpriced` badge) to view each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)`), edit built-in rates, or add new rules (newly added rules start at `$0` so you enter your exact rates). All overrides are stored locally in `${PLUGIN_DATA}/tracker.sqlite`.
+- **No guessed prices:** Any unlisted or internal model alias without a published API price stays **`Unpriced`** rather than being guessed.
+- **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `${PLUGIN_DATA}/tracker.sqlite`.
 
 ---
 

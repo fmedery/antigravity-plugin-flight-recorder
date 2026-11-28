@@ -524,7 +524,7 @@ export const AppRoot: React.FC = () => {
       const opened = await bridge.openExternalLink(url);
       if (opened) return;
     }
-    await handleCopyText(url, "Copied GitHub link to clipboard.");
+    await handleCopyText(url, "Copied link to clipboard.");
   };
 
   const handleCheckUpdate = async () => {
@@ -846,6 +846,7 @@ export const AppRoot: React.FC = () => {
           saving={savingPricing}
           onClose={() => setShowSettings(false)}
           onSave={handleSavePricing}
+          onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
         />
       )}
     </div>

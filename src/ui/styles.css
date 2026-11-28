@@ -1155,6 +1155,31 @@ table.data-table tbody tr.subagent-row:hover {
   white-space: nowrap;
 }
 
+.badge-source-link {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+  font-family: inherit;
+}
+
+.badge-source-link:hover,
+.badge-source-link:focus-visible {
+  border-color: var(--bdr-primary);
+  color: var(--txt-primary);
+}
+
+.pricing-inline-link {
+  color: var(--txt-accent, var(--ring));
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pricing-inline-link:hover {
+  opacity: 0.9;
+}
+
 .badge-source-custom {
   background: var(--bg-info);
   color: var(--txt-info);

@@ -28,7 +28,10 @@ function loadDatabaseSync(): typeof DatabaseSyncType {
 }
 
 const DatabaseSync = loadDatabaseSync();
-import { DEFAULT_PRICING_RULES } from "../shared/pricing.js";
+import {
+  DEFAULT_PRICING_RULES,
+  LEGACY_DEFAULT_PRICING_UPDATES
+} from "../shared/pricing.js";
 import type {
   ChildConversationLink,
   ConversationDetail,
@@ -148,7 +151,7 @@ export class TrackerDatabase {
       }
     }
     this.migrate();
-    this.seedDefaultPricing();
+    this.syncDefaultPricing();
   }
 
   close(): void {
@@ -329,6 +332,11 @@ export class TrackerDatabase {
         PRIMARY KEY (conversation_id, model),
         FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS app_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
 
     const cols = this.db
@@ -421,32 +429,184 @@ export class TrackerDatabase {
     }
   }
 
-  private seedDefaultPricing(): void {
-    const row = this.db
-      .prepare("SELECT COUNT(*) AS cnt FROM model_pricing")
-      .get() as { cnt: number };
-    if (row && Number(row.cnt) > 0) {
-      return;
-    }
+  private syncDefaultPricing(): void {
+    const SEEDED_META_KEY = "seeded_builtin_pricing_ids_json";
+    const LEGACY_ORIGINAL_IDS = [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
+      "claude-sonnet-4",
+      "claude-opus-4"
+    ];
 
-    const insert = this.db.prepare(`
+    const metaRow = this.db
+      .prepare("SELECT value FROM app_meta WHERE key = ?")
+      .get(SEEDED_META_KEY) as { value?: string } | undefined;
+
+    const existingRows = this.db
+      .prepare(
+        "SELECT id, pattern, input_per_1m, cache_read_per_1m, output_per_1m, sort_order FROM model_pricing"
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const insertRule = this.db.prepare(`
       INSERT INTO model_pricing (
         id, pattern, label, input_per_1m, cache_read_per_1m, output_per_1m, enabled, retired, sort_order
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    DEFAULT_PRICING_RULES.forEach((rule, index) => {
-      insert.run(
-        rule.id,
-        rule.pattern,
-        rule.label,
-        rule.inputPer1M,
-        rule.cacheReadPer1M,
-        rule.outputPer1M,
-        rule.enabled ? 1 : 0,
-        typeof rule.retired === "boolean" ? (rule.retired ? 1 : 0) : null,
-        index
-      );
-    });
+
+    const upsertMeta = this.db.prepare(`
+      INSERT INTO app_meta (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `);
+
+    if (existingRows.length === 0 && !metaRow) {
+      this.db.exec("BEGIN");
+      try {
+        DEFAULT_PRICING_RULES.forEach((rule, index) => {
+          insertRule.run(
+            rule.id,
+            rule.pattern,
+            rule.label,
+            rule.inputPer1M,
+            rule.cacheReadPer1M,
+            rule.outputPer1M,
+            rule.enabled ? 1 : 0,
+            typeof rule.retired === "boolean" ? (rule.retired ? 1 : 0) : null,
+            index
+          );
+        });
+        upsertMeta.run(
+          SEEDED_META_KEY,
+          JSON.stringify(DEFAULT_PRICING_RULES.map((r) => r.id))
+        );
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
+      return;
+    }
+
+    const defaultById = new Map(DEFAULT_PRICING_RULES.map((r) => [r.id, r]));
+    let seededIds: Set<string> | null = null;
+    if (typeof metaRow?.value === "string") {
+      try {
+        const parsed = JSON.parse(metaRow.value) as unknown;
+        if (Array.isArray(parsed)) {
+          seededIds = new Set(parsed.map((v) => String(v)));
+        }
+      } catch {
+        seededIds = null;
+      }
+    }
+
+    const existingIds = new Set(existingRows.map((r) => String(r.id)));
+    if (!seededIds) {
+      seededIds = new Set<string>(LEGACY_ORIGINAL_IDS);
+      for (const id of existingIds) {
+        if (defaultById.has(id)) {
+          seededIds.add(id);
+        }
+      }
+    }
+
+    const missingDefaults = DEFAULT_PRICING_RULES.filter(
+      (r) => !seededIds.has(r.id) && !existingIds.has(r.id)
+    );
+
+    const legacyUpdates: Array<{
+      id: string;
+      inputPer1M: number;
+      cacheReadPer1M: number;
+      outputPer1M: number;
+    }> = [];
+    for (const row of existingRows) {
+      const id = String(row.id);
+      const legacy = LEGACY_DEFAULT_PRICING_UPDATES[id];
+      const currentDefault = defaultById.get(id);
+      if (!legacy || !currentDefault) continue;
+      if (
+        String(row.pattern).trim() === legacy.pattern &&
+        Number(row.input_per_1m) === legacy.inputPer1M &&
+        Number(row.cache_read_per_1m) === legacy.cacheReadPer1M &&
+        Number(row.output_per_1m) === legacy.outputPer1M
+      ) {
+        legacyUpdates.push({
+          id,
+          inputPer1M: currentDefault.inputPer1M,
+          cacheReadPer1M: currentDefault.cacheReadPer1M,
+          outputPer1M: currentDefault.outputPer1M
+        });
+      }
+    }
+
+    if (metaRow && missingDefaults.length === 0 && legacyUpdates.length === 0) {
+      return;
+    }
+
+    this.db.exec("BEGIN");
+    try {
+      if (legacyUpdates.length > 0) {
+        const updateLegacy = this.db.prepare(
+          "UPDATE model_pricing SET input_per_1m = ?, cache_read_per_1m = ?, output_per_1m = ? WHERE id = ?"
+        );
+        for (const u of legacyUpdates) {
+          updateLegacy.run(u.inputPer1M, u.cacheReadPer1M, u.outputPer1M, u.id);
+        }
+      }
+
+      if (missingDefaults.length > 0) {
+        const activeMissing = missingDefaults.filter((r) => !r.retired);
+        const retiredMissing = missingDefaults.filter((r) => Boolean(r.retired));
+        let minSort = existingRows.reduce(
+          (m, r) => Math.min(m, Number(r.sort_order)),
+          0
+        );
+        let maxSort = existingRows.reduce(
+          (m, r) => Math.max(m, Number(r.sort_order)),
+          -1
+        );
+
+        let nextActiveSort = minSort - activeMissing.length;
+        for (const rule of activeMissing) {
+          insertRule.run(
+            rule.id,
+            rule.pattern,
+            rule.label,
+            rule.inputPer1M,
+            rule.cacheReadPer1M,
+            rule.outputPer1M,
+            rule.enabled ? 1 : 0,
+            typeof rule.retired === "boolean" ? (rule.retired ? 1 : 0) : null,
+            nextActiveSort++
+          );
+          seededIds.add(rule.id);
+        }
+
+        for (const rule of retiredMissing) {
+          maxSort += 1;
+          insertRule.run(
+            rule.id,
+            rule.pattern,
+            rule.label,
+            rule.inputPer1M,
+            rule.cacheReadPer1M,
+            rule.outputPer1M,
+            rule.enabled ? 1 : 0,
+            typeof rule.retired === "boolean" ? (rule.retired ? 1 : 0) : null,
+            maxSort
+          );
+          seededIds.add(rule.id);
+        }
+      }
+
+      upsertMeta.run(SEEDED_META_KEY, JSON.stringify(Array.from(seededIds)));
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
   }
 
   getIndexedFile(filePath: string): IndexedFileRow | null {

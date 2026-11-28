@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   addPricingRuleForModel,
+  ANTHROPIC_PRICING_DOCS_URL,
   DEFAULT_PRICING_RULES,
   describePricingRuleSource,
+  GEMINI_PRICING_DOCS_URL,
   getModelAvailability,
   getRemainingUnpricedModels,
   isDefaultRetiredModelPattern,
   matchPricingRule,
   matchesModelPattern,
+  PRICING_CATALOG_VERIFIED_DATE,
   type PricingRuleSourceBadge
 } from "../../shared/pricing";
 import type {
@@ -24,7 +27,26 @@ interface Props {
   saving: boolean;
   onClose: () => void;
   onSave: (rules: ModelPricingRule[]) => Promise<void>;
+  onOpenExternalUrl?: (url: string) => void;
 }
+
+const ExternalLinkIcon: React.FC = () => (
+  <svg
+    width="10"
+    height="10"
+    viewBox="0 0 12 12"
+    fill="none"
+    aria-hidden="true"
+  >
+    <path
+      d="M7 1.5H10.5V5M10.5 1.5L5.5 6.5M9.5 7.5V9.5C9.5 10.0523 9.05228 10.5 8.5 10.5H2.5C1.94772 10.5 1.5 10.0523 1.5 9.5V3.5C1.5 2.94772 1.94772 2.5 2.5 2.5H4.5"
+      stroke="currentColor"
+      strokeWidth="1.25"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
 
 function resolveRuleAutoStatus(
   pattern: string,
@@ -104,7 +126,8 @@ export const SettingsModal: React.FC<Props> = ({
   latestGlobalActivityMs = 0,
   saving,
   onClose,
-  onSave
+  onSave,
+  onOpenExternalUrl
 }) => {
   const [draft, setDraft] = useState<ModelPricingRule[]>(() =>
     rules.map((r) => ({ ...r }))
@@ -178,7 +201,15 @@ export const SettingsModal: React.FC<Props> = ({
         : draft.find(
             (r) => !r.enabled && r.pattern.trim().toLowerCase() === normalized
           );
-      const targetRule = existingMatch ?? disabledMatch;
+      const catalogMatch =
+        existingMatch || disabledMatch
+          ? null
+          : matchPricingRule(trimmed, DEFAULT_PRICING_RULES);
+      const restoredCatalog =
+        catalogMatch && !draft.some((r) => r.id === catalogMatch.id)
+          ? catalogMatch
+          : null;
+      const targetRule = existingMatch ?? disabledMatch ?? restoredCatalog;
       const targetId = targetRule?.id ?? newId;
 
       setDraft((prev) => addPricingRuleForModel(prev, trimmed, () => newId));
@@ -285,6 +316,16 @@ export const SettingsModal: React.FC<Props> = ({
     onClose();
   };
 
+  const handleOpenUrl = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    url: string
+  ) => {
+    if (onOpenExternalUrl) {
+      e.preventDefault();
+      onOpenExternalUrl(url);
+    }
+  };
+
   const isFiltered = visibleRows.length !== draft.length;
 
   return (
@@ -298,11 +339,27 @@ export const SettingsModal: React.FC<Props> = ({
         </div>
 
         <div className="pricing-source-note">
-          <strong>Price sources:</strong> Built-in defaults (<code>Gemini API</code>,{" "}
-          <code>Anthropic API</code>) are static public API standard-tier (≤200k)
-          reference rates bundled with Flight Recorder. Unlisted models remain{" "}
-          <code>Unpriced</code>, and newly added rules start at <code>$0</code> so
-          you explicitly enter your own rates.
+          <strong>Price sources:</strong> Listed models are priced automatically from official{" "}
+          <a
+            href={GEMINI_PRICING_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="pricing-inline-link"
+            onClick={(e) => handleOpenUrl(e, GEMINI_PRICING_DOCS_URL)}
+          >
+            Google Gemini API Pricing
+          </a>{" "}
+          and{" "}
+          <a
+            href={ANTHROPIC_PRICING_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="pricing-inline-link"
+            onClick={(e) => handleOpenUrl(e, ANTHROPIC_PRICING_DOCS_URL)}
+          >
+            Anthropic API Pricing
+          </a>{" "}
+          standard-tier docs (verified <code>{PRICING_CATALOG_VERIFIED_DATE}</code>; click any <code>Source</code> badge to inspect its reference). Unlisted or internal model aliases stay <code>Unpriced</code> rather than being guessed.
         </div>
 
         {actionableUnpriced.length > 0 && (
@@ -376,7 +433,7 @@ export const SettingsModal: React.FC<Props> = ({
                 <th title="Optional manual override (auto-detected otherwise)">Retired</th>
                 <th>Model Pattern</th>
                 <th>Label</th>
-                <th title="Whether this rate is a built-in static API reference or user-defined">Source</th>
+                <th title="Official static provider documentation source or custom override">Source</th>
                 <th className="text-right">Input $/1M</th>
                 <th className="text-right">Cache $/1M</th>
                 <th className="text-right">Output $/1M</th>
@@ -485,16 +542,35 @@ export const SettingsModal: React.FC<Props> = ({
                       </div>
                     </td>
                     <td>
-                      <span
-                        className={`badge ${
-                          sourceMeta.kind === "builtin"
-                            ? "badge-source-builtin"
-                            : "badge-source-custom"
-                        }`}
-                        title={sourceMeta.detail}
-                      >
-                        {sourceMeta.label}
-                      </span>
+                      {sourceMeta.kind === "builtin" && sourceMeta.url ? (
+                        <button
+                          type="button"
+                          className="badge badge-source-builtin badge-source-link"
+                          title={sourceMeta.detail}
+                          onClick={() => {
+                            const url = sourceMeta.url!;
+                            if (onOpenExternalUrl) {
+                              onOpenExternalUrl(url);
+                            } else if (typeof window !== "undefined") {
+                              window.open(url, "_blank", "noopener,noreferrer");
+                            }
+                          }}
+                        >
+                          <span>{sourceMeta.label}</span>
+                          <ExternalLinkIcon />
+                        </button>
+                      ) : (
+                        <span
+                          className={`badge ${
+                            sourceMeta.kind === "builtin"
+                              ? "badge-source-builtin"
+                              : "badge-source-custom"
+                          }`}
+                          title={sourceMeta.detail}
+                        >
+                          {sourceMeta.label}
+                        </span>
+                      )}
                     </td>
                     <td className="text-right">
                       <input
