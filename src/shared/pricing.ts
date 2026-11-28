@@ -322,6 +322,54 @@ export function matchPricingRule(
   return findBestRuleMatch(normalized, enabled);
 }
 
+export function getRemainingUnpricedModels(
+  unpricedModels: string[],
+  rules: ModelPricingRule[]
+): string[] {
+  return unpricedModels.filter(
+    (m) => !isUnpriceablePlaceholderModel(m) && !matchPricingRule(m, rules)
+  );
+}
+
+function createDefaultPricingRuleId(): string {
+  return `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function addPricingRuleForModel(
+  rules: ModelPricingRule[],
+  modelName: string,
+  createId: () => string = createDefaultPricingRuleId
+): ModelPricingRule[] {
+  const trimmed = (modelName || "").trim();
+  if (!trimmed || isUnpriceablePlaceholderModel(trimmed)) {
+    return rules;
+  }
+  if (matchPricingRule(trimmed, rules)) {
+    return rules;
+  }
+  const normalized = trimmed.toLowerCase();
+  const disabledIdx = rules.findIndex(
+    (r) => !r.enabled && r.pattern.trim().toLowerCase() === normalized
+  );
+  if (disabledIdx !== -1) {
+    return rules.map((r, idx) =>
+      idx === disabledIdx ? { ...r, enabled: true } : r
+    );
+  }
+  return [
+    ...rules,
+    {
+      id: createId(),
+      pattern: trimmed,
+      label: trimmed,
+      inputPer1M: 0,
+      cacheReadPer1M: 0,
+      outputPer1M: 0,
+      enabled: true
+    }
+  ];
+}
+
 export interface StepCostEstimate {
   unpriced: boolean;
   inputUsd: number | null;

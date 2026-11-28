@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import {
+  addPricingRuleForModel,
   DEFAULT_PRICING_RULES,
   describePricingRuleSource,
   getModelAvailability,
+  getRemainingUnpricedModels,
   isDefaultRetiredModelPattern,
-  isUnpriceablePlaceholderModel,
   matchesModelPattern
 } from "../../shared/pricing";
 import type {
@@ -76,13 +77,17 @@ export const SettingsModal: React.FC<Props> = ({
   };
 
   const addEmptyRule = (modelName?: string) => {
+    if (modelName !== undefined) {
+      setDraft((prev) => addPricingRuleForModel(prev, modelName));
+      return;
+    }
     const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setDraft((prev) => [
       ...prev,
       {
         id,
-        pattern: modelName || "gemini-*",
-        label: modelName || "Custom Model",
+        pattern: "gemini-*",
+        label: "Custom Model",
         inputPer1M: 0,
         cacheReadPer1M: 0,
         outputPer1M: 0,
@@ -99,9 +104,7 @@ export const SettingsModal: React.FC<Props> = ({
     setDraft(DEFAULT_PRICING_RULES.map((r) => ({ ...r })));
   };
 
-  const actionableUnpriced = unpricedModels.filter(
-    (m) => !isUnpriceablePlaceholderModel(m)
-  );
+  const actionableUnpriced = getRemainingUnpricedModels(unpricedModels, draft);
 
   const handleSave = async () => {
     const cleaned = draft
@@ -128,22 +131,14 @@ export const SettingsModal: React.FC<Props> = ({
       <div className="modal-card">
         <div
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
             paddingBottom: 10,
             borderBottom: "1px solid var(--bdr-secondary)"
           }}
         >
-          <div>
-            <strong style={{ fontSize: 15 }}>Model USD Pricing (per 1M tokens)</strong>
-            <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
-              Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
-            </div>
+          <strong style={{ fontSize: 15 }}>Model USD Pricing (per 1M tokens)</strong>
+          <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
+            Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose}>
-            Close
-          </button>
         </div>
 
         <div className="pricing-source-note">

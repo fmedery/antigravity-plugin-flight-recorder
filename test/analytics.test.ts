@@ -30,11 +30,13 @@ import { findProjectRootForPath, inferProjectFromPaths } from "../src/server/sca
 import { createTrackerMcpServer } from "../src/server/tools.js";
 import type { ParsedTranscript } from "../src/server/transcriptParser.js";
 import {
+  addPricingRuleForModel,
   aggregateCosts,
   DEFAULT_PRICING_RULES,
   DEFAULT_PRICING_SOURCE_INFO,
   describePricingRuleSource,
   getModelAvailability,
+  getRemainingUnpricedModels,
   isModelRetired,
   isUnpriceablePlaceholderModel,
   MODEL_INACTIVE_THRESHOLD_MS
@@ -3169,4 +3171,111 @@ test("swarm_wait is excluded from activeMs, toolWallMs, toolSumMs, slow_step dia
   );
   assert.equal(switches.length, 1);
   assert.equal(switches[0].trigger, "Swarm orchestration / model switch");
+});
+
+test("getRemainingUnpricedModels and addPricingRuleForModel update draft pricing rules without duplicates", () => {
+  const unpriced = [
+    "unknown",
+    "auto",
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ];
+
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, DEFAULT_PRICING_RULES), [
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ]);
+
+  let seq = 0;
+  const nextId = () => `custom-test-${++seq}`;
+
+  // Adds a new rule once and immediately hides it from remaining unpriced models
+  const afterFirstAdd = addPricingRuleForModel(
+    DEFAULT_PRICING_RULES,
+    "claude-opus-5-5-medium",
+    nextId
+  );
+  assert.equal(afterFirstAdd.length, DEFAULT_PRICING_RULES.length + 1);
+  const addedRule = afterFirstAdd[afterFirstAdd.length - 1];
+  assert.equal(addedRule.id, "custom-test-1");
+  assert.equal(addedRule.pattern, "claude-opus-5-5-medium");
+  assert.equal(addedRule.label, "claude-opus-5-5-medium");
+  assert.equal(addedRule.enabled, true);
+  assert.equal(addedRule.inputPer1M, 0);
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, afterFirstAdd), [
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ]);
+
+  // Repeated clicks / calls for the same model are idempotent
+  const afterDuplicateAdd = addPricingRuleForModel(
+    afterFirstAdd,
+    "claude-opus-5-5-medium",
+    nextId
+  );
+  assert.equal(afterDuplicateAdd, afterFirstAdd);
+  assert.equal(afterDuplicateAdd.length, DEFAULT_PRICING_RULES.length + 1);
+
+  // Wildcard rule in draft removes all matching unpriced models and blocks duplicate adds
+  const withWildcard = addPricingRuleForModel(
+    afterFirstAdd,
+    "claude-opus-5-5-*",
+    nextId
+  );
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, withWildcard), [
+    "gemini-4-neon-high"
+  ]);
+  const afterCoveredAdd = addPricingRuleForModel(
+    withWildcard,
+    "claude-opus-5-5-high",
+    nextId
+  );
+  assert.equal(afterCoveredAdd, withWildcard);
+
+  // Disabling or removing a draft rule restores the model to the unpriced list
+  const withDisabled = afterFirstAdd.map((r) =>
+    r.id === "custom-test-1" ? { ...r, enabled: false } : r
+  );
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, withDisabled), [
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ]);
+
+  // Re-adding a model with an existing disabled exact-match rule re-enables it instead of duplicating
+  const reenabled = addPricingRuleForModel(
+    withDisabled,
+    "claude-opus-5-5-medium",
+    nextId
+  );
+  assert.equal(reenabled.length, withDisabled.length);
+  assert.equal(reenabled.find((r) => r.id === "custom-test-1")?.enabled, true);
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, reenabled), [
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ]);
+
+  // Removing the rule restores it to remaining unpriced models
+  const removed = reenabled.filter((r) => r.id !== "custom-test-1");
+  assert.deepEqual(getRemainingUnpricedModels(unpriced, removed), [
+    "claude-opus-5-5-medium",
+    "claude-opus-5-5-high",
+    "gemini-4-neon-high"
+  ]);
+
+  // Placeholders and blanks are ignored
+  assert.equal(addPricingRuleForModel(removed, "unknown", nextId), removed);
+  assert.equal(addPricingRuleForModel(removed, "  ", nextId), removed);
+
+  // SettingsModal removes redundant header Close button while keeping Cancel and Save Pricing
+  const modalPath = path.resolve(
+    import.meta.dirname,
+    "../../src/ui/components/SettingsModal.tsx"
+  );
+  const modalSource = fs.readFileSync(modalPath, "utf8");
+  assert.doesNotMatch(modalSource, />\s*Close\s*<\/button>/);
+  assert.match(modalSource, />\s*Cancel\s*<\/button>/);
+  assert.match(modalSource, /"Save Pricing"/);
 });
