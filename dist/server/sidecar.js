@@ -5009,12 +5009,12 @@ function analyzeConversation(parsed, hookEvents, meta) {
     plannerStepsAnalyzed,
     analyzedTools,
     filesTouched
-  ), title = parsed.title;
-  if (!(parsed.hasExplicitUserPrompt ?? !0) || title === parsed.conversationId.slice(0, 8)) {
+  ), promptTitle = parsed.title, hasExplicitPrompt = parsed.hasExplicitUserPrompt ?? !0;
+  if (!hasExplicitPrompt || promptTitle === parsed.conversationId.slice(0, 8)) {
     let roleOrType = meta.subagentRole || meta.subagentType;
-    roleOrType && parsed.systemTaskPreview ? title = `${roleOrType} \u2014 ${parsed.systemTaskPreview}`.slice(0, 80) : roleOrType ? title = roleOrType : parsed.systemTaskPreview && (title = parsed.systemTaskPreview.slice(0, 76));
+    roleOrType && parsed.systemTaskPreview ? promptTitle = `${roleOrType} \u2014 ${parsed.systemTaskPreview}`.slice(0, 80) : roleOrType ? promptTitle = roleOrType : parsed.systemTaskPreview && (promptTitle = parsed.systemTaskPreview.slice(0, 76));
   }
-  let resolvedModels = plannerStepsAnalyzed.length > 0 ? Array.from(
+  let firstPromptPreview = hasExplicitPrompt && parsed.title && parsed.title !== parsed.conversationId.slice(0, 8) ? parsed.title : null, cleanSidebarTitle = !meta.parentConversationId && typeof meta.sidebarTitle == "string" && meta.sidebarTitle.trim() ? meta.sidebarTitle.trim() : null, title = cleanSidebarTitle ?? promptTitle, titleSource = cleanSidebarTitle ? "sidebar" : "prompt", resolvedModels = plannerStepsAnalyzed.length > 0 ? Array.from(
     new Set(
       plannerStepsAnalyzed.map((p) => p.model).filter((m) => m && m !== "unknown")
     )
@@ -5022,6 +5022,8 @@ function analyzeConversation(parsed, hookEvents, meta) {
   return {
     conversationId: parsed.conversationId,
     title,
+    titleSource,
+    firstPromptPreview,
     surface: meta.surface,
     transcriptPath: parsed.transcriptPath,
     projectPath: meta.projectPath,
@@ -5524,6 +5526,8 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
   return {
     conversationId: row.conversationId,
     title: row.title,
+    titleSource: row.titleSource ?? "prompt",
+    firstPromptPreview: row.firstPromptPreview ?? null,
     surface: row.surface,
     projectPath: row.projectPath,
     projectName: projectDisplayName(row.projectPath),
@@ -6209,6 +6213,88 @@ import fs5 from "node:fs";
 import os2 from "node:os";
 import path3 from "node:path";
 
+// src/server/conversationTitles.ts
+var DEFAULT_TIMEOUT_MS = 2500, DEFAULT_MAX_PAGES = 10, DEFAULT_PAGE_SIZE = 100;
+function isLoopbackAddress(rawAddress) {
+  if (typeof rawAddress != "string") return null;
+  let trimmed = rawAddress.trim();
+  if (!trimmed) return null;
+  let rest = trimmed;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    if (!/^http:\/\//i.test(trimmed)) return null;
+    rest = trimmed.slice(7);
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^localhost:/i.test(trimmed))
+    return null;
+  if (!rest || /[@?#]/.test(rest) || (rest = rest.replace(/\/+$/, ""), !rest || rest.includes("/"))) return null;
+  let host, portStr, bracketMatch = /^\[([^\]]+)\]:(\d+)$/.exec(rest);
+  if (bracketMatch)
+    host = bracketMatch[1].toLowerCase(), portStr = bracketMatch[2];
+  else {
+    let colonIdx = rest.lastIndexOf(":");
+    if (colonIdx <= 0 || (host = rest.slice(0, colonIdx).toLowerCase(), portStr = rest.slice(colonIdx + 1), host.includes(":"))) return null;
+  }
+  if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" || !/^\d+$/.test(portStr)) return null;
+  let port = Number(portStr);
+  return !Number.isInteger(port) || port < 1 || port > 65535 ? null : `http://${host === "::1" ? "[::1]" : host}:${port}`;
+}
+async function fetchSidebarConversationTitles(options = {}) {
+  let result = /* @__PURE__ */ new Map(), lsAddress = (options.lsAddress ?? process.env.ANTIGRAVITY_LS_ADDRESS ?? "").trim(), csrfToken = (options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? "").trim();
+  if (!lsAddress || !csrfToken)
+    return result;
+  let baseUrl = isLoopbackAddress(lsAddress);
+  if (!baseUrl)
+    return result;
+  let fetchFn = options.fetchFn ?? globalThis.fetch;
+  if (typeof fetchFn != "function")
+    return result;
+  let timeoutMs = typeof options.timeoutMs == "number" && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS, maxPages = typeof options.maxPages == "number" && options.maxPages > 0 ? Math.floor(options.maxPages) : DEFAULT_MAX_PAGES, pageSize = typeof options.pageSize == "number" && options.pageSize > 0 ? Math.min(100, Math.floor(options.pageSize)) : DEFAULT_PAGE_SIZE, endpoint = `${baseUrl}/product.v1.ConversationService/ListConversations`, seenTokens = /* @__PURE__ */ new Set(), pageToken = "";
+  for (let page = 0; page < maxPages; page++) {
+    let controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
+    typeof timer.unref == "function" && timer.unref();
+    try {
+      let bodyPayload = {
+        pageSize,
+        includeArchived: !0
+      };
+      pageToken && (bodyPayload.pageToken = pageToken);
+      let res = await fetchFn(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-antigravity-csrf-token": csrfToken
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal
+      });
+      if (!res.ok)
+        break;
+      let data = await res.json(), list = Array.isArray(data?.conversations) ? data.conversations : [];
+      for (let item of list) {
+        if (!item || typeof item != "object") continue;
+        let conv = item, id = typeof conv.id == "string" ? conv.id.trim() : "";
+        if (!id) continue;
+        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawTitle = customTitle || summaryTitle;
+        if (!rawTitle) continue;
+        let cleanTitle = sanitizePreviewText(rawTitle, 120);
+        cleanTitle && result.set(id, {
+          title: cleanTitle,
+          isCustomTitle: !!customTitle
+        });
+      }
+      let nextToken = typeof data?.nextPageToken == "string" ? data.nextPageToken.trim() : "";
+      if (!nextToken || seenTokens.has(nextToken))
+        break;
+      seenTokens.add(nextToken), pageToken = nextToken;
+    } catch {
+      break;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return result;
+}
+
 // src/server/hookIngestor.ts
 import crypto from "node:crypto";
 import fs4 from "node:fs";
@@ -6679,7 +6765,9 @@ function runScan(options) {
   return inFlightScans.set(key, promise), promise;
 }
 async function runScanInternal(options) {
-  let { db, dataDir } = options, eventsPath = options.eventsPath ?? path3.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], skipped = 0;
+  let { db, dataDir } = options, eventsPath = options.eventsPath ?? path3.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
+    () => /* @__PURE__ */ new Map()
+  ), hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], skipped = 0;
   for (let item of discovered) {
     let indexed = db.getIndexedFile(item.transcriptPath), existingConv = db.getConversationRecord(item.conversationId), latestHookTs = db.getLatestHookTsForConversation(item.conversationId), override = db.getProjectOverride(item.conversationId), fileUnchanged = indexed !== null && indexed.fileSize === item.size && Math.abs(indexed.mtimeMs - item.mtimeMs) < 1 && (!existingConv || item.swarmMetaMtimeMs <= existingConv.indexedAtMs), hookUnchanged = !touchedByHooks.has(item.conversationId) && (!existingConv || latestHookTs <= existingConv.indexedAtMs), overrideUnchanged = !override || !existingConv || override.updatedAtMs <= existingConv.indexedAtMs;
     if (fileUnchanged && hookUnchanged && overrideUnchanged && existingConv) {
@@ -6748,9 +6836,10 @@ async function runScanInternal(options) {
           hookEvents,
           db,
           subagentLinks
-        ), swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, analyzed = analyzeConversation(parsed, hookEvents, {
+        ), swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, sidebarTitle = meta.parentConversationId ? null : sidebarTitles.get(item.conversationId)?.title ?? null, analyzed = analyzeConversation(parsed, hookEvents, {
           surface: item.surface,
           ...meta,
+          sidebarTitle,
           swarmRole,
           swarmTitle,
           swarmTasks
@@ -6797,11 +6886,13 @@ async function runScanInternal(options) {
       childId
     ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
   }
+  let titlesUpdated = sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0;
   return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length,
     transcriptsIndexed: indexedCount,
-    transcriptsSkipped: skipped
+    transcriptsSkipped: skipped,
+    titlesUpdated
   };
 }
 
@@ -6846,7 +6937,7 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.5.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.5.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
@@ -6951,7 +7042,7 @@ async function fetchLatestVersionInfo(fetchImpl, timeoutMs) {
   return { ok: !1, message: `GitHub returned HTTP ${relRes.status}.` };
 }
 async function checkForUpdate(opts = {}) {
-  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, nowMs = opts.nowMs ?? Date.now(), useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
+  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2, cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, nowMs = opts.nowMs ?? Date.now(), useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
   if (useCache) {
     let cached = checkCache.get(cacheKey);
     if (cached && nowMs < cached.expiresAtMs)
@@ -7056,7 +7147,8 @@ function createTrackerAppService(ctx) {
     db: ctx.db,
     dataDir: ctx.dataDir,
     brainRoots: ctx.brainRoots,
-    eventsPath: ctx.eventsPath
+    eventsPath: ctx.eventsPath,
+    fetchSidebarTitles: ctx.fetchSidebarTitles
   });
   return {
     scanNow,
@@ -7088,7 +7180,7 @@ function createTrackerAppService(ctx) {
       return detail;
     },
     async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0;
+      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -7279,6 +7371,8 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       CREATE TABLE IF NOT EXISTS conversations (
         conversation_id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
+        title_source TEXT NOT NULL DEFAULT 'prompt',
+        first_prompt_preview TEXT,
         surface TEXT NOT NULL,
         transcript_path TEXT NOT NULL,
         project_path TEXT NOT NULL,
@@ -7470,6 +7564,10 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       "ALTER TABLE conversations ADD COLUMN has_token_telemetry INTEGER NOT NULL DEFAULT 1;"
     ), convCols.some((c) => c.name === "swarm_role") || this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_role TEXT;"), convCols.some((c) => c.name === "swarm_title") || this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_title TEXT;"), convCols.some((c) => c.name === "swarm_tasks_json") || this.db.exec(
       "ALTER TABLE conversations ADD COLUMN swarm_tasks_json TEXT NOT NULL DEFAULT '{}';"
+    ), convCols.some((c) => c.name === "title_source") || this.db.exec(
+      "ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt';"
+    ), convCols.some((c) => c.name === "first_prompt_preview") || this.db.exec(
+      "ALTER TABLE conversations ADD COLUMN first_prompt_preview TEXT;"
     ), this.db.prepare("PRAGMA table_info(tool_calls)").all().some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
       "ALTER TABLE tool_calls ADD COLUMN child_conversation_ids_json TEXT NOT NULL DEFAULT '[]';"
     ), this.db.prepare("PRAGMA table_info(model_pricing)").all().some((c) => c.name === "retired") || this.db.exec("ALTER TABLE model_pricing ADD COLUMN retired INTEGER;");
@@ -7675,7 +7773,7 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
     try {
       if (this.db.prepare(`
           INSERT INTO conversations (
-            conversation_id, title, surface, transcript_path, project_path, project_source,
+            conversation_id, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
             parent_conversation_id, subagent_role, subagent_type,
             swarm_role, swarm_title, swarm_tasks_json,
             started_at_ms, ended_at_ms, termination_reason,
@@ -7683,9 +7781,11 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             title = excluded.title,
+            title_source = excluded.title_source,
+            first_prompt_preview = COALESCE(excluded.first_prompt_preview, conversations.first_prompt_preview),
             surface = excluded.surface,
             transcript_path = excluded.transcript_path,
             project_path = excluded.project_path,
@@ -7721,6 +7821,8 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         `).run(
         input.conversationId,
         input.title,
+        input.titleSource ?? "prompt",
+        input.firstPromptPreview ?? null,
         input.surface,
         input.transcriptPath,
         input.projectPath,
@@ -8028,11 +8130,40 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
     }
     return { signals, latestGlobalActivityMs };
   }
+  syncSidebarTitles(titles) {
+    if (titles.size === 0) return 0;
+    let rows = this.db.prepare(
+      "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations"
+    ).all(), updateStmt = this.db.prepare(`
+      UPDATE conversations
+      SET title = ?,
+          title_source = 'sidebar',
+          first_prompt_preview = COALESCE(first_prompt_preview, ?)
+      WHERE conversation_id = ?
+    `), updatedCount = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (let row of rows) {
+        let convId = String(row.conversation_id ?? ""), parentId = row.parent_conversation_id ? String(row.parent_conversation_id) : "";
+        if (!convId || parentId) continue;
+        let entry = titles.get(convId);
+        if (!entry || !entry.title) continue;
+        let currentTitle = String(row.title ?? ""), currentSource = row.title_source === "sidebar" ? "sidebar" : "prompt", currentFirstPrompt = row.first_prompt_preview ? String(row.first_prompt_preview) : null, fallbackPrompt = !currentFirstPrompt && currentSource !== "sidebar" && currentTitle && currentTitle !== convId.slice(0, 8) ? currentTitle : null, titleChanged = currentTitle !== entry.title || currentSource !== "sidebar";
+        (titleChanged || fallbackPrompt !== null && !currentFirstPrompt) && (updateStmt.run(entry.title, fallbackPrompt, convId), titleChanged && (updatedCount += 1));
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      throw this.db.exec("ROLLBACK"), err;
+    }
+    return updatedCount;
+  }
 };
 function mapStoredConversationRow(r) {
   return {
     conversationId: String(r.conversation_id),
     title: String(r.title),
+    titleSource: r.title_source === "sidebar" ? "sidebar" : "prompt",
+    firstPromptPreview: r.first_prompt_preview ? String(r.first_prompt_preview) : null,
     surface: String(r.surface),
     transcriptPath: String(r.transcript_path),
     projectPath: String(r.project_path),

@@ -2,6 +2,8 @@ export type SurfaceType = "antigravity" | "cli" | "ide" | "unknown";
 
 export type SwarmRole = "coordinator" | "worker";
 
+export type ConversationTitleSource = "sidebar" | "prompt";
+
 export interface ChildConversationLink {
   conversationId: string;
   role: string | null;
@@ -283,6 +285,8 @@ export interface DiagnosticFinding {
 export interface ConversationSummary {
   conversationId: string;
   title: string;
+  titleSource?: ConversationTitleSource;
+  firstPromptPreview?: string | null;
   surface: SurfaceType;
   projectPath: string;
   projectName: string;

@@ -39,6 +39,7 @@ export const AppRoot: React.FC = () => {
 
   const [connected, setConnected] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
+  const [canOpenConversation, setCanOpenConversation] = useState(false);
   const [loading, setLoading] = useState(true);
   const [rescanning, setRescanning] = useState(false);
   const [savingPricing, setSavingPricing] = useState(false);
@@ -196,6 +197,7 @@ export const AppRoot: React.FC = () => {
         if (cancelled) return;
         setConnected(true);
         setCanMessage(caps.canMessage);
+        setCanOpenConversation(caps.canOpenConversation);
 
         if (!receivedDashboardRef.current) {
           void loadDashboard();
@@ -448,6 +450,18 @@ export const AppRoot: React.FC = () => {
     if (!res.ok) {
       setStatusNotice(
         res.reason ?? "File viewer side pane is unavailable in this view."
+      );
+      setTimeout(() => setStatusNotice(null), 3000);
+    }
+  };
+
+  const handleOpenConversation = async (conversationId: string) => {
+    const bridge = bridgeRef.current;
+    if (!bridge) return;
+    const res = await bridge.openConversation(conversationId);
+    if (!res.ok) {
+      setStatusNotice(
+        res.reason ?? "Opening conversations directly is unavailable in this view."
       );
       setTimeout(() => setStatusNotice(null), 3000);
     }
@@ -766,6 +780,11 @@ export const AppRoot: React.FC = () => {
               onTimeRangeChange={(next) => void handleTimeRangeChange(next)}
               onSelectProject={(p) => void openProject(p)}
               onSelectChat={(id, stepIdx) => void openChat(id, stepIdx)}
+              onOpenConversation={
+                canOpenConversation
+                  ? (id) => void handleOpenConversation(id)
+                  : undefined
+              }
               onOpenSettings={() => setShowSettings(true)}
               onTroubleshootPrompt={handleTroubleshootPrompt}
             />
@@ -783,6 +802,11 @@ export const AppRoot: React.FC = () => {
               updatingRange={updatingRange}
               onTimeRangeChange={(next) => void handleTimeRangeChange(next)}
               onSelectChat={(id, stepIdx) => void openChat(id, stepIdx)}
+              onOpenConversation={
+                canOpenConversation
+                  ? (id) => void handleOpenConversation(id)
+                  : undefined
+              }
               onOpenFile={handleOpenFileInAuxPane}
               onOpenSettings={() => setShowSettings(true)}
               onTroubleshootPrompt={handleTroubleshootPrompt}
@@ -801,6 +825,11 @@ export const AppRoot: React.FC = () => {
               initialHighlightStep={initialChatStep}
               onAssignProject={handleAssignProject}
               onSelectChat={(id, stepIdx) => void openChat(id, stepIdx)}
+              onOpenConversation={
+                canOpenConversation
+                  ? (id) => void handleOpenConversation(id)
+                  : undefined
+              }
               onOpenSettings={() => setShowSettings(true)}
               onTroubleshootPrompt={handleTroubleshootPrompt}
             />

@@ -18,6 +18,10 @@ import type {
   SwarmRole
 } from "../shared/types.js";
 import { analyzeConversation } from "./analytics.js";
+import {
+  fetchSidebarConversationTitles,
+  type SidebarConversationTitle
+} from "./conversationTitles.js";
 import type { HookEventRow, TrackerDatabase } from "./db.js";
 import { ingestHookEvents } from "./hookIngestor.js";
 import { parseTranscriptFile, type ParsedTranscript } from "./transcriptParser.js";
@@ -32,6 +36,7 @@ export interface ScannerOptions {
   dataDir: string;
   brainRoots?: BrainRootConfig[];
   eventsPath?: string;
+  fetchSidebarTitles?: () => Promise<Map<string, SidebarConversationTitle>>;
 }
 
 export interface ScanStats {
@@ -39,6 +44,7 @@ export interface ScanStats {
   transcriptsDiscovered: number;
   transcriptsIndexed: number;
   transcriptsSkipped: number;
+  titlesUpdated?: number;
 }
 
 interface DiscoveredTranscript {
@@ -713,6 +719,15 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
   const eventsPath = options.eventsPath ?? path.join(dataDir, "events.jsonl");
   const brainRoots = options.brainRoots ?? defaultBrainRoots();
 
+  const fetchTitles =
+    options.fetchSidebarTitles ??
+    (process.env.NODE_ENV === "test"
+      ? async () => new Map<string, SidebarConversationTitle>()
+      : () => fetchSidebarConversationTitles());
+  const sidebarTitles = await fetchTitles().catch(
+    () => new Map<string, SidebarConversationTitle>()
+  );
+
   const hookResult = ingestHookEvents(db, eventsPath);
   const touchedByHooks = new Set(hookResult.touchedConversationIds);
 
@@ -861,9 +876,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
           ? swarmMeta.tasks
           : undefined;
 
+      const sidebarTitle = !meta.parentConversationId
+        ? (sidebarTitles.get(item.conversationId)?.title ?? null)
+        : null;
+
       const analyzed = analyzeConversation(parsed, hookEvents, {
         surface: item.surface,
         ...meta,
+        sidebarTitle,
         swarmRole,
         swarmTitle,
         swarmTasks
@@ -943,10 +963,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
+  const titlesUpdated =
+    sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0;
+
   return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length,
     transcriptsIndexed: indexedCount,
-    transcriptsSkipped: skipped
+    transcriptsSkipped: skipped,
+    titlesUpdated
   };
 }

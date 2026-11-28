@@ -33,6 +33,7 @@ import type {
   ChildConversationLink,
   ConversationDetail,
   ConversationSummary,
+  ConversationTitleSource,
   DiagnosticFinding,
   FileTouchRecord,
   ModelAvailabilitySignal,
@@ -46,6 +47,7 @@ import type {
   ToolCategory,
   TurnRecord
 } from "../shared/types.js";
+import type { SidebarConversationTitle } from "./conversationTitles.js";
 import { extractUnavailableModelError } from "./transcriptParser.js";
 
 export interface HookEventRow {
@@ -78,6 +80,8 @@ export interface IndexedFileRow {
 export interface PersistConversationInput {
   conversationId: string;
   title: string;
+  titleSource?: ConversationTitleSource;
+  firstPromptPreview?: string | null;
   surface: SurfaceType;
   transcriptPath: string;
   projectPath: string;
@@ -164,6 +168,8 @@ export class TrackerDatabase {
       CREATE TABLE IF NOT EXISTS conversations (
         conversation_id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
+        title_source TEXT NOT NULL DEFAULT 'prompt',
+        first_prompt_preview TEXT,
         surface TEXT NOT NULL,
         transcript_path TEXT NOT NULL,
         project_path TEXT NOT NULL,
@@ -375,6 +381,16 @@ export class TrackerDatabase {
     if (!convCols.some((c) => c.name === "swarm_tasks_json")) {
       this.db.exec(
         "ALTER TABLE conversations ADD COLUMN swarm_tasks_json TEXT NOT NULL DEFAULT '{}';"
+      );
+    }
+    if (!convCols.some((c) => c.name === "title_source")) {
+      this.db.exec(
+        "ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt';"
+      );
+    }
+    if (!convCols.some((c) => c.name === "first_prompt_preview")) {
+      this.db.exec(
+        "ALTER TABLE conversations ADD COLUMN first_prompt_preview TEXT;"
       );
     }
 
@@ -656,7 +672,7 @@ export class TrackerDatabase {
       this.db
         .prepare(`
           INSERT INTO conversations (
-            conversation_id, title, surface, transcript_path, project_path, project_source,
+            conversation_id, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
             parent_conversation_id, subagent_role, subagent_type,
             swarm_role, swarm_title, swarm_tasks_json,
             started_at_ms, ended_at_ms, termination_reason,
@@ -664,9 +680,11 @@ export class TrackerDatabase {
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             title = excluded.title,
+            title_source = excluded.title_source,
+            first_prompt_preview = COALESCE(excluded.first_prompt_preview, conversations.first_prompt_preview),
             surface = excluded.surface,
             transcript_path = excluded.transcript_path,
             project_path = excluded.project_path,
@@ -703,6 +721,8 @@ export class TrackerDatabase {
         .run(
           input.conversationId,
           input.title,
+          input.titleSource ?? "prompt",
+          input.firstPromptPreview ?? null,
           input.surface,
           input.transcriptPath,
           input.projectPath,
@@ -1140,11 +1160,75 @@ export class TrackerDatabase {
 
     return { signals, latestGlobalActivityMs };
   }
+
+  syncSidebarTitles(titles: Map<string, SidebarConversationTitle>): number {
+    if (titles.size === 0) return 0;
+
+    const rows = this.db
+      .prepare(
+        "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations"
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const updateStmt = this.db.prepare(`
+      UPDATE conversations
+      SET title = ?,
+          title_source = 'sidebar',
+          first_prompt_preview = COALESCE(first_prompt_preview, ?)
+      WHERE conversation_id = ?
+    `);
+
+    let updatedCount = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (const row of rows) {
+        const convId = String(row.conversation_id ?? "");
+        const parentId = row.parent_conversation_id
+          ? String(row.parent_conversation_id)
+          : "";
+        if (!convId || parentId) continue;
+
+        const entry = titles.get(convId);
+        if (!entry || !entry.title) continue;
+
+        const currentTitle = String(row.title ?? "");
+        const currentSource: ConversationTitleSource =
+          row.title_source === "sidebar" ? "sidebar" : "prompt";
+        const currentFirstPrompt = row.first_prompt_preview
+          ? String(row.first_prompt_preview)
+          : null;
+
+        const fallbackPrompt =
+          !currentFirstPrompt &&
+          currentSource !== "sidebar" &&
+          currentTitle &&
+          currentTitle !== convId.slice(0, 8)
+            ? currentTitle
+            : null;
+
+        const titleChanged =
+          currentTitle !== entry.title || currentSource !== "sidebar";
+
+        if (titleChanged || (fallbackPrompt !== null && !currentFirstPrompt)) {
+          updateStmt.run(entry.title, fallbackPrompt, convId);
+          if (titleChanged) updatedCount += 1;
+        }
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return updatedCount;
+  }
 }
 
 export interface StoredConversationRow {
   conversationId: string;
   title: string;
+  titleSource?: ConversationTitleSource;
+  firstPromptPreview?: string | null;
   surface: SurfaceType;
   transcriptPath: string;
   projectPath: string;
@@ -1184,6 +1268,10 @@ function mapStoredConversationRow(r: Record<string, unknown>): StoredConversatio
   return {
     conversationId: String(r.conversation_id),
     title: String(r.title),
+    titleSource: r.title_source === "sidebar" ? "sidebar" : "prompt",
+    firstPromptPreview: r.first_prompt_preview
+      ? String(r.first_prompt_preview)
+      : null,
     surface: String(r.surface) as SurfaceType,
     transcriptPath: String(r.transcript_path),
     projectPath: String(r.project_path),

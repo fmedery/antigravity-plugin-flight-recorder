@@ -8,6 +8,7 @@ import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiStatusPill } from "./KpiStatusPill";
 import { ModelBreakdownPanel, ModelInlinePill } from "./ModelBreakdown";
+import { OpenChatIcon } from "./OpenChatIcon";
 import { PluginSkillLeaderboard } from "./PluginSkillLeaderboard";
 import { SkillToolMatrix } from "./SkillToolMatrix";
 import { TabStrip, type TabItem } from "./TabStrip";
@@ -24,6 +25,7 @@ interface Props {
   initialHighlightStep?: number | null;
   onAssignProject: (conversationId: string, projectPath: string) => Promise<void>;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
+  onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: () => void;
   onTroubleshootPrompt?: (prompt: string) => void;
 }
@@ -42,6 +44,7 @@ export const ChatDetailView: React.FC<Props> = ({
   initialHighlightStep = null,
   onAssignProject,
   onSelectChat,
+  onOpenConversation,
   onOpenSettings,
   onTroubleshootPrompt
 }) => {
@@ -133,6 +136,18 @@ export const ChatDetailView: React.FC<Props> = ({
     setTab("timeline");
   };
 
+  const firstPrompt =
+    s.titleSource === "sidebar"
+      ? s.firstPromptPreview ||
+        detail.turns.find(
+          (t) =>
+            t.promptPreview &&
+            t.promptPreview !== "(implicit start)" &&
+            t.promptPreview !== "(empty prompt)"
+        )?.promptPreview ||
+        null
+      : null;
+
   return (
     <div>
       <div
@@ -196,6 +211,13 @@ export const ChatDetailView: React.FC<Props> = ({
               </button>
             )}
           </div>
+          {firstPrompt &&
+            firstPrompt.trim() &&
+            firstPrompt.trim() !== s.title.trim() && (
+              <div className="chat-first-prompt truncate" title={firstPrompt}>
+                First prompt: {firstPrompt}
+              </div>
+            )}
           {s.swarmTitle && s.swarmTitle !== s.title && (
             <div
               style={{
@@ -274,6 +296,17 @@ export const ChatDetailView: React.FC<Props> = ({
             )}
           </div>
         </div>
+        {onOpenConversation && (
+          <button
+            type="button"
+            className="btn btn-sm chat-open-btn"
+            title="Jump to this conversation in Antigravity"
+            onClick={() => onOpenConversation(s.conversationId)}
+          >
+            <OpenChatIcon />
+            <span>Open chat</span>
+          </button>
+        )}
       </div>
 
       {showSubagents && detail.subagents.length > 0 && (

@@ -24,6 +24,11 @@ import { readInstalledVersion } from "./updateCheck.js";
 
 export type { TrackerServerContext };
 
+function formatConversationLink(title: string, conversationId: string): string {
+  const safeTitle = title.replace(/[\[\]]/g, (ch) => `\\${ch}`);
+  return `[${safeTitle}](conversation://${conversationId})`;
+}
+
 function fmtK(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
@@ -395,7 +400,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             : c.swarmRole === "worker" || c.subagentType === "swarm"
               ? `[Swarm Worker: ${c.subagentRole || "worker"}] `
               : "";
-        return `  - \`${c.conversationId}\` ${modeTag}"${c.title}": ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+        return `  - ${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
       });
 
       const ctxSummary = fmtContextHealth(s.contextHealth);
@@ -541,7 +546,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       }
 
       const textParts = [
-        `# Chat: ${s.title} (\`${s.conversationId}\`)`,
+        `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)`,
         `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`,
         ...(modeLine ? [modeLine] : []),
         ...combinedSwarmLines,

@@ -23,6 +23,7 @@ export interface InitialRoutePayload {
 export interface HostCapabilities {
   canMessage: boolean;
   canOpenFile: boolean;
+  canOpenConversation: boolean;
 }
 
 export interface HostConnectHandlers {
@@ -33,6 +34,7 @@ export interface HostBridge {
   connect(handlers: HostConnectHandlers): Promise<HostCapabilities>;
   callAction<T>(action: DashboardAction, args?: Record<string, unknown>): Promise<T>;
   openFileInAuxPane(filePath: string): Promise<{ ok: boolean; reason?: string }>;
+  openConversation(conversationId: string): Promise<{ ok: boolean; reason?: string }>;
   sendMessage(prompt: string): Promise<boolean>;
   openExternalLink(url: string): Promise<boolean>;
   dispose(): void;
@@ -314,7 +316,10 @@ export function createHostBridge(): HostBridge {
       const canOpenFile = Boolean(
         typeof window.sidecar?.ui?.toggleAuxPane === "function"
       );
-      return { canMessage, canOpenFile };
+      const canOpenConversation = Boolean(
+        typeof window.sidecar?.ui?.toggleConversation === "function"
+      );
+      return { canMessage, canOpenFile, canOpenConversation };
     },
 
     async callAction<T>(
@@ -374,6 +379,31 @@ export function createHostBridge(): HostBridge {
         return {
           ok: false,
           reason: "File viewer side pane is unavailable in this view."
+        };
+      }
+    },
+
+    async openConversation(
+      conversationId: string
+    ): Promise<{ ok: boolean; reason?: string }> {
+      const trimmed =
+        typeof conversationId === "string" ? conversationId.trim() : "";
+      if (
+        !trimmed ||
+        typeof window.sidecar?.ui?.toggleConversation !== "function"
+      ) {
+        return {
+          ok: false,
+          reason: "Opening conversations directly is unavailable in this host."
+        };
+      }
+      try {
+        window.sidecar.ui.toggleConversation(trimmed);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          reason: "Unable to open conversation in this view."
         };
       }
     },

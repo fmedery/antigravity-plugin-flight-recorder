@@ -34,7 +34,19 @@ import {
   ModelMixBar,
   type ModelShareBasis
 } from "./ModelBreakdown";
+import { OpenChatIcon } from "./OpenChatIcon";
 import { PluginSkillLeaderboard } from "./PluginSkillLeaderboard";
+
+function chatRowTitleTooltip(chat: ConversationSummary): string {
+  if (
+    chat.titleSource === "sidebar" &&
+    chat.firstPromptPreview &&
+    chat.firstPromptPreview !== chat.title
+  ) {
+    return `${chat.title}\nFirst prompt: ${chat.firstPromptPreview}`;
+  }
+  return chat.title;
+}
 import { SkillToolMatrix } from "./SkillToolMatrix";
 import { TabStrip, type TabItem } from "./TabStrip";
 import { TimeRangeBar } from "./TimeRangeBar";
@@ -263,6 +275,7 @@ interface AllProjectsProps {
   onTimeRangeChange?: (preset: TimeRangePreset) => void;
   onSelectProject: (projectPath: string) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
+  onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: () => void;
   onTroubleshootPrompt?: (prompt: string) => void;
 }
@@ -278,6 +291,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   onTimeRangeChange,
   onSelectProject,
   onSelectChat,
+  onOpenConversation,
   onOpenSettings,
   onTroubleshootPrompt
 }) => {
@@ -732,36 +746,52 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                           onClick={() => onSelectChat(c.conversationId)}
                         >
                           <td>
-                            <div
-                              className="truncate"
-                              style={{ maxWidth: 360, fontWeight: 500 }}
-                              title={c.title}
-                            >
-                              {c.swarmRole === "coordinator" ? (
-                                <span
-                                  className="badge badge-swarm"
-                                  style={{ marginRight: 6 }}
-                                >
-                                  Swarm
-                                </span>
-                              ) : c.swarmRole === "worker" || c.subagentType === "swarm" ? (
-                                <span
-                                  className="badge badge-swarm"
-                                  style={{ marginRight: 6 }}
-                                >
-                                  Swarm · {c.subagentRole || "worker"}
-                                </span>
-                              ) : (
-                                c.parentConversationId && (
+                            <div className="chat-title-row">
+                              <div
+                                className="truncate chat-title-text"
+                                style={{ maxWidth: 360, fontWeight: 500 }}
+                                title={chatRowTitleTooltip(c)}
+                              >
+                                {c.swarmRole === "coordinator" ? (
                                   <span
-                                    className="badge badge-info"
+                                    className="badge badge-swarm"
                                     style={{ marginRight: 6 }}
                                   >
-                                    Subagent
+                                    Swarm
                                   </span>
-                                )
+                                ) : c.swarmRole === "worker" || c.subagentType === "swarm" ? (
+                                  <span
+                                    className="badge badge-swarm"
+                                    style={{ marginRight: 6 }}
+                                  >
+                                    Swarm · {c.subagentRole || "worker"}
+                                  </span>
+                                ) : (
+                                  c.parentConversationId && (
+                                    <span
+                                      className="badge badge-info"
+                                      style={{ marginRight: 6 }}
+                                    >
+                                      Subagent
+                                    </span>
+                                  )
+                                )}
+                                {c.title}
+                              </div>
+                              {onOpenConversation && (
+                                <button
+                                  type="button"
+                                  className="chat-jump-btn"
+                                  title="Open conversation in Antigravity"
+                                  aria-label={`Open conversation "${c.title}" in Antigravity`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenConversation(c.conversationId);
+                                  }}
+                                >
+                                  <OpenChatIcon />
+                                </button>
                               )}
-                              {c.title}
                             </div>
                             <div
                               className="cell-sub"
@@ -826,6 +856,7 @@ interface ProjectDetailProps {
   updatingRange?: boolean;
   onTimeRangeChange?: (preset: TimeRangePreset) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
+  onOpenConversation?: (conversationId: string) => void;
   onOpenFile?: (filePath: string) => void;
   onOpenSettings: () => void;
   onTroubleshootPrompt?: (prompt: string) => void;
@@ -844,6 +875,7 @@ interface ProjectChatRowProps {
   isExpanded?: boolean;
   onToggleSubagents?: () => void;
   onSelect: (conversationId: string, stepIndex?: number) => void;
+  onOpenConversation?: (conversationId: string) => void;
 }
 
 const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
@@ -855,7 +887,8 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
   subagentCount = 0,
   isExpanded = false,
   onToggleSubagents,
-  onSelect
+  onSelect,
+  onOpenConversation
 }) => {
   const cTok =
     chat.tokens.inputTokens +
@@ -869,34 +902,50 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
       onClick={() => onSelect(chat.conversationId)}
     >
       <td style={isSubagent ? { paddingLeft: 22 } : undefined}>
-        <div
-          className="truncate"
-          style={{
-            maxWidth: 380,
-            fontWeight: isSubagent ? 400 : 600
-          }}
-          title={chat.title}
-        >
-          {!isSubagent && chat.swarmRole === "coordinator" && (
-            <span className="badge badge-swarm" style={{ marginRight: 6 }}>
-              Swarm
-            </span>
-          )}
-          {isSubagent && (
-            <span
-              className={
-                chat.swarmRole === "worker" || chat.subagentType === "swarm"
-                  ? "badge badge-swarm"
-                  : "badge badge-info"
-              }
-              style={{ marginRight: 6 }}
+        <div className="chat-title-row">
+          <div
+            className="truncate chat-title-text"
+            style={{
+              maxWidth: 380,
+              fontWeight: isSubagent ? 400 : 600
+            }}
+            title={chatRowTitleTooltip(chat)}
+          >
+            {!isSubagent && chat.swarmRole === "coordinator" && (
+              <span className="badge badge-swarm" style={{ marginRight: 6 }}>
+                Swarm
+              </span>
+            )}
+            {isSubagent && (
+              <span
+                className={
+                  chat.swarmRole === "worker" || chat.subagentType === "swarm"
+                    ? "badge badge-swarm"
+                    : "badge badge-info"
+                }
+                style={{ marginRight: 6 }}
+              >
+                {chat.swarmRole === "worker" || chat.subagentType === "swarm"
+                  ? `Swarm · ${chat.subagentRole || "worker"}`
+                  : chat.subagentRole || "Subagent"}
+              </span>
+            )}
+            {chat.title}
+          </div>
+          {onOpenConversation && (
+            <button
+              type="button"
+              className="chat-jump-btn"
+              title="Open conversation in Antigravity"
+              aria-label={`Open conversation "${chat.title}" in Antigravity`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenConversation(chat.conversationId);
+              }}
             >
-              {chat.swarmRole === "worker" || chat.subagentType === "swarm"
-                ? `Swarm · ${chat.subagentRole || "worker"}`
-                : chat.subagentRole || "Subagent"}
-            </span>
+              <OpenChatIcon />
+            </button>
           )}
-          {chat.title}
         </div>
         <div
           className="cell-sub"
@@ -986,6 +1035,7 @@ interface ProjectChatsTableProps {
   expandedChatIds: Set<string>;
   onToggleGroup: (rootId: string) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
+  onOpenConversation?: (conversationId: string) => void;
 }
 
 const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
@@ -995,7 +1045,8 @@ const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
   latestGlobalActivityMs = 0,
   expandedChatIds,
   onToggleGroup,
-  onSelectChat
+  onSelectChat,
+  onOpenConversation
 }) => (
   <div className="table-wrap">
     <table className="data-table">
@@ -1035,6 +1086,7 @@ const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
                       : undefined
                   }
                   onSelect={onSelectChat}
+                  onOpenConversation={onOpenConversation}
                 />
                 {isExpanded &&
                   g.subagents.map((sub) => (
@@ -1046,6 +1098,7 @@ const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
                       latestGlobalActivityMs={latestGlobalActivityMs}
                       isSubagent
                       onSelect={onSelectChat}
+                      onOpenConversation={onOpenConversation}
                     />
                   ))}
               </React.Fragment>
@@ -1067,6 +1120,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   updatingRange = false,
   onTimeRangeChange,
   onSelectChat,
+  onOpenConversation,
   onOpenFile,
   onOpenSettings,
   onTroubleshootPrompt
@@ -1373,6 +1427,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 expandedChatIds={expandedChatIds}
                 onToggleGroup={toggleChatGroup}
                 onSelectChat={onSelectChat}
+                onOpenConversation={onOpenConversation}
               />
             </div>
 
@@ -1589,6 +1644,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               expandedChatIds={expandedChatIds}
               onToggleGroup={toggleChatGroup}
               onSelectChat={onSelectChat}
+              onOpenConversation={onOpenConversation}
             />
           </div>
         )}

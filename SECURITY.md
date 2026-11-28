@@ -6,8 +6,9 @@ This document describes exactly what **Flight Recorder** (`flight-recorder`) rea
 
 ## 1. Zero Background Network & Zero Telemetry
 
-- **Zero background network & zero telemetry:** Neither the MCP server (`dist/server/index.js`), the local dashboard server (`dist/server/sidecar.js` via `sidecars/dashboard/run.mjs`), the passive lifecycle hook (`scripts/record-event.mjs`), nor the interactive UI (`dist/ui/index.html`) sends telemetry, analytics, crash reports, or automatic/startup network requests.
-- **Explicit, user-triggered update check only:** The only outbound request Flight Recorder can make is when you explicitly click **Updates** in the dashboard, which issues a server-side `GET https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest` (falling back to `GET https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json` if no GitHub Release exists yet or the API is rate-limited), using a generic `User-Agent: flight-recorder` header and no OS, machine, or usage identifiers, strictly to compare your installed `version`.
+- **Zero background network & zero telemetry:** Neither the MCP server (`dist/server/index.js`), the local dashboard server (`dist/server/sidecar.js` via `sidecars/dashboard/run.mjs`), the passive lifecycle hook (`scripts/record-event.mjs`), nor the interactive UI (`dist/ui/index.html`) sends telemetry, analytics, crash reports, or automatic/startup external network requests.
+- **Explicit, user-triggered update check only:** The only outbound internet request Flight Recorder can make is when you explicitly click **Updates** in the dashboard, which issues a server-side `GET https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest` (falling back to `GET https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json` if no GitHub Release exists yet or the API is rate-limited), using a generic `User-Agent: flight-recorder` header and no OS, machine, or usage identifiers, strictly to compare your installed `version`.
+- **Loopback-only sidebar title sync:** During scans/rescans, if Antigravity provides `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN` in the process environment, Flight Recorder validates that `ANTIGRAVITY_LS_ADDRESS` resolves strictly to loopback (`127.0.0.1`, `localhost`, or `[::1]`) and sends a local `POST` to `/product.v1.ConversationService/ListConversations` solely to synchronize left-sidebar conversation titles (`annotations.title` / `state.summary`). `ANTIGRAVITY_CSRF_TOKEN` is kept strictly in memory and is never logged or written to disk.
 - **Loopback-only, token-authenticated dashboard:** The bundled UI (`dist/ui/index.html`) loads zero external scripts, stylesheets, fonts, or analytics beacons. The local dashboard server binds strictly to `127.0.0.1`, verifies Antigravity's per-session `X-Sidecar-Token` using constant-time comparison, restricts `Origin` headers to loopback/`plugin://`, and caps JSON API bodies at 1 MiB.
 - **No install-time lifecycle scripts:** `package.json` defines zero `preinstall`, `install`, or `postinstall` hooks, and end users installing the plugin do not need to run `npm install`.
 
@@ -37,6 +38,8 @@ Flight Recorder reads only local Antigravity metadata on your machine:
    - Top-level `plugin.json`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, or `.git/config` `[remote "origin"]` (parsed directly as text—`git` is never spawned) to display human-friendly project names.
 4. **Antigravity theme preferences (`read-only`):**
    - `~/.gemini/config/config.json` and Antigravity's OS-standard `app_storage.json` (read-only) solely to match your active light/dark mode and theme palette on first paint.
+5. **Local Antigravity conversation metadata (`read-only`, loopback-only):**
+   - `http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/ListConversations` (strictly validated loopback `127.0.0.1`/`localhost`/`[::1]`, authenticated with in-memory `ANTIGRAVITY_CSRF_TOKEN` that is never persisted) solely to read left-sidebar conversation titles (`annotations.title` and `state.summary`).
 
 ---
 

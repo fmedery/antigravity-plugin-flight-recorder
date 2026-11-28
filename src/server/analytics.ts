@@ -15,6 +15,7 @@ import type {
   ContextHealthSummary,
   ConversationDetail,
   ConversationSummary,
+  ConversationTitleSource,
   DiagnosticFinding,
   FileTouchRecord,
   ModelPricingRule,
@@ -78,6 +79,7 @@ export interface AnalyzeMeta {
   parentConversationId: string | null;
   subagentRole: string | null;
   subagentType: string | null;
+  sidebarTitle?: string | null;
   swarmRole?: SwarmRole | null;
   swarmTitle?: string | null;
   swarmTasks?: Record<string, string>;
@@ -575,18 +577,37 @@ export function analyzeConversation(
     filesTouched
   );
 
-  let title = parsed.title;
+  let promptTitle = parsed.title;
   const hasExplicitPrompt = parsed.hasExplicitUserPrompt ?? true;
-  if (!hasExplicitPrompt || title === parsed.conversationId.slice(0, 8)) {
+  if (!hasExplicitPrompt || promptTitle === parsed.conversationId.slice(0, 8)) {
     const roleOrType = meta.subagentRole || meta.subagentType;
     if (roleOrType && parsed.systemTaskPreview) {
-      title = `${roleOrType} — ${parsed.systemTaskPreview}`.slice(0, 80);
+      promptTitle = `${roleOrType} — ${parsed.systemTaskPreview}`.slice(0, 80);
     } else if (roleOrType) {
-      title = roleOrType;
+      promptTitle = roleOrType;
     } else if (parsed.systemTaskPreview) {
-      title = parsed.systemTaskPreview.slice(0, 76);
+      promptTitle = parsed.systemTaskPreview.slice(0, 76);
     }
   }
+
+  const firstPromptPreview =
+    hasExplicitPrompt &&
+    parsed.title &&
+    parsed.title !== parsed.conversationId.slice(0, 8)
+      ? parsed.title
+      : null;
+
+  const cleanSidebarTitle =
+    !meta.parentConversationId &&
+    typeof meta.sidebarTitle === "string" &&
+    meta.sidebarTitle.trim()
+      ? meta.sidebarTitle.trim()
+      : null;
+
+  const title = cleanSidebarTitle ?? promptTitle;
+  const titleSource: ConversationTitleSource = cleanSidebarTitle
+    ? "sidebar"
+    : "prompt";
 
   const resolvedModels =
     plannerStepsAnalyzed.length > 0
@@ -602,6 +623,8 @@ export function analyzeConversation(
   return {
     conversationId: parsed.conversationId,
     title,
+    titleSource,
+    firstPromptPreview,
     surface: meta.surface,
     transcriptPath: parsed.transcriptPath,
     projectPath: meta.projectPath,
@@ -1514,6 +1537,8 @@ export function buildConversationSummary(
   return {
     conversationId: row.conversationId,
     title: row.title,
+    titleSource: row.titleSource ?? "prompt",
+    firstPromptPreview: row.firstPromptPreview ?? null,
     surface: row.surface,
     projectPath: row.projectPath,
     projectName: projectDisplayName(row.projectPath),

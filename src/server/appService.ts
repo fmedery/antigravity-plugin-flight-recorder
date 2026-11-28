@@ -13,6 +13,7 @@ import {
   buildDashboardData,
   buildProjectDetail
 } from "./analytics.js";
+import type { SidebarConversationTitle } from "./conversationTitles.js";
 import type { TrackerDatabase } from "./db.js";
 import { runScan, type BrainRootConfig, type ScanStats } from "./scanner.js";
 import { checkForUpdate } from "./updateCheck.js";
@@ -81,6 +82,7 @@ export interface TrackerServerContext {
   pluginRoot?: string;
   brainRoots?: BrainRootConfig[];
   eventsPath?: string;
+  fetchSidebarTitles?: () => Promise<Map<string, SidebarConversationTitle>>;
 }
 
 export class AppServiceError extends Error {
@@ -163,7 +165,8 @@ export function createTrackerAppService(
       db: ctx.db,
       dataDir: ctx.dataDir,
       brainRoots: ctx.brainRoots,
-      eventsPath: ctx.eventsPath
+      eventsPath: ctx.eventsPath,
+      fetchSidebarTitles: ctx.fetchSidebarTitles
     });
 
   return {
@@ -216,7 +219,9 @@ export function createTrackerAppService(
       const stats = await scanNow();
       const scannedAtMs = Date.now();
       const changed =
-        stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0;
+        stats.transcriptsIndexed > 0 ||
+        stats.hookEventsIngested > 0 ||
+        (stats.titlesUpdated ?? 0) > 0;
       if (input.onlyIfChanged && !changed) {
         return {
           stats,
