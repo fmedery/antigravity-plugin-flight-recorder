@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+### Added
+
+- **pricing:** Bundled verified official Google Gemini API (Gemini 4 Carbon/Neon/Hydrogen/Argon, Gemini 3.x, Gemini 2.5/2.0) and Anthropic Claude API (Claude 5.5/5/4.5–4.8/4) standard-tier rates (verified `2026-11-28`) with automatic non-destructive SQLite sync on upgrade (preserving user edits and deletions), smart catalog pre-fill when re-adding deleted built-in models, and clickable official documentation source badges in the Pricing modal.
+
 ## [0.6.2] - 2026-11-28
 
 ### Fixed
@@ -114,7 +120,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.2...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.5.0...v0.6.0
