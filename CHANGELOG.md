@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-28
+
+### Fixed
+
+- **ui:** Refresh the pricing modal's **Unpriced models detected** banner immediately against live draft rules, prevent duplicate rule additions on repeated clicks (re-enabling matching disabled rules instead of duplicating), and remove the redundant header `Close` button.
+
 ## [0.6.0] - 2026-11-28
 
 ### Added
@@ -102,7 +108,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.4.1...v0.4.2
