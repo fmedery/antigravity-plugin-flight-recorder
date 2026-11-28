@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-28
+
+### Fixed
+
+- **ui:** Hide misleading per-token USD estimates and `Unpriced` alerts when a flat-rate quota billing plan (`Free`, `AI Pro`, `Ultra 5x`, `Ultra 20x`) is selected, replacing them with exact transcript-derived **Fresh + Output** workload (with prior-window period deltas) and exact **Window Share** / **Project Share** / **Context Share** percentages across dashboard, project, chat, model, plugin, and tool views, and collapsing the per-1M USD rate table by default in the Billing Plan modal while keeping saved rates intact for **Pay-as-you-go / AI Credits**.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added
@@ -127,7 +133,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.1...v0.6.2
