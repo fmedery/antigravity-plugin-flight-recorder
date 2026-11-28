@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-28
+
+### Added
+
+- Sync Antigravity left-sidebar chat titles (`annotations.title` and `state.summary`) via loopback-only `ConversationService/ListConversations` while preserving `First prompt:` fallback and subtitle context.
+- Direct **Open chat** jump controls (inline SVG icon button on chat rows and header button in Chat Detail wired to `window.sidecar.ui.toggleConversation`).
+- Clickable `conversation://` markdown links in `get_project_summary` and `get_chat_analysis` MCP outputs.
+
+### Fixed
+
+- Harmonized semantic UI surfaces, primary button contrast, and dark scrollbars.
+
+### Documentation
+
+- Clarified account-type wording across `README.md`, `CHANGELOG.md`, and skill documentation.
+- Documented loopback-only sidebar title synchronization and in-memory CSRF handling in `SECURITY.md`.
+
 ## [0.5.0] - 2026-11-27
 
 ### Added
@@ -85,7 +102,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.4.0...v0.4.1
