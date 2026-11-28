@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   addPricingRuleForModel,
   DEFAULT_PRICING_RULES,
@@ -6,7 +6,9 @@ import {
   getModelAvailability,
   getRemainingUnpricedModels,
   isDefaultRetiredModelPattern,
-  matchesModelPattern
+  matchPricingRule,
+  matchesModelPattern,
+  type PricingRuleSourceBadge
 } from "../../shared/pricing";
 import type {
   ModelAvailabilitySignal,
@@ -54,6 +56,47 @@ function resolveRuleAutoStatus(
   return { status: "active", badge: null, reason: null };
 }
 
+interface RuleDisplayMeta {
+  sourceMeta: PricingRuleSourceBadge;
+  isFlagged: boolean;
+  badgeLabel: string | null;
+  badgeTitle: string;
+  autoBadge: string | null;
+}
+
+function resolveRuleDisplayMeta(
+  rule: ModelPricingRule,
+  modelSignals?: Record<string, ModelAvailabilitySignal>,
+  latestGlobalActivityMs = 0
+): RuleDisplayMeta {
+  const sourceMeta = describePricingRuleSource(rule);
+  const autoStatus = resolveRuleAutoStatus(
+    rule.pattern,
+    modelSignals,
+    latestGlobalActivityMs
+  );
+  const isFlagged =
+    rule.retired === true ||
+    (rule.retired === undefined && Boolean(autoStatus.badge));
+  const badgeLabel =
+    rule.retired === true
+      ? "Retired"
+      : rule.retired === undefined
+        ? autoStatus.badge
+        : null;
+  const badgeTitle =
+    rule.retired === true
+      ? "Marked as retired / no longer available"
+      : autoStatus.reason ?? "Mark model as no longer available";
+  return {
+    sourceMeta,
+    isFlagged,
+    badgeLabel,
+    badgeTitle,
+    autoBadge: autoStatus.badge
+  };
+}
+
 export const SettingsModal: React.FC<Props> = ({
   rules,
   unpricedModels,
@@ -66,26 +109,97 @@ export const SettingsModal: React.FC<Props> = ({
   const [draft, setDraft] = useState<ModelPricingRule[]>(() =>
     rules.map((r) => ({ ...r }))
   );
-
-  const updateRule = (
-    idx: number,
-    patch: Partial<ModelPricingRule>
-  ) => {
-    setDraft((prev) =>
-      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item))
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showRetired, setShowRetired] = useState<boolean>(() => {
+    if (rules.length === 0) return true;
+    const hasActiveRule = rules.some(
+      (rule) =>
+        !resolveRuleDisplayMeta(rule, modelSignals, latestGlobalActivityMs)
+          .isFlagged
     );
+    return !hasActiveRule;
+  });
+  const [sessionPinnedIds, setSessionPinnedIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [pendingFocus, setPendingFocus] = useState<{
+    ruleId: string;
+    field: "input" | "pattern";
+  } | null>(null);
+
+  const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const patternRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const targetMap =
+      pendingFocus.field === "input" ? inputRefs.current : patternRefs.current;
+    const el = targetMap.get(pendingFocus.ruleId);
+    if (el) {
+      const row = el.closest("tr");
+      if (row && typeof row.scrollIntoView === "function") {
+        row.scrollIntoView({ block: "nearest" });
+      } else if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest" });
+      }
+      el.focus();
+      el.select();
+    }
+    setPendingFocus(null);
+  }, [pendingFocus, draft]);
+
+  const pinRuleId = (id: string) => {
+    setSessionPinnedIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
+  const updateRule = (id: string, patch: Partial<ModelPricingRule>) => {
+    setDraft((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+    );
+    if (patch.retired !== undefined) {
+      pinRuleId(id);
+    }
   };
 
   const addEmptyRule = (modelName?: string) => {
+    const newId = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     if (modelName !== undefined) {
-      setDraft((prev) => addPricingRuleForModel(prev, modelName));
+      const trimmed = modelName.trim();
+      if (!trimmed) return;
+      const normalized = trimmed.toLowerCase();
+      const existingMatch = matchPricingRule(trimmed, draft);
+      const disabledMatch = existingMatch
+        ? null
+        : draft.find(
+            (r) => !r.enabled && r.pattern.trim().toLowerCase() === normalized
+          );
+      const targetRule = existingMatch ?? disabledMatch;
+      const targetId = targetRule?.id ?? newId;
+
+      setDraft((prev) => addPricingRuleForModel(prev, trimmed, () => newId));
+      pinRuleId(targetId);
+
+      const q = searchQuery.trim().toLowerCase();
+      if (q) {
+        const pat = (targetRule?.pattern ?? trimmed).toLowerCase();
+        const lbl = (targetRule?.label ?? trimmed).toLowerCase();
+        if (!pat.includes(q) && !lbl.includes(q)) {
+          setSearchQuery("");
+        }
+      }
+      setPendingFocus({ ruleId: targetId, field: "input" });
       return;
     }
-    const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
     setDraft((prev) => [
       ...prev,
       {
-        id,
+        id: newId,
         pattern: "gemini-*",
         label: "Custom Model",
         inputPer1M: 0,
@@ -94,17 +208,62 @@ export const SettingsModal: React.FC<Props> = ({
         enabled: true
       }
     ]);
+    pinRuleId(newId);
+    if (searchQuery.trim()) {
+      setSearchQuery("");
+    }
+    setPendingFocus({ ruleId: newId, field: "pattern" });
   };
 
-  const removeRule = (idx: number) => {
-    setDraft((prev) => prev.filter((_, i) => i !== idx));
+  const removeRule = (id: string) => {
+    setDraft((prev) => prev.filter((item) => item.id !== id));
+    setSessionPinnedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
   };
 
   const resetDefaults = () => {
     setDraft(DEFAULT_PRICING_RULES.map((r) => ({ ...r })));
+    setSessionPinnedIds(new Set());
+    setSearchQuery("");
+    setShowRetired(true);
   };
 
   const actionableUnpriced = getRemainingUnpricedModels(unpricedModels, draft);
+
+  const rowEntries = useMemo(
+    () =>
+      draft.map((rule) => ({
+        rule,
+        ...resolveRuleDisplayMeta(rule, modelSignals, latestGlobalActivityMs)
+      })),
+    [draft, modelSignals, latestGlobalActivityMs]
+  );
+
+  const retiredCount = useMemo(
+    () => rowEntries.filter((entry) => entry.isFlagged).length,
+    [rowEntries]
+  );
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleRows = useMemo(
+    () =>
+      rowEntries.filter(({ rule, isFlagged }) => {
+        if (!showRetired && isFlagged && !sessionPinnedIds.has(rule.id)) {
+          return false;
+        }
+        if (normalizedQuery) {
+          const patMatch = rule.pattern.toLowerCase().includes(normalizedQuery);
+          const lblMatch = rule.label.toLowerCase().includes(normalizedQuery);
+          if (!patMatch && !lblMatch) return false;
+        }
+        return true;
+      }),
+    [rowEntries, showRetired, sessionPinnedIds, normalizedQuery]
+  );
 
   const handleSave = async () => {
     const cleaned = draft
@@ -126,15 +285,12 @@ export const SettingsModal: React.FC<Props> = ({
     onClose();
   };
 
+  const isFiltered = visibleRows.length !== draft.length;
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="USD Pricing Settings">
       <div className="modal-card">
-        <div
-          style={{
-            paddingBottom: 10,
-            borderBottom: "1px solid var(--bdr-secondary)"
-          }}
-        >
+        <div className="modal-header">
           <strong style={{ fontSize: 15 }}>Model USD Pricing (per 1M tokens)</strong>
           <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
             Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
@@ -178,7 +334,41 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="table-wrap" style={{ marginTop: 12 }}>
+        <div className="pricing-table-toolbar">
+          <input
+            type="search"
+            className="input-field pricing-filter-input"
+            placeholder="Filter rules by pattern or label..."
+            aria-label="Filter pricing rules"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <span style={{ fontSize: 12, color: "var(--txt-secondary)" }}>
+              {isFiltered
+                ? `${visibleRows.length} of ${draft.length} rules`
+                : `${draft.length} ${draft.length === 1 ? "rule" : "rules"}`}
+            </span>
+            {retiredCount > 0 && (
+              <label className="pricing-retired-toggle">
+                <input
+                  type="checkbox"
+                  checked={showRetired}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setShowRetired(checked);
+                    if (!checked) {
+                      setSessionPinnedIds(new Set());
+                    }
+                  }}
+                />
+                <span>Show retired ({retiredCount})</span>
+              </label>
+            )}
+          </div>
+        </div>
+
+        <div className="pricing-table-scroll">
           <table className="data-table">
             <thead>
               <tr>
@@ -194,27 +384,42 @@ export const SettingsModal: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody>
-              {draft.map((rule, idx) => {
-                const sourceMeta = describePricingRuleSource(rule);
-                const autoStatus = resolveRuleAutoStatus(
-                  rule.pattern,
-                  modelSignals,
-                  latestGlobalActivityMs
-                );
-                const isFlagged =
-                  rule.retired === true ||
-                  (rule.retired === undefined && Boolean(autoStatus.badge));
-                const badgeLabel =
-                  rule.retired === true
-                    ? "Retired"
-                    : rule.retired === undefined
-                      ? autoStatus.badge
-                      : null;
-                const badgeTitle =
-                  rule.retired === true
-                    ? "Marked as retired / no longer available"
-                    : autoStatus.reason ?? "Mark model as no longer available";
-                return (
+              {visibleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="pricing-empty-row">
+                    {draft.length === 0 ? (
+                      <span>
+                        No pricing rules yet. Click <strong>+ Add Model Rule</strong> or pick an unpriced model above.
+                      </span>
+                    ) : normalizedQuery ? (
+                      <span>
+                        No rules match &ldquo;{searchQuery.trim()}&rdquo;.{" "}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => setSearchQuery("")}
+                        >
+                          Clear filter
+                        </button>
+                      </span>
+                    ) : (
+                      <span>
+                        All {retiredCount} rules are marked retired.{" "}
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => setShowRetired(true)}
+                        >
+                          Show retired
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                visibleRows.map(({ rule, sourceMeta, isFlagged, badgeLabel, badgeTitle, autoBadge }) => (
                   <tr
                     key={rule.id}
                     className={isFlagged ? "pricing-row-retired" : undefined}
@@ -224,7 +429,7 @@ export const SettingsModal: React.FC<Props> = ({
                         type="checkbox"
                         checked={rule.enabled}
                         onChange={(e) =>
-                          updateRule(idx, { enabled: e.target.checked })
+                          updateRule(rule.id, { enabled: e.target.checked })
                         }
                       />
                     </td>
@@ -234,23 +439,27 @@ export const SettingsModal: React.FC<Props> = ({
                         checked={isFlagged}
                         aria-label={`Mark ${rule.label || rule.pattern} as retired`}
                         title={
-                          rule.retired === undefined && autoStatus.badge
-                            ? `Auto-detected (${autoStatus.badge}) — uncheck to mark active`
+                          rule.retired === undefined && autoBadge
+                            ? `Auto-detected (${autoBadge}) — uncheck to mark active`
                             : "Manual override: mark model as no longer available"
                         }
                         onChange={(e) =>
-                          updateRule(idx, { retired: e.target.checked })
+                          updateRule(rule.id, { retired: e.target.checked })
                         }
                       />
                     </td>
                     <td>
                       <input
+                        ref={(el) => {
+                          if (el) patternRefs.current.set(rule.id, el);
+                          else patternRefs.current.delete(rule.id);
+                        }}
                         type="text"
                         className="input-field"
-                        style={{ width: 135 }}
+                        style={{ width: "100%", minWidth: 185 }}
                         value={rule.pattern}
                         onChange={(e) =>
-                          updateRule(idx, { pattern: e.target.value })
+                          updateRule(rule.id, { pattern: e.target.value })
                         }
                       />
                     </td>
@@ -259,10 +468,10 @@ export const SettingsModal: React.FC<Props> = ({
                         <input
                           type="text"
                           className="input-field"
-                          style={{ width: 112 }}
+                          style={{ flex: 1, minWidth: 155 }}
                           value={rule.label}
                           onChange={(e) =>
-                            updateRule(idx, { label: e.target.value })
+                            updateRule(rule.id, { label: e.target.value })
                           }
                         />
                         {badgeLabel && (
@@ -287,76 +496,73 @@ export const SettingsModal: React.FC<Props> = ({
                         {sourceMeta.label}
                       </span>
                     </td>
-                  <td className="text-right">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="input-field text-right tabular"
-                      style={{ width: 72 }}
-                      value={rule.inputPer1M}
-                      onChange={(e) =>
-                        updateRule(idx, { inputPer1M: parseFloat(e.target.value) || 0 })
-                      }
-                    />
-                  </td>
-                  <td className="text-right">
-                    <input
-                      type="number"
-                      step="0.001"
-                      min="0"
-                      className="input-field text-right tabular"
-                      style={{ width: 72 }}
-                      value={rule.cacheReadPer1M}
-                      onChange={(e) =>
-                        updateRule(idx, {
-                          cacheReadPer1M: parseFloat(e.target.value) || 0
-                        })
-                      }
-                    />
-                  </td>
-                  <td className="text-right">
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      className="input-field text-right tabular"
-                      style={{ width: 72 }}
-                      value={rule.outputPer1M}
-                      onChange={(e) =>
-                        updateRule(idx, {
-                          outputPer1M: parseFloat(e.target.value) || 0
-                        })
-                      }
-                    />
-                  </td>
+                    <td className="text-right">
+                      <input
+                        ref={(el) => {
+                          if (el) inputRefs.current.set(rule.id, el);
+                          else inputRefs.current.delete(rule.id);
+                        }}
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="input-field text-right tabular"
+                        style={{ width: 78 }}
+                        value={rule.inputPer1M}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            inputPer1M: parseFloat(e.target.value) || 0
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="text-right">
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0"
+                        className="input-field text-right tabular"
+                        style={{ width: 78 }}
+                        value={rule.cacheReadPer1M}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            cacheReadPer1M: parseFloat(e.target.value) || 0
+                          })
+                        }
+                      />
+                    </td>
+                    <td className="text-right">
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        className="input-field text-right tabular"
+                        style={{ width: 78 }}
+                        value={rule.outputPer1M}
+                        onChange={(e) =>
+                          updateRule(rule.id, {
+                            outputPer1M: parseFloat(e.target.value) || 0
+                          })
+                        }
+                      />
+                    </td>
                     <td>
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => removeRule(idx)}
+                        onClick={() => removeRule(rule.id)}
                         title="Remove rule"
                       >
                         ✕
                       </button>
                     </td>
                   </tr>
-                );
-              })}
+                ))
+              )}
             </tbody>
           </table>
         </div>
 
-        <div
-          style={{
-            marginTop: 14,
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8
-          }}
-        >
+        <div className="modal-footer">
           <div style={{ display: "flex", gap: 6 }}>
             <button type="button" className="btn" onClick={() => addEmptyRule()}>
               + Add Model Rule

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -3278,4 +3280,102 @@ test("getRemainingUnpricedModels and addPricingRuleForModel update draft pricing
   assert.doesNotMatch(modalSource, />\s*Close\s*<\/button>/);
   assert.match(modalSource, />\s*Cancel\s*<\/button>/);
   assert.match(modalSource, /"Save Pricing"/);
+});
+
+test("SettingsModal uses a fixed-height scrollable table, hides retired rules when active rules exist, and renders toolbar controls", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const rootReq = createRequire(path.join(repoRoot, "package.json"));
+  let esbuild: typeof import("esbuild");
+  try {
+    esbuild = rootReq("esbuild");
+  } catch {
+    const vitePkgPath = rootReq.resolve("vite/package.json");
+    const viteReq = createRequire(vitePkgPath);
+    esbuild = viteReq("esbuild");
+  }
+
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(tmpBase, "fr-settings-ssr-"));
+  try {
+    const outFile = path.join(tmpDir, "settings-modal.mjs");
+    await esbuild.build({
+      stdin: {
+        contents: 'export { SettingsModal } from "./src/ui/components/SettingsModal.tsx";',
+        resolveDir: repoRoot,
+        loader: "tsx"
+      },
+      outfile: outFile,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      external: ["react", "react-dom", "react-dom/*"]
+    });
+
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { SettingsModal } = (await import(pathToFileURL(outFile).href)) as {
+      SettingsModal: React.ComponentType<Record<string, unknown>>;
+    };
+
+    const noop = () => {};
+    const noopAsync = async () => {};
+
+    // 1. Active custom rule + built-in retired rules: retired rules hidden by default
+    const activeRule = {
+      id: "custom-neon",
+      pattern: "gemini-4-neon-high",
+      label: "Gemini 4 Neon High",
+      inputPer1M: 1.5,
+      cacheReadPer1M: 0.3,
+      outputPer1M: 10.0,
+      enabled: true
+    };
+    const withActiveHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        rules: [...DEFAULT_PRICING_RULES, activeRule],
+        unpricedModels: ["gemini-4-neon-high", "claude-opus-5-5-medium"],
+        saving: false,
+        onClose: noop,
+        onSave: noopAsync
+      })
+    );
+    assert.match(withActiveHtml, /class="modal-card"/);
+    assert.match(withActiveHtml, /class="pricing-table-toolbar"/);
+    assert.match(withActiveHtml, /class="pricing-table-scroll"/);
+    assert.match(withActiveHtml, /Filter rules by pattern or label/);
+    assert.match(withActiveHtml, /Show retired \(5\)/);
+    assert.match(withActiveHtml, /1 of 6 rules/);
+    assert.match(withActiveHtml, /value="gemini-4-neon-high"/);
+    assert.doesNotMatch(withActiveHtml, /value="gemini-2\.5-pro\*"/);
+    assert.match(withActiveHtml, /\+ Add rate for claude-opus-5-5-medium/);
+    assert.doesNotMatch(withActiveHtml, /\+ Add rate for gemini-4-neon-high/);
+    assert.doesNotMatch(withActiveHtml, />\s*Close\s*<\/button>/);
+    assert.match(withActiveHtml, />\s*Cancel\s*<\/button>/);
+    assert.match(withActiveHtml, />\s*Save Pricing\s*<\/button>/);
+
+    // 2. Only built-in retired rules: Show retired defaults to checked and rows render immediately
+    const defaultsOnlyHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        rules: DEFAULT_PRICING_RULES,
+        unpricedModels: ["claude-opus-5-5-medium"],
+        saving: false,
+        onClose: noop,
+        onSave: noopAsync
+      })
+    );
+    assert.match(defaultsOnlyHtml, /Show retired \(5\)/);
+    assert.match(defaultsOnlyHtml, /5 rules/);
+    assert.match(defaultsOnlyHtml, /value="gemini-2\.5-pro\*"/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Verify fixed-height flex column + sticky header + capped unpriced banner styles exist
+  const cssPath = path.join(repoRoot, "src/ui/styles.css");
+  const css = fs.readFileSync(cssPath, "utf8");
+  assert.match(css, /\.modal-card\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*overflow:\s*hidden;/s);
+  assert.match(css, /\.pricing-unpriced-banner\s*\{[^}]*max-height:\s*96px;[^}]*overflow-y:\s*auto;/s);
+  assert.match(css, /\.pricing-table-scroll\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow:\s*auto;/s);
+  assert.match(css, /\.pricing-table-scroll\s+table\.data-table\s+thead\s+th\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/s);
 });
