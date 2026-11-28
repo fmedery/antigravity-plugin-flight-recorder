@@ -31,6 +31,7 @@ import type {
   SkillToolMetric,
   SurfaceType,
   SwarmRole,
+  TimeRangePreset,
   TimeSummary,
   TokenSummary,
   ToolCallRecord,
@@ -2047,7 +2048,7 @@ interface CurrentComparisonInputs {
 
 function buildPeriodComparison(
   bounds: {
-    preset: "today" | "7d" | "30d" | "all";
+    preset: TimeRangePreset;
     sinceMs: number | null;
     untilMs: number;
   },
@@ -2668,6 +2669,7 @@ export function buildDashboardData(
     pluginSkillMetrics,
     recentChats,
     pricingRules,
+    billingPlan: db.getBillingPlan(),
     unpricedModels: totalsTokens.unpricedModels,
     modelSignals,
     latestGlobalActivityMs

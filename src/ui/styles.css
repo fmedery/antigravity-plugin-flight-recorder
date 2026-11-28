@@ -1022,8 +1022,8 @@ table.data-table tbody tr.subagent-row:hover {
 .modal-card {
   width: 100%;
   max-width: 980px;
-  height: min(680px, 86vh);
-  max-height: 86vh;
+  height: min(720px, 88vh);
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1089,6 +1089,79 @@ table.data-table tbody tr.subagent-row:hover {
 
 .pricing-source-note code {
   font-size: 11px;
+}
+
+.pricing-plan-bar {
+  flex-shrink: 0;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pricing-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pricing-plan-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  background: var(--bg-primary);
+  border: 1px solid var(--bdr-secondary);
+  border-radius: 7px;
+}
+
+.pricing-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--txt-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.pricing-plan-btn:hover:not([aria-checked="true"]) {
+  background: var(--bg-tertiary);
+  color: var(--txt-primary);
+}
+
+.pricing-plan-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.pricing-plan-btn[aria-checked="true"] {
+  background: color-mix(in srgb, var(--ring) 16%, var(--bg-primary));
+  border-color: color-mix(in srgb, var(--ring) 70%, transparent);
+  color: var(--txt-primary);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .pricing-plan-btn[aria-checked="true"] {
+  background: color-mix(in srgb, var(--ring) 22%, var(--bg-tertiary));
+  border-color: color-mix(in srgb, var(--ring) 75%, transparent);
+  color: var(--txt-primary);
+}
+
+.pricing-plan-desc {
+  font-size: 11.5px;
+  color: var(--txt-secondary);
 }
 
 .pricing-table-toolbar {

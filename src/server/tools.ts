@@ -227,7 +227,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           .optional()
           .describe("Initial view tab ('projects', 'project', or 'chat')."),
         timeRange: timeRangeSchema.describe(
-          "Optional time window preset ('today', '7d', '30d', or 'all'). Defaults to 'all'."
+          "Optional time window preset ('5h', 'today', '7d', '30d', or 'all'). Defaults to 'all'."
         )
       }
     },

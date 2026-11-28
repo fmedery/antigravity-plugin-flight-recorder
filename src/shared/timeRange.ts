@@ -6,7 +6,10 @@ export interface TimeRangePresetOption {
   longLabel: string;
 }
 
+export const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+
 export const TIME_RANGE_PRESETS: readonly TimeRangePresetOption[] = [
+  { key: "5h", label: "5h", longLabel: "Last 5 hours" },
   { key: "today", label: "Today", longLabel: "Today" },
   { key: "7d", label: "7d", longLabel: "Last 7 days" },
   { key: "30d", label: "30d", longLabel: "Last 30 days" },
@@ -21,13 +24,14 @@ export interface TimeRangeQuery {
 
 /**
  * Computes the local-calendar start timestamp (00:00:00.000) for a time-range
- * preset, returning `null` for `"all"`.
+ * preset, returning `nowMs - 5h` for `"5h"` and `null` for `"all"`.
  */
 export function computeLocalPresetSinceMs(
   preset: TimeRangePreset,
   nowMs = Date.now()
 ): number | null {
   if (preset === "all") return null;
+  if (preset === "5h") return nowMs - FIVE_HOURS_MS;
   const d = new Date(nowMs);
   if (preset === "today") {
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -100,6 +104,14 @@ export function computePriorTimeRangeBounds(bounds: {
 }): PriorTimeRangeBounds | null {
   if (bounds.preset === "all" || bounds.sinceMs === null) {
     return null;
+  }
+
+  if (bounds.preset === "5h") {
+    return {
+      priorSinceMs: bounds.sinceMs - FIVE_HOURS_MS,
+      priorUntilMs: bounds.sinceMs,
+      label: "vs prior 5h"
+    };
   }
 
   let days: number;

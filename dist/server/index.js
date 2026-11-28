@@ -10171,7 +10171,10 @@ import { createRequire } from "node:module";
 import path2 from "node:path";
 
 // src/shared/pricing.ts
-var PRICING_CATALOG_VERIFIED_DATE = "2026-11-28", GEMINI_PRICING_DOCS_URL = "https://ai.google.dev/gemini-api/docs/pricing", ANTHROPIC_PRICING_DOCS_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
+function isValidBillingPlanId(raw) {
+  return raw === "payg" || raw === "free" || raw === "pro" || raw === "ultra_5x" || raw === "ultra_20x";
+}
+var MODEL_INACTIVE_THRESHOLD_MS = 720 * 60 * 60 * 1e3, PRICING_CATALOG_VERIFIED_DATE = "2026-11-28", GEMINI_PRICING_DOCS_URL = "https://ai.google.dev/gemini-api/docs/pricing", ANTHROPIC_PRICING_DOCS_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
 function isUnpriceablePlaceholderModel(model) {
   let normalized = (model || "").trim().toLowerCase();
   return !normalized || normalized === "auto" || normalized === "unknown";
@@ -11731,6 +11734,19 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       throw this.db.exec("ROLLBACK"), err;
     }
   }
+  getBillingPlan() {
+    let row = this.db.prepare("SELECT value FROM app_meta WHERE key = ?").get("billing_plan_id");
+    return isValidBillingPlanId(row?.value) ? row.value : "payg";
+  }
+  saveBillingPlan(plan) {
+    let safePlan = isValidBillingPlanId(plan) ? plan : "payg";
+    this.db.prepare(
+      `
+        INSERT INTO app_meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `
+    ).run("billing_plan_id", safePlan);
+  }
   upsertConversation(input) {
     this.db.exec("BEGIN");
     try {
@@ -12182,6 +12198,7 @@ import path4 from "node:path";
 // src/shared/timeRange.ts
 function computeLocalPresetSinceMs(preset, nowMs = Date.now()) {
   if (preset === "all") return null;
+  if (preset === "5h") return nowMs - 18e6;
   let d = new Date(nowMs);
   if (preset === "today")
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -12198,6 +12215,12 @@ function resolveTimeRangeBounds(query, nowMs = Date.now()) {
 function computePriorTimeRangeBounds(bounds) {
   if (bounds.preset === "all" || bounds.sinceMs === null)
     return null;
+  if (bounds.preset === "5h")
+    return {
+      priorSinceMs: bounds.sinceMs - 18e6,
+      priorUntilMs: bounds.sinceMs,
+      label: "vs prior 5h"
+    };
   let days, label;
   bounds.preset === "today" ? (days = 1, label = "vs yesterday") : bounds.preset === "7d" ? (days = 7, label = "vs prior 7d") : (days = 30, label = "vs prior 30d");
   let d = new Date(bounds.sinceMs);
@@ -14732,6 +14755,7 @@ function buildDashboardData(db, options) {
     pluginSkillMetrics,
     recentChats,
     pricingRules,
+    billingPlan: db.getBillingPlan(),
     unpricedModels: totalsTokens.unpricedModels,
     modelSignals,
     latestGlobalActivityMs
@@ -21698,7 +21722,7 @@ async function checkForUpdate(opts = {}) {
 }
 
 // src/server/appService.ts
-var SIDECAR_ID = "flight-recorder/dashboard", timeRangeSchema = external_exports.enum(["today", "7d", "30d", "all"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
+var SIDECAR_ID = "flight-recorder/dashboard", timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
   id: external_exports.string().min(1).max(160),
   pattern: external_exports.string().min(1).max(160),
   label: external_exports.string().min(1).max(160),
@@ -21723,6 +21747,7 @@ var SIDECAR_ID = "flight-recorder/dashboard", timeRangeSchema = external_exports
   onlyIfChanged: external_exports.boolean().optional()
 }, RescanQuerySchema = external_exports.object(rescanQueryShape), updatePricingShape = {
   rules: external_exports.array(pricingRuleSchema).max(100),
+  billingPlan: billingPlanSchema,
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
 }, UpdatePricingSchema = external_exports.object(updatePricingShape), assignProjectShape = {
@@ -21799,7 +21824,7 @@ function createTrackerAppService(ctx) {
       };
     },
     async updatePricing(input) {
-      return ctx.db.savePricingRules(input.rules), { dashboard: buildDashboardData(ctx.db, {
+      return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: buildDashboardData(ctx.db, {
         preset: input.timeRange,
         sinceMs: input.sinceMs
       }) };
@@ -21936,7 +21961,7 @@ function createTrackerMcpServer(ctx) {
         conversationId: external_exports.string().optional().describe("Optional conversation UUID to open directly on a specific chat."),
         view: external_exports.enum(["projects", "project", "chat"]).optional().describe("Initial view tab ('projects', 'project', or 'chat')."),
         timeRange: timeRangeSchema.describe(
-          "Optional time window preset ('today', '7d', '30d', or 'all'). Defaults to 'all'."
+          "Optional time window preset ('5h', 'today', '7d', '30d', or 'all'). Defaults to 'all'."
         )
       }
     },

@@ -352,12 +352,16 @@ export const AppRoot: React.FC = () => {
     }
   };
 
-  const handleSavePricing = async (rules: ModelPricingRule[]) => {
+  const handleSavePricing = async (
+    rules: ModelPricingRule[],
+    billingPlan: DashboardData["billingPlan"]
+  ) => {
     const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
     try {
       setSavingPricing(true);
       const res = await callAction<{ dashboard: DashboardData }>("update_pricing", {
         rules,
+        billingPlan,
         ...rangeArgs
       });
       if (res.dashboard) setDashboard(res.dashboard);
@@ -774,6 +778,7 @@ export const AppRoot: React.FC = () => {
           {view === "projects" && (
             <AllProjectsView
               dashboard={dashboard}
+              billingPlan={dashboard.billingPlan ?? "payg"}
               canSendMessage={canMessage}
               timeRange={timeRange}
               updatingRange={updatingRange}
@@ -795,6 +800,7 @@ export const AppRoot: React.FC = () => {
               key={projectDetail.summary.projectPath}
               detail={projectDetail}
               pricingRules={dashboard.pricingRules}
+              billingPlan={dashboard.billingPlan ?? "payg"}
               modelSignals={dashboard.modelSignals}
               latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
               canSendMessage={canMessage}
@@ -818,6 +824,7 @@ export const AppRoot: React.FC = () => {
               key={chatDetail.summary.conversationId}
               detail={chatDetail}
               pricingRules={dashboard.pricingRules}
+              billingPlan={dashboard.billingPlan ?? "payg"}
               modelSignals={dashboard.modelSignals}
               latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
               knownProjects={dashboard.projects.map((p) => p.projectPath)}
@@ -840,6 +847,7 @@ export const AppRoot: React.FC = () => {
       {showSettings && dashboard && (
         <SettingsModal
           rules={dashboard.pricingRules}
+          billingPlan={dashboard.billingPlan ?? "payg"}
           unpricedModels={dashboard.unpricedModels}
           modelSignals={dashboard.modelSignals}
           latestGlobalActivityMs={dashboard.latestGlobalActivityMs}

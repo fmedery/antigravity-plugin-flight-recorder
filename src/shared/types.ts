@@ -384,7 +384,9 @@ export interface ProjectSummary {
   errorCount: number;
 }
 
-export type TimeRangePreset = "today" | "7d" | "30d" | "all";
+export type BillingPlanId = "payg" | "free" | "pro" | "ultra_5x" | "ultra_20x";
+
+export type TimeRangePreset = "5h" | "today" | "7d" | "30d" | "all";
 
 export interface TimeRangeWindow {
   preset: TimeRangePreset;
@@ -424,6 +426,7 @@ export interface DashboardData {
   pluginSkillMetrics: PluginSkillMetric[];
   recentChats: ConversationSummary[];
   pricingRules: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
   unpricedModels: string[];
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;

@@ -1,8 +1,111 @@
 import type {
+  BillingPlanId,
   ModelAvailabilitySignal,
   ModelAvailabilityStatus,
-  ModelPricingRule
+  ModelPricingRule,
+  TimeRangePreset
 } from "./types.js";
+
+export interface BillingPlanOption {
+  id: BillingPlanId;
+  label: string;
+  shortLabel: string;
+  pillLabel: string;
+  monthlyUsd: number | null;
+  kind: "payg" | "subscription";
+  description: string;
+}
+
+export const BILLING_PLANS: readonly BillingPlanOption[] = [
+  {
+    id: "payg",
+    label: "Pay-as-you-go / AI Credits",
+    shortLabel: "PAYG / Credits",
+    pillLabel: "Pay-as-you-go",
+    monthlyUsd: null,
+    kind: "payg",
+    description: "Tracks direct per-token API or AI-credit spend."
+  },
+  {
+    id: "free",
+    label: "Individual Free ($0/mo)",
+    shortLabel: "Free",
+    pillLabel: "Free ($0)",
+    monthlyUsd: 0,
+    kind: "subscription",
+    description: "Weekly quota — USD shown as API-equivalent quota weight."
+  },
+  {
+    id: "pro",
+    label: "Google AI Pro ($19.99/mo)",
+    shortLabel: "AI Pro",
+    pillLabel: "AI Pro ($19.99)",
+    monthlyUsd: 19.99,
+    kind: "subscription",
+    description: "5-hour & weekly quota — USD shown as API-equivalent value."
+  },
+  {
+    id: "ultra_5x",
+    label: "Google AI Ultra 5x ($99.99/mo)",
+    shortLabel: "Ultra 5x",
+    pillLabel: "Ultra 5x ($99.99)",
+    monthlyUsd: 99.99,
+    kind: "subscription",
+    description: "5x quota pool — USD shown as API-equivalent value."
+  },
+  {
+    id: "ultra_20x",
+    label: "Google AI Ultra 20x ($199.99/mo)",
+    shortLabel: "Ultra 20x",
+    pillLabel: "Ultra 20x ($199.99)",
+    monthlyUsd: 199.99,
+    kind: "subscription",
+    description: "20x quota pool — USD shown as API-equivalent value."
+  }
+];
+
+export function isValidBillingPlanId(raw: unknown): raw is BillingPlanId {
+  return (
+    raw === "payg" ||
+    raw === "free" ||
+    raw === "pro" ||
+    raw === "ultra_5x" ||
+    raw === "ultra_20x"
+  );
+}
+
+export function getBillingPlanOption(planId?: BillingPlanId): BillingPlanOption {
+  return BILLING_PLANS.find((p) => p.id === planId) ?? BILLING_PLANS[0];
+}
+
+export function getCostKpiLabel(planId?: BillingPlanId): string {
+  return getBillingPlanOption(planId).kind === "subscription"
+    ? "API-Equiv Value"
+    : "Est. Cost";
+}
+
+export function formatPlanValueNote(
+  estimatedCostUsd: number | null,
+  planId: BillingPlanId | undefined,
+  preset: TimeRangePreset
+): string | null {
+  const plan = getBillingPlanOption(planId);
+  if (plan.kind === "payg" || estimatedCostUsd === null) {
+    return null;
+  }
+  if (plan.monthlyUsd === null || plan.monthlyUsd === 0) {
+    return preset === "5h" ? "5h quota window (Free)" : "Quota weight (Free plan)";
+  }
+  if (preset === "30d") {
+    const ratio = estimatedCostUsd / plan.monthlyUsd;
+    const ratioStr = ratio < 0.05 ? "<0.1×" : `~${ratio.toFixed(1)}×`;
+    return `${ratioStr} ${plan.shortLabel} ($${plan.monthlyUsd}/mo)`;
+  }
+  if (preset === "5h") {
+    return `5h quota window (${plan.shortLabel})`;
+  }
+  return `API-equiv (${plan.shortLabel} $${plan.monthlyUsd}/mo)`;
+}
 
 export const MODEL_INACTIVE_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;
 export const PRICING_CATALOG_VERIFIED_DATE = "2026-11-28";

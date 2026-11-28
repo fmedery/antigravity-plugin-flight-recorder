@@ -151,11 +151,33 @@ import type {
   ToolErrorSample
 } from "../shared/types.js";
 
+function fmtTimeWindowSpan(startMs: number, endMs: number): string {
+  if ((!startMs || startMs <= 0) && (!endMs || endMs <= 0)) return "";
+  const a = startMs > 0 ? startMs : endMs;
+  const b = endMs > 0 ? endMs : startMs;
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  try {
+    const fmt = new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit"
+    });
+    return `${fmt.format(new Date(lo))} – ${fmt.format(new Date(hi))}`;
+  } catch {
+    return "";
+  }
+}
+
 export function formatTimeRangeSummary(
   tr: TimeRangeWindow,
   hasActivity: boolean
 ): { label: string; span: string | null } {
   switch (tr.preset) {
+    case "5h":
+      return {
+        label: "Last 5 hours",
+        span: fmtTimeWindowSpan(tr.sinceMs ?? tr.untilMs, tr.untilMs) || null
+      };
     case "today":
       return {
         label: "Today",

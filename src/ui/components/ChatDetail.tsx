@@ -1,9 +1,11 @@
 import React, { useEffect, useId, useMemo, useState } from "react";
 import type {
+  BillingPlanId,
   ConversationDetail,
   ModelAvailabilitySignal,
   ModelPricingRule
 } from "../../shared/types";
+import { getCostKpiLabel } from "../../shared/pricing";
 import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiStatusPill } from "./KpiStatusPill";
@@ -18,6 +20,7 @@ import { TokenBreakdownChart } from "./TokenBreakdownChart";
 interface Props {
   detail: ConversationDetail;
   pricingRules?: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   knownProjects: string[];
@@ -37,6 +40,7 @@ type ModelScope = "combined" | "parent" | "subagents";
 export const ChatDetailView: React.FC<Props> = ({
   detail,
   pricingRules = [],
+  billingPlan = "payg",
   modelSignals,
   latestGlobalActivityMs = 0,
   knownProjects,
@@ -487,7 +491,7 @@ export const ChatDetailView: React.FC<Props> = ({
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Est. Cost</span>
+            <span>{getCostKpiLabel(billingPlan)}</span>
             <KpiHelpTip helpKey="estCost" />
           </div>
           <div className="kpi-value">

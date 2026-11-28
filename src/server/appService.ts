@@ -20,7 +20,12 @@ import { checkForUpdate } from "./updateCheck.js";
 
 export const SIDECAR_ID = "flight-recorder/dashboard";
 
-export const timeRangeSchema = z.enum(["today", "7d", "30d", "all"]).optional();
+export const timeRangeSchema = z
+  .enum(["5h", "today", "7d", "30d", "all"])
+  .optional();
+export const billingPlanSchema = z
+  .enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"])
+  .optional();
 export const sinceMsSchema = z.number().finite().positive().nullable().optional();
 
 export const pricingRuleSchema = z.object({
@@ -62,6 +67,7 @@ export const RescanQuerySchema = z.object(rescanQueryShape);
 
 export const updatePricingShape = {
   rules: z.array(pricingRuleSchema).max(100),
+  billingPlan: billingPlanSchema,
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
 };
@@ -242,6 +248,9 @@ export function createTrackerAppService(
     },
 
     async updatePricing(input) {
+      if (input.billingPlan) {
+        ctx.db.saveBillingPlan(input.billingPlan);
+      }
       ctx.db.savePricingRules(input.rules as ModelPricingRule[]);
       const dashboard = buildDashboardData(ctx.db, {
         preset: input.timeRange,

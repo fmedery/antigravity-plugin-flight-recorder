@@ -74,7 +74,13 @@ const ACTION_TO_API_PATH: Record<DashboardAction, string> = {
 };
 
 function parseValidTimeRange(raw: string | null): TimeRangePreset | undefined {
-  if (raw === "today" || raw === "7d" || raw === "30d" || raw === "all") {
+  if (
+    raw === "5h" ||
+    raw === "today" ||
+    raw === "7d" ||
+    raw === "30d" ||
+    raw === "all"
+  ) {
     return raw;
   }
   return undefined;

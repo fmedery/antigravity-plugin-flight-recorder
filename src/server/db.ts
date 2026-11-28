@@ -30,9 +30,11 @@ function loadDatabaseSync(): typeof DatabaseSyncType {
 const DatabaseSync = loadDatabaseSync();
 import {
   DEFAULT_PRICING_RULES,
+  isValidBillingPlanId,
   LEGACY_DEFAULT_PRICING_UPDATES
 } from "../shared/pricing.js";
 import type {
+  BillingPlanId,
   ChildConversationLink,
   ConversationDetail,
   ConversationSummary,
@@ -824,6 +826,25 @@ export class TrackerDatabase {
       this.db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  getBillingPlan(): BillingPlanId {
+    const row = this.db
+      .prepare("SELECT value FROM app_meta WHERE key = ?")
+      .get("billing_plan_id") as { value?: string } | undefined;
+    return isValidBillingPlanId(row?.value) ? row.value : "payg";
+  }
+
+  saveBillingPlan(plan: BillingPlanId): void {
+    const safePlan: BillingPlanId = isValidBillingPlanId(plan) ? plan : "payg";
+    this.db
+      .prepare(
+        `
+        INSERT INTO app_meta (key, value) VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `
+      )
+      .run("billing_plan_id", safePlan);
   }
 
   upsertConversation(input: PersistConversationInput): void {

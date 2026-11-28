@@ -1,6 +1,8 @@
 import React, { useId, useMemo, useState } from "react";
 import { TIME_RANGE_PRESETS } from "../../shared/timeRange.js";
+import { formatPlanValueNote, getCostKpiLabel } from "../../shared/pricing";
 import type {
+  BillingPlanId,
   ContextHealthSummary,
   ConversationSummary,
   DashboardData,
@@ -269,6 +271,7 @@ function buildKpiDeltas(
 
 interface AllProjectsProps {
   dashboard: DashboardData;
+  billingPlan?: BillingPlanId;
   canSendMessage?: boolean;
   timeRange?: TimeRangePreset;
   updatingRange?: boolean;
@@ -285,6 +288,7 @@ type ProjectSort = "lastActivityMs" | "cost" | "tokens" | "activeMs" | "chats";
 
 export const AllProjectsView: React.FC<AllProjectsProps> = ({
   dashboard,
+  billingPlan,
   canSendMessage = false,
   timeRange = "all",
   updatingRange = false,
@@ -458,7 +462,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
         />
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Est. Cost</span>
+            <span>{getCostKpiLabel(billingPlan ?? dashboard.billingPlan)}</span>
             <KpiHelpTip helpKey="estCost" />
           </div>
           <div className="kpi-value">
@@ -483,13 +487,31 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
               >
                 {tot.tokens.unpricedModels.length} unpriced model(s)
               </button>
-            ) : tot.tokens.cacheSavingsUsd !== null ? (
-              `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
-            ) : tot.tokens.estimatedCostUsd === null ? (
-              "No rateable model"
-            ) : (
-              "All models priced"
-            )}
+            ) : (() => {
+              const planNote = formatPlanValueNote(
+                tot.tokens.estimatedCostUsd,
+                billingPlan ?? dashboard.billingPlan,
+                timeRange
+              );
+              if (planNote) {
+                return (
+                  <span
+                    title={
+                      tot.tokens.cacheSavingsUsd !== null
+                        ? `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)} via prompt cache`
+                        : undefined
+                    }
+                  >
+                    {planNote}
+                  </span>
+                );
+              }
+              return tot.tokens.cacheSavingsUsd !== null
+                ? `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
+                : tot.tokens.estimatedCostUsd === null
+                  ? "No rateable model"
+                  : "All models priced";
+            })()}
           </div>
         </div>
       </div>
@@ -849,6 +871,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
 interface ProjectDetailProps {
   detail: ProjectDetail;
   pricingRules?: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   canSendMessage?: boolean;
@@ -1113,6 +1136,7 @@ const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
 export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   detail,
   pricingRules = [],
+  billingPlan = "payg",
   modelSignals,
   latestGlobalActivityMs = 0,
   canSendMessage = false,
@@ -1303,7 +1327,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
         />
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Est. Cost</span>
+            <span>{getCostKpiLabel(billingPlan)}</span>
             <KpiHelpTip helpKey="estCost" />
           </div>
           <div className="kpi-value">

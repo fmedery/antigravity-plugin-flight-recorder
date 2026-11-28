@@ -34,18 +34,24 @@ import type { ParsedTranscript } from "../src/server/transcriptParser.js";
 import {
   addPricingRuleForModel,
   aggregateCosts,
+  BILLING_PLANS,
   DEFAULT_PRICING_RULES,
   DEFAULT_PRICING_SOURCE_INFO,
   describePricingRuleSource,
+  formatPlanValueNote,
+  getBillingPlanOption,
+  getCostKpiLabel,
   getModelAvailability,
   getRemainingUnpricedModels,
   isModelRetired,
   isUnpriceablePlaceholderModel,
+  isValidBillingPlanId,
   MODEL_INACTIVE_THRESHOLD_MS
 } from "../src/shared/pricing.js";
 import {
   computeLocalPresetSinceMs,
   computePriorTimeRangeBounds,
+  FIVE_HOURS_MS,
   resolveTimeRangeBounds
 } from "../src/shared/timeRange.js";
 import {
@@ -1582,9 +1588,23 @@ test("time-range helpers and dashboard/project filtering slice conversations acc
   const thirtyDaysStart = new Date(2026, 9, 25, 0, 0, 0, 0).getTime();
 
   assert.equal(computeLocalPresetSinceMs("all", refNow), null);
+  assert.equal(computeLocalPresetSinceMs("5h", refNow), refNow - FIVE_HOURS_MS);
   assert.equal(computeLocalPresetSinceMs("today", refNow), midnightToday);
   assert.equal(computeLocalPresetSinceMs("7d", refNow), sevenDaysStart);
   assert.equal(computeLocalPresetSinceMs("30d", refNow), thirtyDaysStart);
+
+  const fiveHourSummary = formatTimeRangeSummary(
+    {
+      preset: "5h",
+      sinceMs: refNow - FIVE_HOURS_MS,
+      untilMs: refNow,
+      firstActivityMs: 0,
+      lastActivityMs: 0
+    },
+    true
+  );
+  assert.equal(fiveHourSummary.label, "Last 5 hours");
+  assert.ok(fiveHourSummary.span && fiveHourSummary.span.includes("–"));
 
   const customSince = midnightToday - 3_600_000;
   assert.deepEqual(
@@ -2018,6 +2038,17 @@ test("computePriorTimeRangeBounds, buildDashboardData/buildProjectDetail periodC
     computePriorTimeRangeBounds({ preset: "all", sinceMs: null, untilMs: refNow }),
     null
   );
+
+  const fiveHoursSince = computeLocalPresetSinceMs("5h", refNow)!;
+  const prior5h = computePriorTimeRangeBounds({
+    preset: "5h",
+    sinceMs: fiveHoursSince,
+    untilMs: refNow
+  });
+  assert.ok(prior5h);
+  assert.equal(prior5h.label, "vs prior 5h");
+  assert.equal(prior5h.priorUntilMs, fiveHoursSince);
+  assert.equal(prior5h.priorSinceMs, fiveHoursSince - FIVE_HOURS_MS);
 
   const priorToday = computePriorTimeRangeBounds({
     preset: "today",
@@ -3350,7 +3381,10 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     const outFile = path.join(tmpDir, "settings-modal.mjs");
     await esbuild.build({
       stdin: {
-        contents: 'export { SettingsModal } from "./src/ui/components/SettingsModal.tsx";',
+        contents: [
+          'export { SettingsModal } from "./src/ui/components/SettingsModal.tsx";',
+          'export { AllProjectsView } from "./src/ui/components/ProjectOverview.tsx";'
+        ].join("\n"),
         resolveDir: repoRoot,
         loader: "tsx"
       },
@@ -3363,8 +3397,9 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
 
     const React = (await import("react")).default;
     const { renderToStaticMarkup } = await import("react-dom/server");
-    const { SettingsModal } = (await import(pathToFileURL(outFile).href)) as {
+    const { SettingsModal, AllProjectsView } = (await import(pathToFileURL(outFile).href)) as {
       SettingsModal: React.ComponentType<Record<string, unknown>>;
+      AllProjectsView: React.ComponentType<Record<string, unknown>>;
     };
 
     const noop = () => {};
@@ -3377,12 +3412,20 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     const withActiveHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
         rules: DEFAULT_PRICING_RULES,
+        billingPlan: "pro",
         unpricedModels: ["gemini-4-neon-high", "orchestrator-carbon"],
         saving: false,
         onClose: noop,
         onSave: noopAsync
       })
     );
+    assert.match(withActiveHtml, /Antigravity billing plan/);
+    for (const plan of BILLING_PLANS) {
+      assert.ok(
+        withActiveHtml.includes(plan.pillLabel),
+        `Expected SettingsModal to render plan pill "${plan.pillLabel}"`
+      );
+    }
     assert.match(withActiveHtml, /class="modal-card"/);
     assert.match(withActiveHtml, /class="pricing-table-toolbar"/);
     assert.match(withActiveHtml, /class="pricing-table-scroll"/);
@@ -3416,6 +3459,87 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.match(defaultsOnlyHtml, new RegExp(`Show retired \\(${retiredOnly.length}\\)`));
     assert.match(defaultsOnlyHtml, new RegExp(`${retiredOnly.length} rules`));
     assert.match(defaultsOnlyHtml, /value="gemini-2\.5-pro\*"/);
+
+    // 3. AllProjectsView adapts Cost KPI framing for subscription vs pay-as-you-go billing plans
+    const baseDash = {
+      generatedAtMs: 1_764_300_000_000,
+      timeRange: {
+        preset: "30d",
+        sinceMs: 1_761_708_000_000,
+        untilMs: 1_764_300_000_000,
+        firstActivityMs: 1_764_000_000_000,
+        lastActivityMs: 1_764_290_000_000
+      },
+      periodComparison: null,
+      totals: {
+        projectCount: 1,
+        chatCount: 3,
+        subagentCount: 0,
+        swarmCount: 0,
+        tokens: {
+          inputTokens: 1_000_000,
+          cacheReadTokens: 2_000_000,
+          outputTokens: 500_000,
+          cacheHitRatio: 2 / 3,
+          hasTokenTelemetry: true,
+          estimatedCostUsd: 185.9,
+          cacheSavingsUsd: 25,
+          unpricedModels: []
+        },
+        time: {
+          activeMs: 60_000,
+          modelMs: 40_000,
+          toolWallMs: 20_000,
+          toolSumMs: 20_000,
+          parallelismFactor: 1,
+          subagentMs: 0,
+          userIdleMs: 0,
+          wallClockMs: 60_000
+        },
+        contextHealth: {
+          measuredChatCount: 3,
+          avgPeakContextTokens: 50_000,
+          maxPeakContextTokens: 80_000,
+          under200kRatio: 1,
+          cliff200kChats: 0,
+          compaction256kChats: 0,
+          compactionEventCount: 0
+        },
+        errorCount: 0,
+        modelBreakdown: []
+      },
+      projects: [],
+      pluginSkillMetrics: [],
+      recentChats: [],
+      pricingRules: DEFAULT_PRICING_RULES,
+      billingPlan: "pro",
+      unpricedModels: []
+    };
+    const proHomeHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: baseDash,
+        billingPlan: "pro",
+        timeRange: "30d",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(proHomeHtml, /API-Equiv Value/);
+    assert.match(proHomeHtml, /~9\.3× AI Pro \(\$19\.99\/mo\)/);
+
+    const paygHomeHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: { ...baseDash, billingPlan: "payg" },
+        billingPlan: "payg",
+        timeRange: "30d",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(paygHomeHtml, /Est\. Cost/);
+    assert.doesNotMatch(paygHomeHtml, /API-Equiv Value/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -3531,6 +3655,62 @@ test("TrackerDatabase automatically syncs new official pricing rules for existin
     );
     assert.equal(afterRestart.length, DEFAULT_PRICING_RULES.length - 1);
     db3.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("billing plan helpers, TrackerDatabase billingPlan persistence, and appService updatePricing", async () => {
+  assert.equal(isValidBillingPlanId("payg"), true);
+  assert.equal(isValidBillingPlanId("pro"), true);
+  assert.equal(isValidBillingPlanId("ultra_5x"), true);
+  assert.equal(isValidBillingPlanId("ultra_20x"), true);
+  assert.equal(isValidBillingPlanId("free"), true);
+  assert.equal(isValidBillingPlanId("bogus"), false);
+
+  assert.equal(getBillingPlanOption("ultra_5x").monthlyUsd, 99.99);
+  assert.equal(getBillingPlanOption(undefined).id, "payg");
+
+  assert.equal(getCostKpiLabel("payg"), "Est. Cost");
+  assert.equal(getCostKpiLabel("pro"), "API-Equiv Value");
+  assert.equal(getCostKpiLabel("free"), "API-Equiv Value");
+
+  assert.equal(formatPlanValueNote(50, "payg", "30d"), null);
+  assert.equal(formatPlanValueNote(null, "pro", "30d"), null);
+  assert.equal(formatPlanValueNote(12, "free", "5h"), "5h quota window (Free)");
+  assert.equal(formatPlanValueNote(12, "free", "30d"), "Quota weight (Free plan)");
+  assert.equal(formatPlanValueNote(185.9, "pro", "30d"), "~9.3× AI Pro ($19.99/mo)");
+  assert.equal(formatPlanValueNote(0.5, "ultra_20x", "30d"), "<0.1× Ultra 20x ($199.99/mo)");
+  assert.equal(formatPlanValueNote(12, "pro", "5h"), "5h quota window (AI Pro)");
+  assert.equal(formatPlanValueNote(12, "ultra_5x", "all"), "API-equiv (Ultra 5x $99.99/mo)");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-billing-plan-"));
+  const brainDir = path.join(tmpDir, "brain");
+  fs.mkdirSync(brainDir, { recursive: true });
+  try {
+    const db1 = new TrackerDatabase(tmpDir);
+    assert.equal(db1.getBillingPlan(), "payg");
+    db1.saveBillingPlan("pro");
+    assert.equal(db1.getBillingPlan(), "pro");
+    db1.close();
+
+    const db2 = new TrackerDatabase(tmpDir);
+    assert.equal(db2.getBillingPlan(), "pro");
+    const appService = createTrackerAppService({
+      db: db2,
+      dataDir: tmpDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath: path.join(tmpDir, "events.jsonl")
+    });
+    const res = await appService.updatePricing({
+      rules: db2.getPricingRules(),
+      billingPlan: "ultra_5x",
+      timeRange: "5h"
+    });
+    assert.equal(res.dashboard.billingPlan, "ultra_5x");
+    assert.equal(res.dashboard.timeRange.preset, "5h");
+    assert.equal(db2.getBillingPlan(), "ultra_5x");
+    db2.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

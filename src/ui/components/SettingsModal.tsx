@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   addPricingRuleForModel,
   ANTHROPIC_PRICING_DOCS_URL,
+  BILLING_PLANS,
   DEFAULT_PRICING_RULES,
   describePricingRuleSource,
   GEMINI_PRICING_DOCS_URL,
+  getBillingPlanOption,
   getModelAvailability,
   getRemainingUnpricedModels,
   isDefaultRetiredModelPattern,
@@ -14,6 +16,7 @@ import {
   type PricingRuleSourceBadge
 } from "../../shared/pricing";
 import type {
+  BillingPlanId,
   ModelAvailabilitySignal,
   ModelAvailabilityStatus,
   ModelPricingRule
@@ -21,12 +24,13 @@ import type {
 
 interface Props {
   rules: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
   unpricedModels: string[];
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   saving: boolean;
   onClose: () => void;
-  onSave: (rules: ModelPricingRule[]) => Promise<void>;
+  onSave: (rules: ModelPricingRule[], billingPlan: BillingPlanId) => Promise<void>;
   onOpenExternalUrl?: (url: string) => void;
 }
 
@@ -121,6 +125,7 @@ function resolveRuleDisplayMeta(
 
 export const SettingsModal: React.FC<Props> = ({
   rules,
+  billingPlan = "payg",
   unpricedModels,
   modelSignals,
   latestGlobalActivityMs = 0,
@@ -132,6 +137,7 @@ export const SettingsModal: React.FC<Props> = ({
   const [draft, setDraft] = useState<ModelPricingRule[]>(() =>
     rules.map((r) => ({ ...r }))
   );
+  const [selectedPlan, setSelectedPlan] = useState<BillingPlanId>(billingPlan);
   const [searchQuery, setSearchQuery] = useState("");
   const [showRetired, setShowRetired] = useState<boolean>(() => {
     if (rules.length === 0) return true;
@@ -312,9 +318,11 @@ export const SettingsModal: React.FC<Props> = ({
           : 0,
         ...(typeof r.retired === "boolean" ? { retired: r.retired } : {})
       }));
-    await onSave(cleaned);
+    await onSave(cleaned, selectedPlan);
     onClose();
   };
+
+  const activePlanOption = getBillingPlanOption(selectedPlan);
 
   const handleOpenUrl = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -335,6 +343,37 @@ export const SettingsModal: React.FC<Props> = ({
           <strong style={{ fontSize: 15 }}>Model USD Pricing (per 1M tokens)</strong>
           <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
             Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
+          </div>
+        </div>
+
+        <div className="pricing-plan-bar">
+          <div className="pricing-plan-row">
+            <span style={{ fontSize: 12, fontWeight: 600 }}>Billing plan:</span>
+            <div
+              role="radiogroup"
+              aria-label="Antigravity billing plan"
+              className="pricing-plan-group"
+            >
+              {BILLING_PLANS.map((plan) => {
+                const selected = selectedPlan === plan.id;
+                return (
+                  <button
+                    key={plan.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className="pricing-plan-btn"
+                    title={plan.label}
+                    onClick={() => setSelectedPlan(plan.id)}
+                  >
+                    {plan.pillLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="pricing-plan-desc">
+            <strong>{activePlanOption.label}:</strong> {activePlanOption.description}
           </div>
         </div>
 
