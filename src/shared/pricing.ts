@@ -24,7 +24,8 @@ export const BILLING_PLANS: readonly BillingPlanOption[] = [
     pillLabel: "Pay-as-you-go",
     monthlyUsd: null,
     kind: "payg",
-    description: "Tracks direct per-token API or AI-credit spend."
+    description:
+      "Tracks direct per-token API or AI-credit spend using the USD table below."
   },
   {
     id: "free",
@@ -33,7 +34,8 @@ export const BILLING_PLANS: readonly BillingPlanOption[] = [
     pillLabel: "Free ($0)",
     monthlyUsd: 0,
     kind: "subscription",
-    description: "Weekly quota — USD shown as API-equivalent quota weight."
+    description:
+      "Weekly quota — hides USD and shows exact token shares & fresh+output workload from transcripts."
   },
   {
     id: "pro",
@@ -42,7 +44,8 @@ export const BILLING_PLANS: readonly BillingPlanOption[] = [
     pillLabel: "AI Pro ($19.99)",
     monthlyUsd: 19.99,
     kind: "subscription",
-    description: "5-hour & weekly quota — USD shown as API-equivalent value."
+    description:
+      "5-hour & weekly quota — hides USD and shows exact token shares & fresh+output workload from transcripts."
   },
   {
     id: "ultra_5x",
@@ -51,7 +54,8 @@ export const BILLING_PLANS: readonly BillingPlanOption[] = [
     pillLabel: "Ultra 5x ($99.99)",
     monthlyUsd: 99.99,
     kind: "subscription",
-    description: "5x quota pool — USD shown as API-equivalent value."
+    description:
+      "5x quota pool — hides USD and shows exact token shares & fresh+output workload from transcripts."
   },
   {
     id: "ultra_20x",
@@ -60,7 +64,8 @@ export const BILLING_PLANS: readonly BillingPlanOption[] = [
     pillLabel: "Ultra 20x ($199.99)",
     monthlyUsd: 199.99,
     kind: "subscription",
-    description: "20x quota pool — USD shown as API-equivalent value."
+    description:
+      "20x quota pool — hides USD and shows exact token shares & fresh+output workload from transcripts."
   }
 ];
 
@@ -78,10 +83,30 @@ export function getBillingPlanOption(planId?: BillingPlanId): BillingPlanOption 
   return BILLING_PLANS.find((p) => p.id === planId) ?? BILLING_PLANS[0];
 }
 
+export function isQuotaBillingPlan(planId?: BillingPlanId): boolean {
+  return getBillingPlanOption(planId).kind === "subscription";
+}
+
+export function formatTokenSharePct(
+  partTokens: number,
+  totalTokens: number
+): string {
+  if (
+    !Number.isFinite(partTokens) ||
+    !Number.isFinite(totalTokens) ||
+    totalTokens <= 0 ||
+    partTokens <= 0
+  ) {
+    return "0%";
+  }
+  const pct = (partTokens / totalTokens) * 100;
+  if (pct < 0.1) return "<0.1%";
+  if (pct >= 99.95) return "100%";
+  return `${pct.toFixed(1)}%`;
+}
+
 export function getCostKpiLabel(planId?: BillingPlanId): string {
-  return getBillingPlanOption(planId).kind === "subscription"
-    ? "API-Equiv Value"
-    : "Est. Cost";
+  return isQuotaBillingPlan(planId) ? "Fresh + Output" : "Est. Cost";
 }
 
 export function formatPlanValueNote(

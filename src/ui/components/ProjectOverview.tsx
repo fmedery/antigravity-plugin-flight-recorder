@@ -1,6 +1,11 @@
 import React, { useId, useMemo, useState } from "react";
 import { TIME_RANGE_PRESETS } from "../../shared/timeRange.js";
-import { formatPlanValueNote, getCostKpiLabel } from "../../shared/pricing";
+import {
+  formatTokenSharePct,
+  getBillingPlanOption,
+  getCostKpiLabel,
+  isQuotaBillingPlan
+} from "../../shared/pricing";
 import type {
   BillingPlanId,
   ContextHealthSummary,
@@ -202,6 +207,7 @@ function buildKpiDeltas(
   curr: {
     chatCount: number;
     totalTokens: number;
+    freshOutputTokens: number;
     hasTokenTelemetry: boolean;
     cacheHitRatio: number;
     activeMs: number;
@@ -211,6 +217,7 @@ function buildKpiDeltas(
   const cmp = periodComparison?.hasPriorActivity ? periodComparison : null;
   const chatsText = cmp ? fmtDeltaPct(cmp.chatsDeltaPct) : null;
   const tokensText = cmp ? fmtDeltaPct(cmp.tokensDeltaPct) : null;
+  const freshOutputText = cmp ? fmtDeltaPct(cmp.freshOutputDeltaPct ?? null) : null;
   const cacheHitText =
     cmp && curr.hasTokenTelemetry ? fmtDeltaPp(cmp.cacheHitDeltaPp) : null;
   const activeText = cmp ? fmtDeltaPct(cmp.activeMsDeltaPct) : null;
@@ -233,6 +240,16 @@ function buildKpiDeltas(
       tooltip:
         cmp && tokensText
           ? `${tokensText} tokens ${cmp.label} (${fmtK(curr.totalTokens)} vs ${fmtK(cmp.priorTotalTokens)})`
+          : undefined
+    },
+    freshOutput: {
+      text: freshOutputText,
+      tone: cmp
+        ? deltaBadgeTone(cmp.freshOutputDeltaPct ?? null, "lower-is-better")
+        : ("neutral" as const),
+      tooltip:
+        cmp && freshOutputText
+          ? `${freshOutputText} fresh + output ${cmp.label} (${fmtK(curr.freshOutputTokens)} vs ${fmtK(cmp.priorFreshOutputTokens ?? 0)})`
           : undefined
     },
     cacheHit: {
@@ -304,6 +321,10 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   const [sortBy, setSortBy] = useState<ProjectSort>("lastActivityMs");
   const [modelBasis, setModelBasis] = useState<ModelShareBasis>("tokens");
 
+  const effectivePlan = billingPlan ?? dashboard.billingPlan ?? "payg";
+  const quotaMode = isQuotaBillingPlan(effectivePlan);
+  const activePlan = getBillingPlanOption(effectivePlan);
+
   const rawTabId = useId();
   const tabIdPrefix = `home-tab-${rawTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
@@ -324,6 +345,11 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
 
     return [...list].sort((a, b) => {
       if (sortBy === "cost") {
+        if (quotaMode) {
+          const fa = a.tokens.inputTokens + a.tokens.outputTokens;
+          const fb = b.tokens.inputTokens + b.tokens.outputTokens;
+          return fb - fa || b.lastActivityMs - a.lastActivityMs;
+        }
         return (
           (b.tokens.estimatedCostUsd ?? -1) - (a.tokens.estimatedCostUsd ?? -1) ||
           b.time.activeMs - a.time.activeMs
@@ -340,17 +366,19 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
       if (sortBy === "chats") return b.chatCount - a.chatCount;
       return b.lastActivityMs - a.lastActivityMs;
     });
-  }, [dashboard.projects, query, sortBy]);
+  }, [dashboard.projects, query, sortBy, quotaMode]);
 
   const tot = dashboard.totals;
   const grandTokens =
     tot.tokens.inputTokens + tot.tokens.cacheReadTokens + tot.tokens.outputTokens;
+  const windowFreshOutput = tot.tokens.inputTokens + tot.tokens.outputTokens;
   const effectiveTimeRange = fallbackDashboardTimeRange(dashboard);
   const activeRangeLabel = rangeLongLabel(timeRange);
   const periodComparison = dashboard.periodComparison ?? null;
   const deltas = buildKpiDeltas(periodComparison, {
     chatCount: tot.chatCount,
     totalTokens: grandTokens,
+    freshOutputTokens: windowFreshOutput,
     hasTokenTelemetry: tot.tokens.hasTokenTelemetry,
     cacheHitRatio: tot.tokens.cacheHitRatio,
     activeMs: tot.time.activeMs,
@@ -460,60 +488,79 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
           hasAnyChats={tot.chatCount + tot.subagentCount > 0}
           periodComparison={periodComparison}
         />
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>{getCostKpiLabel(billingPlan ?? dashboard.billingPlan)}</span>
-            <KpiHelpTip helpKey="estCost" />
-          </div>
-          <div className="kpi-value">
-            <span>
-              {tot.tokens.estimatedCostUsd === null &&
-              tot.tokens.unpricedModels.length === 0
-                ? "—"
-                : fmtUsdCompact(tot.tokens.estimatedCostUsd)}
-            </span>
-            <DeltaPill
-              text={deltas.cost.text}
-              tone={deltas.cost.tone}
-              tooltip={deltas.cost.tooltip}
-            />
-          </div>
-          <div className="kpi-sub">
-            {tot.tokens.unpricedModels.length > 0 ? (
-              <button
-                type="button"
-                className="kpi-warning-btn"
-                onClick={onOpenSettings}
-              >
-                {tot.tokens.unpricedModels.length} unpriced model(s)
-              </button>
-            ) : (() => {
-              const planNote = formatPlanValueNote(
-                tot.tokens.estimatedCostUsd,
-                billingPlan ?? dashboard.billingPlan,
-                timeRange
-              );
-              if (planNote) {
-                return (
-                  <span
-                    title={
-                      tot.tokens.cacheSavingsUsd !== null
-                        ? `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)} via prompt cache`
-                        : undefined
-                    }
-                  >
-                    {planNote}
-                  </span>
-                );
+        {quotaMode ? (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(effectivePlan)}</span>
+              <KpiHelpTip helpKey="freshOutput" />
+            </div>
+            <div className="kpi-value">
+              <span>
+                {tot.chatCount + tot.subagentCount === 0
+                  ? "—"
+                  : tot.tokens.hasTokenTelemetry
+                    ? fmtK(windowFreshOutput)
+                    : "N/A (legacy)"}
+              </span>
+              <DeltaPill
+                text={deltas.freshOutput.text}
+                tone={deltas.freshOutput.tone}
+                tooltip={deltas.freshOutput.tooltip}
+              />
+            </div>
+            <div
+              className="kpi-sub"
+              title={
+                tot.tokens.hasTokenTelemetry
+                  ? `${activePlan.label} · ${fmtK(tot.tokens.inputTokens)} uncached input + ${fmtK(tot.tokens.outputTokens)} output (excluding prompt cache reads)`
+                  : undefined
               }
-              return tot.tokens.cacheSavingsUsd !== null
-                ? `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
-                : tot.tokens.estimatedCostUsd === null
-                  ? "No rateable model"
-                  : "All models priced";
-            })()}
+            >
+              {tot.chatCount + tot.subagentCount === 0
+                ? "No sessions in range"
+                : tot.tokens.hasTokenTelemetry
+                  ? `${fmtK(tot.tokens.inputTokens)} in · ${fmtK(tot.tokens.outputTokens)} out`
+                  : "Legacy transcripts without token counters"}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(effectivePlan)}</span>
+              <KpiHelpTip helpKey="estCost" />
+            </div>
+            <div className="kpi-value">
+              <span>
+                {tot.tokens.estimatedCostUsd === null &&
+                tot.tokens.unpricedModels.length === 0
+                  ? "—"
+                  : fmtUsdCompact(tot.tokens.estimatedCostUsd)}
+              </span>
+              <DeltaPill
+                text={deltas.cost.text}
+                tone={deltas.cost.tone}
+                tooltip={deltas.cost.tooltip}
+              />
+            </div>
+            <div className="kpi-sub">
+              {tot.tokens.unpricedModels.length > 0 ? (
+                <button
+                  type="button"
+                  className="kpi-warning-btn"
+                  onClick={onOpenSettings}
+                >
+                  {tot.tokens.unpricedModels.length} unpriced model(s)
+                </button>
+              ) : tot.tokens.cacheSavingsUsd !== null ? (
+                `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
+              ) : tot.tokens.estimatedCostUsd === null ? (
+                "No rateable model"
+              ) : (
+                "All models priced"
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <TabStrip
@@ -545,7 +592,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                   onChange={(e) => setSortBy(e.target.value as ProjectSort)}
                 >
                   <option value="lastActivityMs">Sort: Recent</option>
-                  <option value="cost">Sort: Cost</option>
+                  <option value="cost">
+                    {quotaMode ? "Sort: Fresh + Output" : "Sort: Cost"}
+                  </option>
                   <option value="tokens">Sort: Tokens</option>
                   <option value="activeMs">Sort: Active Time</option>
                   <option value="chats">Sort: Chats</option>
@@ -561,7 +610,17 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                     <th scope="col" className="text-right">Chats</th>
                     <th scope="col" className="text-right">Tokens &amp; Cache</th>
                     <th scope="col" className="text-right">Active Time</th>
-                    <th scope="col" className="text-right">Est. Cost</th>
+                    <th
+                      scope="col"
+                      className="text-right"
+                      title={
+                        quotaMode
+                          ? "Exact share of total tokens in this time window (project tokens ÷ window total tokens)"
+                          : undefined
+                      }
+                    >
+                      {quotaMode ? "Window Share" : "Est. Cost"}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -592,6 +651,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                         p.tokens.inputTokens +
                         p.tokens.cacheReadTokens +
                         p.tokens.outputTokens;
+                      const pFreshOutput =
+                        p.tokens.inputTokens + p.tokens.outputTokens;
+                      const pSharePct = formatTokenSharePct(pTokens, grandTokens);
 
                       return (
                         <tr
@@ -638,12 +700,34 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                               {fmtDuration(p.time.activeMs)}
                             </div>
                           </td>
-                          <td className="text-right tabular">
-                            <CostCell
-                              estimatedCostUsd={p.tokens.estimatedCostUsd}
-                              unpricedModels={p.tokens.unpricedModels}
-                            />
-                          </td>
+                          {quotaMode ? (
+                            <td
+                              className="text-right tabular"
+                              title={
+                                p.tokens.hasTokenTelemetry && grandTokens > 0
+                                  ? `${pSharePct} of window tokens (${fmtK(pTokens)} / ${fmtK(grandTokens)}) · ${fmtK(p.tokens.inputTokens)} in + ${fmtK(p.tokens.outputTokens)} out`
+                                  : "No token telemetry in window"
+                              }
+                            >
+                              {p.tokens.hasTokenTelemetry && grandTokens > 0 ? (
+                                <div className="cost-cell">
+                                  <div className="cost-amount">{pSharePct}</div>
+                                  <div className="cell-sub">
+                                    {fmtK(pFreshOutput)} fresh+out
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="cost-unpriced">—</span>
+                              )}
+                            </td>
+                          ) : (
+                            <td className="text-right tabular">
+                              <CostCell
+                                estimatedCostUsd={p.tokens.estimatedCostUsd}
+                                unpricedModels={p.tokens.unpricedModels}
+                              />
+                            </td>
+                          )}
                         </tr>
                       );
                     })
@@ -661,6 +745,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                 title="Global Model Mix Across All Projects"
                 breakdown={tot.modelBreakdown}
                 pricingRules={dashboard.pricingRules}
+                billingPlan={effectivePlan}
                 modelSignals={dashboard.modelSignals}
                 latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
                 basis={modelBasis}
@@ -677,6 +762,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
               <PluginSkillLeaderboard
                 title="Plugins & Skills Impact (All Projects)"
                 metrics={dashboard.pluginSkillMetrics}
+                billingPlan={effectivePlan}
                 showProjectsColumn
                 scopeLabel="all tracked projects"
                 canSendMessage={canSendMessage}
@@ -729,7 +815,17 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                     <th scope="col">Chat</th>
                     <th scope="col" className="text-right">Tokens</th>
                     <th scope="col" className="text-right">Active</th>
-                    <th scope="col" className="text-right">Est. Cost</th>
+                    <th
+                      scope="col"
+                      className="text-right"
+                      title={
+                        quotaMode
+                          ? "Exact share of total tokens in this time window (chat tokens ÷ window total tokens)"
+                          : undefined
+                      }
+                    >
+                      {quotaMode ? "Window Share" : "Est. Cost"}
+                    </th>
                     <th scope="col" className="text-right">Last Active</th>
                   </tr>
                 </thead>
@@ -761,6 +857,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                         c.tokens.inputTokens +
                         c.tokens.cacheReadTokens +
                         c.tokens.outputTokens;
+                      const cFreshOutput =
+                        c.tokens.inputTokens + c.tokens.outputTokens;
+                      const cSharePct = formatTokenSharePct(cTok, grandTokens);
                       return (
                         <tr
                           key={c.conversationId}
@@ -841,12 +940,34 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                           <td className="text-right tabular">
                             {fmtDuration(c.time.activeMs)}
                           </td>
-                          <td className="text-right tabular">
-                            <CostCell
-                              estimatedCostUsd={c.tokens.estimatedCostUsd}
-                              unpricedModels={c.tokens.unpricedModels}
-                            />
-                          </td>
+                          {quotaMode ? (
+                            <td
+                              className="text-right tabular"
+                              title={
+                                c.tokens.hasTokenTelemetry && grandTokens > 0
+                                  ? `${cSharePct} of window tokens (${fmtK(cTok)} / ${fmtK(grandTokens)}) · ${fmtK(c.tokens.inputTokens)} in + ${fmtK(c.tokens.outputTokens)} out`
+                                  : "No token telemetry in window"
+                              }
+                            >
+                              {c.tokens.hasTokenTelemetry && grandTokens > 0 ? (
+                                <div className="cost-cell">
+                                  <div className="cost-amount">{cSharePct}</div>
+                                  <div className="cell-sub">
+                                    {fmtK(cFreshOutput)} fresh+out
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="cost-unpriced">—</span>
+                              )}
+                            </td>
+                          ) : (
+                            <td className="text-right tabular">
+                              <CostCell
+                                estimatedCostUsd={c.tokens.estimatedCostUsd}
+                                unpricedModels={c.tokens.unpricedModels}
+                              />
+                            </td>
+                          )}
                           <td
                             className="text-right tabular"
                             style={{ color: "var(--txt-tertiary)" }}
@@ -891,6 +1012,8 @@ type UsageSubtab = "plugins" | "models" | "tools" | "files";
 interface ProjectChatRowProps {
   chat: ConversationSummary;
   pricingRules?: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
+  scopeTotalTokens?: number;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   isSubagent?: boolean;
@@ -904,6 +1027,8 @@ interface ProjectChatRowProps {
 const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
   chat,
   pricingRules = [],
+  billingPlan = "payg",
+  scopeTotalTokens = 0,
   modelSignals,
   latestGlobalActivityMs = 0,
   isSubagent = false,
@@ -917,6 +1042,9 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
     chat.tokens.inputTokens +
     chat.tokens.cacheReadTokens +
     chat.tokens.outputTokens;
+  const cFreshOutput = chat.tokens.inputTokens + chat.tokens.outputTokens;
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const cSharePct = formatTokenSharePct(cTok, scopeTotalTokens);
   const topSkillOrPlugin = chat.topPluginsSkills[0] || chat.skillsUsed[0] || "";
 
   return (
@@ -1040,12 +1168,32 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
       <td className="text-right tabular">
         <div className="metric-primary">{fmtDuration(chat.time.activeMs)}</div>
       </td>
-      <td className="text-right tabular">
-        <CostCell
-          estimatedCostUsd={chat.tokens.estimatedCostUsd}
-          unpricedModels={chat.tokens.unpricedModels}
-        />
-      </td>
+      {quotaMode ? (
+        <td
+          className="text-right tabular"
+          title={
+            chat.tokens.hasTokenTelemetry && scopeTotalTokens > 0
+              ? `${cSharePct} of project tokens (${fmtK(cTok)} / ${fmtK(scopeTotalTokens)}) · ${fmtK(chat.tokens.inputTokens)} in + ${fmtK(chat.tokens.outputTokens)} out`
+              : "No token telemetry in window"
+          }
+        >
+          {chat.tokens.hasTokenTelemetry && scopeTotalTokens > 0 ? (
+            <div className="cost-cell">
+              <div className="cost-amount">{cSharePct}</div>
+              <div className="cell-sub">{fmtK(cFreshOutput)} fresh+out</div>
+            </div>
+          ) : (
+            <span className="cost-unpriced">—</span>
+          )}
+        </td>
+      ) : (
+        <td className="text-right tabular">
+          <CostCell
+            estimatedCostUsd={chat.tokens.estimatedCostUsd}
+            unpricedModels={chat.tokens.unpricedModels}
+          />
+        </td>
+      )}
     </tr>
   );
 };
@@ -1053,6 +1201,8 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
 interface ProjectChatsTableProps {
   groups: GroupedProjectChat[];
   pricingRules?: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
+  scopeTotalTokens?: number;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   expandedChatIds: Set<string>;
@@ -1064,74 +1214,93 @@ interface ProjectChatsTableProps {
 const ProjectChatsTable: React.FC<ProjectChatsTableProps> = ({
   groups,
   pricingRules = [],
+  billingPlan = "payg",
+  scopeTotalTokens = 0,
   modelSignals,
   latestGlobalActivityMs = 0,
   expandedChatIds,
   onToggleGroup,
   onSelectChat,
   onOpenConversation
-}) => (
-  <div className="table-wrap">
-    <table className="data-table">
-      <thead>
-        <tr>
-          <th scope="col">Chat</th>
-          <th scope="col" className="text-right">Tokens &amp; Cache</th>
-          <th scope="col" className="text-right">Active Time</th>
-          <th scope="col" className="text-right">Est. Cost</th>
-        </tr>
-      </thead>
-      <tbody>
-        {groups.length === 0 ? (
+}) => {
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  return (
+    <div className="table-wrap">
+      <table className="data-table">
+        <thead>
           <tr>
-            <td
-              colSpan={4}
-              style={{ color: "var(--txt-tertiary)", padding: 14 }}
+            <th scope="col">Chat</th>
+            <th scope="col" className="text-right">Tokens &amp; Cache</th>
+            <th scope="col" className="text-right">Active Time</th>
+            <th
+              scope="col"
+              className="text-right"
+              title={
+                quotaMode
+                  ? "Exact share of this project's tokens in this window (chat tokens ÷ project total tokens)"
+                  : undefined
+              }
             >
-              No chats recorded for this project.
-            </td>
+              {quotaMode ? "Project Share" : "Est. Cost"}
+            </th>
           </tr>
-        ) : (
-          groups.map((g) => {
-            const isExpanded = expandedChatIds.has(g.root.conversationId);
-            return (
-              <React.Fragment key={g.root.conversationId}>
-                <ProjectChatRow
-                  chat={g.root}
-                  pricingRules={pricingRules}
-                  modelSignals={modelSignals}
-                  latestGlobalActivityMs={latestGlobalActivityMs}
-                  subagentCount={g.subagents.length}
-                  isExpanded={isExpanded}
-                  onToggleSubagents={
-                    g.subagents.length > 0
-                      ? () => onToggleGroup(g.root.conversationId)
-                      : undefined
-                  }
-                  onSelect={onSelectChat}
-                  onOpenConversation={onOpenConversation}
-                />
-                {isExpanded &&
-                  g.subagents.map((sub) => (
-                    <ProjectChatRow
-                      key={sub.conversationId}
-                      chat={sub}
-                      pricingRules={pricingRules}
-                      modelSignals={modelSignals}
-                      latestGlobalActivityMs={latestGlobalActivityMs}
-                      isSubagent
-                      onSelect={onSelectChat}
-                      onOpenConversation={onOpenConversation}
-                    />
-                  ))}
-              </React.Fragment>
-            );
-          })
-        )}
-      </tbody>
-    </table>
-  </div>
-);
+        </thead>
+        <tbody>
+          {groups.length === 0 ? (
+            <tr>
+              <td
+                colSpan={4}
+                style={{ color: "var(--txt-tertiary)", padding: 14 }}
+              >
+                No chats recorded for this project.
+              </td>
+            </tr>
+          ) : (
+            groups.map((g) => {
+              const isExpanded = expandedChatIds.has(g.root.conversationId);
+              return (
+                <React.Fragment key={g.root.conversationId}>
+                  <ProjectChatRow
+                    chat={g.root}
+                    pricingRules={pricingRules}
+                    billingPlan={billingPlan}
+                    scopeTotalTokens={scopeTotalTokens}
+                    modelSignals={modelSignals}
+                    latestGlobalActivityMs={latestGlobalActivityMs}
+                    subagentCount={g.subagents.length}
+                    isExpanded={isExpanded}
+                    onToggleSubagents={
+                      g.subagents.length > 0
+                        ? () => onToggleGroup(g.root.conversationId)
+                        : undefined
+                    }
+                    onSelect={onSelectChat}
+                    onOpenConversation={onOpenConversation}
+                  />
+                  {isExpanded &&
+                    g.subagents.map((sub) => (
+                      <ProjectChatRow
+                        key={sub.conversationId}
+                        chat={sub}
+                        pricingRules={pricingRules}
+                        billingPlan={billingPlan}
+                        scopeTotalTokens={scopeTotalTokens}
+                        modelSignals={modelSignals}
+                        latestGlobalActivityMs={latestGlobalActivityMs}
+                        isSubagent
+                        onSelect={onSelectChat}
+                        onOpenConversation={onOpenConversation}
+                      />
+                    ))}
+                </React.Fragment>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   detail,
@@ -1160,12 +1329,16 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   const s = detail.summary;
   const totalTokens =
     s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens;
+  const projectFreshOutput = s.tokens.inputTokens + s.tokens.outputTokens;
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const activePlan = getBillingPlanOption(billingPlan);
   const effectiveTimeRange = fallbackProjectTimeRange(detail);
   const activeRangeLabel = rangeLongLabel(timeRange);
   const periodComparison = detail.periodComparison ?? null;
   const deltas = buildKpiDeltas(periodComparison, {
     chatCount: s.chatCount,
     totalTokens,
+    freshOutputTokens: projectFreshOutput,
     hasTokenTelemetry: s.tokens.hasTokenTelemetry,
     cacheHitRatio: s.tokens.cacheHitRatio,
     activeMs: s.time.activeMs,
@@ -1325,40 +1498,77 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
           hasAnyChats={detail.chats.length > 0}
           periodComparison={periodComparison}
         />
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>{getCostKpiLabel(billingPlan)}</span>
-            <KpiHelpTip helpKey="estCost" />
+        {quotaMode ? (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(billingPlan)}</span>
+              <KpiHelpTip helpKey="freshOutput" />
+            </div>
+            <div className="kpi-value">
+              <span>
+                {detail.chats.length === 0
+                  ? "—"
+                  : s.tokens.hasTokenTelemetry
+                    ? fmtK(projectFreshOutput)
+                    : "N/A (legacy)"}
+              </span>
+              <DeltaPill
+                text={deltas.freshOutput.text}
+                tone={deltas.freshOutput.tone}
+                tooltip={deltas.freshOutput.tooltip}
+              />
+            </div>
+            <div
+              className="kpi-sub"
+              title={
+                s.tokens.hasTokenTelemetry
+                  ? `${activePlan.label} · ${fmtK(s.tokens.inputTokens)} uncached input + ${fmtK(s.tokens.outputTokens)} output (excluding prompt cache reads)`
+                  : undefined
+              }
+            >
+              {detail.chats.length === 0
+                ? "No sessions in range"
+                : s.tokens.hasTokenTelemetry
+                  ? `${fmtK(s.tokens.inputTokens)} in · ${fmtK(s.tokens.outputTokens)} out`
+                  : "Legacy transcripts without token counters"}
+            </div>
           </div>
-          <div className="kpi-value">
-            <span>
-              {s.tokens.estimatedCostUsd === null &&
-              s.tokens.unpricedModels.length === 0
-                ? "—"
-                : fmtUsdCompact(s.tokens.estimatedCostUsd)}
-            </span>
-            <DeltaPill
-              text={deltas.cost.text}
-              tone={deltas.cost.tone}
-              tooltip={deltas.cost.tooltip}
-            />
+        ) : (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(billingPlan)}</span>
+              <KpiHelpTip helpKey="estCost" />
+            </div>
+            <div className="kpi-value">
+              <span>
+                {s.tokens.estimatedCostUsd === null &&
+                s.tokens.unpricedModels.length === 0
+                  ? "—"
+                  : fmtUsdCompact(s.tokens.estimatedCostUsd)}
+              </span>
+              <DeltaPill
+                text={deltas.cost.text}
+                tone={deltas.cost.tone}
+                tooltip={deltas.cost.tooltip}
+              />
+            </div>
+            <div className="kpi-sub">
+              {s.tokens.unpricedModels.length > 0 ? (
+                <button
+                  type="button"
+                  className="kpi-warning-btn"
+                  onClick={onOpenSettings}
+                >
+                  Set pricing
+                </button>
+              ) : s.tokens.cacheSavingsUsd !== null ? (
+                `Saved ~${fmtUsdCompact(s.tokens.cacheSavingsUsd)}`
+              ) : (
+                "No rateable model"
+              )}
+            </div>
           </div>
-          <div className="kpi-sub">
-            {s.tokens.unpricedModels.length > 0 ? (
-              <button
-                type="button"
-                className="kpi-warning-btn"
-                onClick={onOpenSettings}
-              >
-                Set pricing
-              </button>
-            ) : s.tokens.cacheSavingsUsd !== null ? (
-              `Saved ~${fmtUsdCompact(s.tokens.cacheSavingsUsd)}`
-            ) : (
-              "No rateable model"
-            )}
-          </div>
-        </div>
+        )}
       </div>
 
       {detail.chats.length === 0 && timeRange !== "all" && (
@@ -1446,6 +1656,8 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               <ProjectChatsTable
                 groups={groupedChats.slice(0, 5)}
                 pricingRules={pricingRules}
+                billingPlan={billingPlan}
+                scopeTotalTokens={totalTokens}
                 modelSignals={modelSignals}
                 latestGlobalActivityMs={latestGlobalActivityMs}
                 expandedChatIds={expandedChatIds}
@@ -1459,6 +1671,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               <PluginSkillLeaderboard
                 title="Top Plugins & Skills"
                 metrics={detail.pluginSkillMetrics}
+                billingPlan={billingPlan}
                 defaultLimit={5}
                 scopeLabel={`project "${s.projectName}"`}
                 canSendMessage={canSendMessage}
@@ -1511,6 +1724,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               <PluginSkillLeaderboard
                 title="Plugins & Skills Impact"
                 metrics={detail.pluginSkillMetrics}
+                billingPlan={billingPlan}
                 scopeLabel={`project "${s.projectName}"`}
                 canSendMessage={canSendMessage}
                 onSelectChat={onSelectChat}
@@ -1523,6 +1737,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 title="Project Model Breakdown"
                 breakdown={s.modelBreakdown}
                 pricingRules={pricingRules}
+                billingPlan={billingPlan}
                 modelSignals={modelSignals}
                 latestGlobalActivityMs={latestGlobalActivityMs}
                 unpricedModels={s.tokens.unpricedModels}
@@ -1534,6 +1749,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
             {usageSubtab === "tools" && (
               <SkillToolMatrix
                 metrics={detail.skillToolMetrics}
+                billingPlan={billingPlan}
                 scopeLabel={`project "${s.projectName}"`}
                 canSendMessage={canSendMessage}
                 onSelectChat={onSelectChat}
@@ -1665,6 +1881,11 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
             </div>
             <ProjectChatsTable
               groups={groupedChats}
+              pricingRules={pricingRules}
+              billingPlan={billingPlan}
+              scopeTotalTokens={totalTokens}
+              modelSignals={modelSignals}
+              latestGlobalActivityMs={latestGlobalActivityMs}
               expandedChatIds={expandedChatIds}
               onToggleGroup={toggleChatGroup}
               onSelectChat={onSelectChat}

@@ -14390,6 +14390,7 @@ function buildPeriodComparison(bounds, current, priorRowsByProject, db, pricingR
       priorChatCount: 0,
       priorSubagentCount: 0,
       priorTotalTokens: 0,
+      priorFreshOutputTokens: 0,
       priorCacheHitRatio: 0,
       priorActiveMs: 0,
       priorEstimatedCostUsd: null,
@@ -14397,6 +14398,7 @@ function buildPeriodComparison(bounds, current, priorRowsByProject, db, pricingR
       priorMeasuredChatCount: 0,
       chatsDeltaPct: null,
       tokensDeltaPct: null,
+      freshOutputDeltaPct: null,
       cacheHitDeltaPp: null,
       activeMsDeltaPct: null,
       costDeltaPct: null,
@@ -14411,10 +14413,10 @@ function buildPeriodComparison(bounds, current, priorRowsByProject, db, pricingR
       priorUnpricedSet.add(m);
     priorCompactionEvents += pm.compactionEventCount;
   }
-  let priorTotalTokens = priorInputTokens + priorCacheReadTokens + priorOutputTokens, priorDenom = priorInputTokens + priorCacheReadTokens, priorCacheHitRatio = priorDenom > 0 ? priorCacheReadTokens / priorDenom : 0, priorEstimatedCostUsd = priorAnyPriced ? priorCostSum : null, priorUnpricedModels = Array.from(priorUnpricedSet).sort(), priorContextHealth = computeContextHealth(
+  let priorTotalTokens = priorInputTokens + priorCacheReadTokens + priorOutputTokens, priorFreshOutputTokens = priorInputTokens + priorOutputTokens, priorDenom = priorInputTokens + priorCacheReadTokens, priorCacheHitRatio = priorDenom > 0 ? priorCacheReadTokens / priorDenom : 0, priorEstimatedCostUsd = priorAnyPriced ? priorCostSum : null, priorUnpricedModels = Array.from(priorUnpricedSet).sort(), priorContextHealth = computeContextHealth(
     allPriorRows,
     priorCompactionEvents
-  ), chatsDeltaPct = pctDelta(current.chatCount, priorChatCount), tokensDeltaPct = (current.hasTokenTelemetry || current.chatCount === 0) && priorHasTokenTelemetry ? pctDelta(current.totalTokens, priorTotalTokens) : null, cacheHitDeltaPp = current.hasTokenTelemetry && priorHasTokenTelemetry ? Math.round((current.cacheHitRatio - priorCacheHitRatio) * 100) : null, activeMsDeltaPct = pctDelta(current.activeMs, priorActiveMs), costDeltaPct = current.estimatedCostUsd !== null && priorEstimatedCostUsd !== null && current.unpricedModels.length === 0 && priorUnpricedModels.length === 0 ? pctDelta(current.estimatedCostUsd, priorEstimatedCostUsd) : null, avgPeakContextDeltaPct = current.contextHealth.measuredChatCount > 0 && priorContextHealth.measuredChatCount > 0 ? pctDelta(
+  ), chatsDeltaPct = pctDelta(current.chatCount, priorChatCount), tokensDeltaPct = (current.hasTokenTelemetry || current.chatCount === 0) && priorHasTokenTelemetry ? pctDelta(current.totalTokens, priorTotalTokens) : null, freshOutputDeltaPct = (current.hasTokenTelemetry || current.chatCount === 0) && priorHasTokenTelemetry ? pctDelta(current.freshOutputTokens, priorFreshOutputTokens) : null, cacheHitDeltaPp = current.hasTokenTelemetry && priorHasTokenTelemetry ? Math.round((current.cacheHitRatio - priorCacheHitRatio) * 100) : null, activeMsDeltaPct = pctDelta(current.activeMs, priorActiveMs), costDeltaPct = current.estimatedCostUsd !== null && priorEstimatedCostUsd !== null && current.unpricedModels.length === 0 && priorUnpricedModels.length === 0 ? pctDelta(current.estimatedCostUsd, priorEstimatedCostUsd) : null, avgPeakContextDeltaPct = current.contextHealth.measuredChatCount > 0 && priorContextHealth.measuredChatCount > 0 ? pctDelta(
     current.contextHealth.avgPeakContextTokens,
     priorContextHealth.avgPeakContextTokens
   ) : null;
@@ -14426,6 +14428,7 @@ function buildPeriodComparison(bounds, current, priorRowsByProject, db, pricingR
     priorChatCount,
     priorSubagentCount,
     priorTotalTokens,
+    priorFreshOutputTokens,
     priorCacheHitRatio,
     priorActiveMs,
     priorEstimatedCostUsd,
@@ -14433,6 +14436,7 @@ function buildPeriodComparison(bounds, current, priorRowsByProject, db, pricingR
     priorMeasuredChatCount: priorContextHealth.measuredChatCount,
     chatsDeltaPct,
     tokensDeltaPct,
+    freshOutputDeltaPct,
     cacheHitDeltaPp,
     activeMsDeltaPct,
     costDeltaPct,
@@ -14516,6 +14520,7 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
       periodComparison: computeProjectPeriodComparison({
         chatCount: 0,
         totalTokens: 0,
+        freshOutputTokens: 0,
         cacheHitRatio: 0,
         hasTokenTelemetry: !1,
         activeMs: 0,
@@ -14620,6 +14625,7 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
   }, periodComparison = computeProjectPeriodComparison({
     chatCount: topLevel.length,
     totalTokens: tokens.inputTokens + tokens.cacheReadTokens + tokens.outputTokens,
+    freshOutputTokens: tokens.inputTokens + tokens.outputTokens,
     cacheHitRatio: tokens.cacheHitRatio,
     hasTokenTelemetry: tokens.hasTokenTelemetry,
     activeMs,
@@ -14686,6 +14692,7 @@ function buildDashboardData(db, options) {
       {
         chatCount: totalChatCount,
         totalTokens: totalsTokens.inputTokens + totalsTokens.cacheReadTokens + totalsTokens.outputTokens,
+        freshOutputTokens: totalsTokens.inputTokens + totalsTokens.outputTokens,
         cacheHitRatio: totalsTokens.cacheHitRatio,
         hasTokenTelemetry: totalsTokens.hasTokenTelemetry,
         activeMs: totalActiveMs,

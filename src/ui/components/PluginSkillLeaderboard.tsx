@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import type { PluginSkillMetric } from "../../shared/types";
+import { formatTokenSharePct, isQuotaBillingPlan } from "../../shared/pricing";
+import type { BillingPlanId, PluginSkillMetric } from "../../shared/types";
 import {
   buildErrorTroubleshootingPrompt,
   describeErrorBadge,
@@ -16,6 +17,7 @@ interface Props {
   title?: string;
   subtitle?: string;
   metrics: PluginSkillMetric[];
+  billingPlan?: BillingPlanId;
   showProjectsColumn?: boolean;
   defaultLimit?: number;
   scopeLabel?: string;
@@ -29,13 +31,15 @@ interface Props {
 }
 
 type KindFilter = "All" | "Plugin" | "Skill";
-type ImpactBasis = "spend" | "context";
+type ImpactBasis = "spend" | "context" | "time";
 
 const IMPACT_BASIS_HELP: Record<ImpactBasis, string> = {
   spend:
     "Ranked by estimated cost & active time driven by each workflow (including subagents) — shows what drives spend and wait time.",
   context:
-    "Ranked by total context tokens added and carried forward — shows what fills your context window."
+    "Ranked by total context tokens added and carried forward — shows what fills your context window.",
+  time:
+    "Ranked by active agent time driven by each workflow (including subagents) — shows what makes you wait."
 };
 
 const KIND_FILTER_HELP: Record<KindFilter, string> = {
@@ -48,6 +52,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
   title = "Most Token-Hungry Plugins & Skills",
   subtitle,
   metrics,
+  billingPlan = "payg",
   showProjectsColumn = false,
   defaultLimit,
   scopeLabel = "current scope",
@@ -67,6 +72,15 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
     Set<string>
   >(() => new Set());
 
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const effectiveBasis: ImpactBasis = quotaMode
+    ? basis === "spend"
+      ? "context"
+      : basis
+    : basis === "time"
+      ? "spend"
+      : basis;
+
   const counts = useMemo(() => {
     let plugins = 0;
     let skills = 0;
@@ -85,10 +99,17 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
         ? metrics
         : metrics.filter((m) => m.kind === filter);
     return [...base].sort((a, b) => {
-      if (basis === "context") {
+      if (effectiveBasis === "context") {
         return (
           b.totalTokens - a.totalTokens ||
           b.drivenActiveMs - a.drivenActiveMs ||
+          a.name.localeCompare(b.name)
+        );
+      }
+      if (effectiveBasis === "time") {
+        return (
+          b.drivenActiveMs - a.drivenActiveMs ||
+          b.totalTokens - a.totalTokens ||
           a.name.localeCompare(b.name)
         );
       }
@@ -103,7 +124,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
         a.name.localeCompare(b.name)
       );
     });
-  }, [metrics, filter, basis, showKindFilter]);
+  }, [metrics, filter, effectiveBasis, showKindFilter]);
 
   const visible =
     defaultLimit && !showAll
@@ -196,12 +217,21 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
           <select
             className="input-field input-field-sm"
             aria-label="Sort plugins and skills"
-            title={IMPACT_BASIS_HELP[basis]}
-            value={basis}
+            title={IMPACT_BASIS_HELP[effectiveBasis]}
+            value={effectiveBasis}
             onChange={(e) => setBasis(e.target.value as ImpactBasis)}
           >
-            <option value="spend">Sort: Spend &amp; Time</option>
-            <option value="context">Sort: Context Tokens</option>
+            {quotaMode ? (
+              <>
+                <option value="context">Sort: Context Tokens</option>
+                <option value="time">Sort: Active Time</option>
+              </>
+            ) : (
+              <>
+                <option value="spend">Sort: Spend &amp; Time</option>
+                <option value="context">Sort: Context Tokens</option>
+              </>
+            )}
           </select>
 
           {onViewAll && (hasMore || metrics.length > (defaultLimit ?? Infinity)) ? (
@@ -229,7 +259,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="panel-caption">{IMPACT_BASIS_HELP[basis]}</div>
+      <div className="panel-caption">{IMPACT_BASIS_HELP[effectiveBasis]}</div>
 
       <div className="table-wrap">
         <table className="data-table">
@@ -237,7 +267,11 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
             <tr>
               <th scope="col">Plugin / Skill</th>
               <th scope="col">
-                {basis === "spend" ? "Impact" : "Context Share"}
+                {effectiveBasis === "context"
+                  ? "Context Share"
+                  : effectiveBasis === "time"
+                    ? "Active Share"
+                    : "Impact"}
               </th>
               <th scope="col" className="text-right">Active Time</th>
               <th scope="col" className="text-right">Context</th>
@@ -257,11 +291,13 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
               visible.map((m) => {
                 const isExpanded = expandedIds.has(m.id);
                 const shareRatio =
-                  basis === "context"
+                  effectiveBasis === "context"
                     ? m.tokenShare
-                    : m.costShare !== null
-                      ? m.costShare
-                      : m.timeShare;
+                    : effectiveBasis === "time"
+                      ? m.timeShare
+                      : m.costShare !== null
+                        ? m.costShare
+                        : m.timeShare;
                 const barPct =
                   shareRatio > 0
                     ? Math.max(3, Math.min(100, Math.round(shareRatio * 100)))
@@ -376,7 +412,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                               }}
                             />
                           </div>
-                          {basis === "context" ? (
+                          {effectiveBasis === "context" ? (
                             <>
                               <span
                                 className="tabular"
@@ -397,6 +433,29 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                 }}
                               >
                                 +{fmtK(m.totalTokens)}
+                              </span>
+                            </>
+                          ) : effectiveBasis === "time" ? (
+                            <>
+                              <span
+                                className="tabular"
+                                style={{
+                                  fontWeight: 600,
+                                  minWidth: 38,
+                                  textAlign: "right"
+                                }}
+                              >
+                                {fmtPct(m.timeShare)}
+                              </span>
+                              <span
+                                className="tabular"
+                                style={{
+                                  color: "var(--txt-secondary)",
+                                  minWidth: 52,
+                                  textAlign: "right"
+                                }}
+                              >
+                                {fmtDuration(m.drivenActiveMs)}
                               </span>
                             </>
                           ) : m.costShare !== null && m.drivenCostUsd !== null ? (
@@ -516,7 +575,9 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                 <thead>
                                   <tr>
                                     <th scope="col">Sub-Skill / Tool</th>
-                                    <th scope="col" className="text-right">Spend</th>
+                                    <th scope="col" className="text-right">
+                                      {quotaMode ? "Share" : "Spend"}
+                                    </th>
                                     <th scope="col" className="text-right">Active Time</th>
                                     <th scope="col" className="text-right">Context</th>
                                   </tr>
@@ -526,6 +587,10 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                     const errKey = `${m.id}::${ch.key}`;
                                     const isChildErrOpen =
                                       expandedErrorChildKeys.has(errKey);
+                                    const childSharePct = formatTokenSharePct(
+                                      ch.totalTokens,
+                                      m.totalTokens
+                                    );
                                     return (
                                       <React.Fragment key={ch.key}>
                                         <tr>
@@ -588,9 +653,20 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                               {ch.kind} · {ch.calls} calls
                                             </div>
                                           </td>
-                                          <td className="text-right tabular">
-                                            <CostCell estimatedCostUsd={ch.drivenCostUsd} />
-                                          </td>
+                                          {quotaMode ? (
+                                            <td
+                                              className="text-right tabular"
+                                              title={`${childSharePct} of ${m.name} context (+${fmtK(ch.totalTokens)} / +${fmtK(m.totalTokens)})`}
+                                            >
+                                              <span className="cost-amount">
+                                                {childSharePct}
+                                              </span>
+                                            </td>
+                                          ) : (
+                                            <td className="text-right tabular">
+                                              <CostCell estimatedCostUsd={ch.drivenCostUsd} />
+                                            </td>
+                                          )}
                                           <td className="text-right tabular">
                                             {fmtDuration(ch.drivenActiveMs)}
                                           </td>

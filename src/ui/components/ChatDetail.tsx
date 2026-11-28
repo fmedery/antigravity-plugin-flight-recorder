@@ -5,7 +5,11 @@ import type {
   ModelAvailabilitySignal,
   ModelPricingRule
 } from "../../shared/types";
-import { getCostKpiLabel } from "../../shared/pricing";
+import {
+  getBillingPlanOption,
+  getCostKpiLabel,
+  isQuotaBillingPlan
+} from "../../shared/pricing";
 import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiStatusPill } from "./KpiStatusPill";
@@ -120,9 +124,12 @@ export const ChatDetailView: React.FC<Props> = ({
     usingCombinedKpis && detail.combinedTokens ? detail.combinedTokens : s.tokens;
   const kpiTotalTokens =
     kpiTokens.inputTokens + kpiTokens.cacheReadTokens + kpiTokens.outputTokens;
+  const kpiFreshOutput = kpiTokens.inputTokens + kpiTokens.outputTokens;
   const kpiActiveMs = usingCombinedKpis
     ? (detail.scopeActiveMs ?? s.time.activeMs)
     : s.time.activeMs;
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const activePlan = getBillingPlanOption(billingPlan);
 
   const handleSaveProject = async () => {
     await onAssignProject(s.conversationId, projInput);
@@ -489,33 +496,57 @@ export const ChatDetailView: React.FC<Props> = ({
             )}
           </div>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>{getCostKpiLabel(billingPlan)}</span>
-            <KpiHelpTip helpKey="estCost" />
+        {quotaMode ? (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(billingPlan)}</span>
+              <KpiHelpTip helpKey="freshOutput" />
+            </div>
+            <div className="kpi-value">
+              {kpiTokens.hasTokenTelemetry ? fmtK(kpiFreshOutput) : "N/A (legacy)"}
+            </div>
+            <div
+              className="kpi-sub"
+              title={
+                kpiTokens.hasTokenTelemetry
+                  ? `${activePlan.label} · ${fmtK(kpiTokens.inputTokens)} uncached input + ${fmtK(kpiTokens.outputTokens)} output (excluding prompt cache reads)`
+                  : undefined
+              }
+            >
+              {kpiTokens.hasTokenTelemetry
+                ? `${fmtK(kpiTokens.inputTokens)} in · ${fmtK(kpiTokens.outputTokens)} out`
+                : "Legacy transcript without token counters"}
+            </div>
           </div>
-          <div className="kpi-value">
-            {kpiTokens.estimatedCostUsd === null &&
-            kpiTokens.unpricedModels.length === 0
-              ? "—"
-              : fmtUsdCompact(kpiTokens.estimatedCostUsd)}
+        ) : (
+          <div className="kpi-card">
+            <div className="kpi-label">
+              <span>{getCostKpiLabel(billingPlan)}</span>
+              <KpiHelpTip helpKey="estCost" />
+            </div>
+            <div className="kpi-value">
+              {kpiTokens.estimatedCostUsd === null &&
+              kpiTokens.unpricedModels.length === 0
+                ? "—"
+                : fmtUsdCompact(kpiTokens.estimatedCostUsd)}
+            </div>
+            <div className="kpi-sub">
+              {kpiTokens.unpricedModels.length > 0 ? (
+                <button
+                  type="button"
+                  className="kpi-warning-btn"
+                  onClick={onOpenSettings}
+                >
+                  Add model rate
+                </button>
+              ) : kpiTokens.cacheSavingsUsd !== null ? (
+                `Saved ~${fmtUsdCompact(kpiTokens.cacheSavingsUsd)}`
+              ) : (
+                "No rateable model"
+              )}
+            </div>
           </div>
-          <div className="kpi-sub">
-            {kpiTokens.unpricedModels.length > 0 ? (
-              <button
-                type="button"
-                className="kpi-warning-btn"
-                onClick={onOpenSettings}
-              >
-                Add model rate
-              </button>
-            ) : kpiTokens.cacheSavingsUsd !== null ? (
-              `Saved ~${fmtUsdCompact(kpiTokens.cacheSavingsUsd)}`
-            ) : (
-              "No rateable model"
-            )}
-          </div>
-        </div>
+        )}
       </div>
 
       <TabStrip
@@ -626,6 +657,7 @@ export const ChatDetailView: React.FC<Props> = ({
                 subtitle={panelProps.subtitle}
                 breakdown={panelProps.breakdown}
                 pricingRules={pricingRules}
+                billingPlan={billingPlan}
                 modelSignals={modelSignals}
                 latestGlobalActivityMs={latestGlobalActivityMs}
                 switches={panelProps.switches}
@@ -669,6 +701,7 @@ export const ChatDetailView: React.FC<Props> = ({
                     : undefined
                 }
                 metrics={detail.pluginSkillMetrics}
+                billingPlan={billingPlan}
                 scopeLabel={`conversation "${s.title}" (${s.conversationId.slice(0, 8)})`}
                 currentConversationId={s.conversationId}
                 canSendMessage={canSendMessage}
@@ -679,6 +712,7 @@ export const ChatDetailView: React.FC<Props> = ({
             ) : (
               <SkillToolMatrix
                 metrics={detail.skillToolMetrics}
+                billingPlan={billingPlan}
                 scopeLabel={`conversation "${s.title}" (${s.conversationId.slice(0, 8)})`}
                 currentConversationId={s.conversationId}
                 canSendMessage={canSendMessage}

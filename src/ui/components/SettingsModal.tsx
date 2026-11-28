@@ -138,6 +138,7 @@ export const SettingsModal: React.FC<Props> = ({
     rules.map((r) => ({ ...r }))
   );
   const [selectedPlan, setSelectedPlan] = useState<BillingPlanId>(billingPlan);
+  const [showRatesOnQuota, setShowRatesOnQuota] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [showRetired, setShowRetired] = useState<boolean>(() => {
     if (rules.length === 0) return true;
@@ -323,6 +324,8 @@ export const SettingsModal: React.FC<Props> = ({
   };
 
   const activePlanOption = getBillingPlanOption(selectedPlan);
+  const isQuotaPlan = activePlanOption.kind === "subscription";
+  const showRateEditor = !isQuotaPlan || showRatesOnQuota;
 
   const handleOpenUrl = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -340,9 +343,15 @@ export const SettingsModal: React.FC<Props> = ({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="USD Pricing Settings">
       <div className="modal-card">
         <div className="modal-header">
-          <strong style={{ fontSize: 15 }}>Model USD Pricing (per 1M tokens)</strong>
+          <strong style={{ fontSize: 15 }}>Billing Plan &amp; Model Pricing</strong>
           <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
-            Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
+            {isQuotaPlan ? (
+              "Quota plan mode hides USD estimates across the dashboard and shows exact token shares and fresh + output workload directly from your local transcripts."
+            ) : (
+              <>
+                Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
+              </>
+            )}
           </div>
         </div>
 
@@ -377,31 +386,25 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="pricing-source-note">
-          <strong>Price sources:</strong> Listed models are priced automatically from official{" "}
-          <a
-            href={GEMINI_PRICING_DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="pricing-inline-link"
-            onClick={(e) => handleOpenUrl(e, GEMINI_PRICING_DOCS_URL)}
-          >
-            Google Gemini API Pricing
-          </a>{" "}
-          and{" "}
-          <a
-            href={ANTHROPIC_PRICING_DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="pricing-inline-link"
-            onClick={(e) => handleOpenUrl(e, ANTHROPIC_PRICING_DOCS_URL)}
-          >
-            Anthropic API Pricing
-          </a>{" "}
-          standard-tier docs (verified <code>{PRICING_CATALOG_VERIFIED_DATE}</code>; click any <code>Source</code> badge to inspect its reference). Unlisted or internal model aliases stay <code>Unpriced</code> rather than being guessed.
-        </div>
+        {isQuotaPlan && (
+          <div className="pricing-quota-note">
+            <div>
+              <strong>USD estimates hidden on {activePlanOption.label}.</strong>{" "}
+              Your local USD rates are preserved if you switch back to Pay-as-you-go / AI Credits.
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setShowRatesOnQuota((prev) => !prev)}
+            >
+              {showRatesOnQuota
+                ? "Hide model USD rates"
+                : `Show model USD rates (${draft.length} ${draft.length === 1 ? "rule" : "rules"})`}
+            </button>
+          </div>
+        )}
 
-        {actionableUnpriced.length > 0 && (
+        {!isQuotaPlan && actionableUnpriced.length > 0 && (
           <div className="pricing-unpriced-banner">
             <span style={{ fontWeight: 600 }}>Unpriced models detected:</span>
             {actionableUnpriced.map((m) => {
@@ -430,261 +433,293 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="pricing-table-toolbar">
-          <input
-            type="search"
-            className="input-field pricing-filter-input"
-            placeholder="Filter rules by pattern or label..."
-            aria-label="Filter pricing rules"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span style={{ fontSize: 12, color: "var(--txt-secondary)" }}>
-              {isFiltered
-                ? `${visibleRows.length} of ${draft.length} rules`
-                : `${draft.length} ${draft.length === 1 ? "rule" : "rules"}`}
-            </span>
-            {retiredCount > 0 && (
-              <label className="pricing-retired-toggle">
-                <input
-                  type="checkbox"
-                  checked={showRetired}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setShowRetired(checked);
-                    if (!checked) {
-                      setSessionPinnedIds(new Set());
-                    }
-                  }}
-                />
-                <span>Show retired ({retiredCount})</span>
-              </label>
-            )}
-          </div>
-        </div>
+        {showRateEditor && (
+          <>
+            <div className="pricing-source-note">
+              <strong>Price sources:</strong> Listed models are priced automatically from official{" "}
+              <a
+                href={GEMINI_PRICING_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pricing-inline-link"
+                onClick={(e) => handleOpenUrl(e, GEMINI_PRICING_DOCS_URL)}
+              >
+                Google Gemini API Pricing
+              </a>{" "}
+              and{" "}
+              <a
+                href={ANTHROPIC_PRICING_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pricing-inline-link"
+                onClick={(e) => handleOpenUrl(e, ANTHROPIC_PRICING_DOCS_URL)}
+              >
+                Anthropic API Pricing
+              </a>{" "}
+              standard-tier docs (verified <code>{PRICING_CATALOG_VERIFIED_DATE}</code>; click any <code>Source</code> badge to inspect its reference). Unlisted or internal model aliases stay <code>Unpriced</code> rather than being guessed.
+            </div>
 
-        <div className="pricing-table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>On</th>
-                <th title="Optional manual override (auto-detected otherwise)">Retired</th>
-                <th>Model Pattern</th>
-                <th>Label</th>
-                <th title="Official static provider documentation source or custom override">Source</th>
-                <th className="text-right">Input $/1M</th>
-                <th className="text-right">Cache $/1M</th>
-                <th className="text-right">Output $/1M</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {visibleRows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="pricing-empty-row">
-                    {draft.length === 0 ? (
-                      <span>
-                        No pricing rules yet. Click <strong>+ Add Model Rule</strong> or pick an unpriced model above.
-                      </span>
-                    ) : normalizedQuery ? (
-                      <span>
-                        No rules match &ldquo;{searchQuery.trim()}&rdquo;.{" "}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ marginLeft: 6 }}
-                          onClick={() => setSearchQuery("")}
-                        >
-                          Clear filter
-                        </button>
-                      </span>
-                    ) : (
-                      <span>
-                        All {retiredCount} rules are marked retired.{" "}
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ marginLeft: 6 }}
-                          onClick={() => setShowRetired(true)}
-                        >
-                          Show retired
-                        </button>
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                visibleRows.map(({ rule, sourceMeta, isFlagged, badgeLabel, badgeTitle, autoBadge }) => (
-                  <tr
-                    key={rule.id}
-                    className={isFlagged ? "pricing-row-retired" : undefined}
-                  >
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={rule.enabled}
-                        onChange={(e) =>
-                          updateRule(rule.id, { enabled: e.target.checked })
+            <div className="pricing-table-toolbar">
+              <input
+                type="search"
+                className="input-field pricing-filter-input"
+                placeholder="Filter rules by pattern or label..."
+                aria-label="Filter pricing rules"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <span style={{ fontSize: 12, color: "var(--txt-secondary)" }}>
+                  {isFiltered
+                    ? `${visibleRows.length} of ${draft.length} rules`
+                    : `${draft.length} ${draft.length === 1 ? "rule" : "rules"}`}
+                </span>
+                {retiredCount > 0 && (
+                  <label className="pricing-retired-toggle">
+                    <input
+                      type="checkbox"
+                      checked={showRetired}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setShowRetired(checked);
+                        if (!checked) {
+                          setSessionPinnedIds(new Set());
                         }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={isFlagged}
-                        aria-label={`Mark ${rule.label || rule.pattern} as retired`}
-                        title={
-                          rule.retired === undefined && autoBadge
-                            ? `Auto-detected (${autoBadge}) — uncheck to mark active`
-                            : "Manual override: mark model as no longer available"
-                        }
-                        onChange={(e) =>
-                          updateRule(rule.id, { retired: e.target.checked })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <input
-                        ref={(el) => {
-                          if (el) patternRefs.current.set(rule.id, el);
-                          else patternRefs.current.delete(rule.id);
-                        }}
-                        type="text"
-                        className="input-field"
-                        style={{ width: "100%", minWidth: 185 }}
-                        value={rule.pattern}
-                        onChange={(e) =>
-                          updateRule(rule.id, { pattern: e.target.value })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
-                        <input
-                          type="text"
-                          className="input-field"
-                          style={{ flex: 1, minWidth: 155 }}
-                          value={rule.label}
-                          onChange={(e) =>
-                            updateRule(rule.id, { label: e.target.value })
-                          }
-                        />
-                        {badgeLabel && (
-                          <span
-                            className="badge badge-retired"
-                            title={badgeTitle}
-                          >
-                            {badgeLabel}
+                      }}
+                    />
+                    <span>Show retired ({retiredCount})</span>
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="pricing-table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>On</th>
+                    <th title="Optional manual override (auto-detected otherwise)">Retired</th>
+                    <th>Model Pattern</th>
+                    <th>Label</th>
+                    <th title="Official static provider documentation source or custom override">Source</th>
+                    <th className="text-right">Input $/1M</th>
+                    <th className="text-right">Cache $/1M</th>
+                    <th className="text-right">Output $/1M</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="pricing-empty-row">
+                        {draft.length === 0 ? (
+                          <span>
+                            No pricing rules yet. Click <strong>+ Add Model Rule</strong> or pick an unpriced model above.
+                          </span>
+                        ) : normalizedQuery ? (
+                          <span>
+                            No rules match &ldquo;{searchQuery.trim()}&rdquo;.{" "}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ marginLeft: 6 }}
+                              onClick={() => setSearchQuery("")}
+                            >
+                              Clear filter
+                            </button>
+                          </span>
+                        ) : (
+                          <span>
+                            All {retiredCount} rules are marked retired.{" "}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              style={{ marginLeft: 6 }}
+                              onClick={() => setShowRetired(true)}
+                            >
+                              Show retired
+                            </button>
                           </span>
                         )}
-                      </div>
-                    </td>
-                    <td>
-                      {sourceMeta.kind === "builtin" && sourceMeta.url ? (
-                        <button
-                          type="button"
-                          className="badge badge-source-builtin badge-source-link"
-                          title={sourceMeta.detail}
-                          onClick={() => {
-                            const url = sourceMeta.url!;
-                            if (onOpenExternalUrl) {
-                              onOpenExternalUrl(url);
-                            } else if (typeof window !== "undefined") {
-                              window.open(url, "_blank", "noopener,noreferrer");
-                            }
-                          }}
-                        >
-                          <span>{sourceMeta.label}</span>
-                          <ExternalLinkIcon />
-                        </button>
-                      ) : (
-                        <span
-                          className={`badge ${
-                            sourceMeta.kind === "builtin"
-                              ? "badge-source-builtin"
-                              : "badge-source-custom"
-                          }`}
-                          title={sourceMeta.detail}
-                        >
-                          {sourceMeta.label}
-                        </span>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      <input
-                        ref={(el) => {
-                          if (el) inputRefs.current.set(rule.id, el);
-                          else inputRefs.current.delete(rule.id);
-                        }}
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        className="input-field text-right tabular"
-                        style={{ width: 78 }}
-                        value={rule.inputPer1M}
-                        onChange={(e) =>
-                          updateRule(rule.id, {
-                            inputPer1M: parseFloat(e.target.value) || 0
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="text-right">
-                      <input
-                        type="number"
-                        step="0.001"
-                        min="0"
-                        className="input-field text-right tabular"
-                        style={{ width: 78 }}
-                        value={rule.cacheReadPer1M}
-                        onChange={(e) =>
-                          updateRule(rule.id, {
-                            cacheReadPer1M: parseFloat(e.target.value) || 0
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="text-right">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        className="input-field text-right tabular"
-                        style={{ width: 78 }}
-                        value={rule.outputPer1M}
-                        onChange={(e) =>
-                          updateRule(rule.id, {
-                            outputPer1M: parseFloat(e.target.value) || 0
-                          })
-                        }
-                      />
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => removeRule(rule.id)}
-                        title="Remove rule"
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleRows.map(({ rule, sourceMeta, isFlagged, badgeLabel, badgeTitle, autoBadge }) => (
+                      <tr
+                        key={rule.id}
+                        className={isFlagged ? "pricing-row-retired" : undefined}
                       >
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={rule.enabled}
+                            onChange={(e) =>
+                              updateRule(rule.id, { enabled: e.target.checked })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={isFlagged}
+                            aria-label={`Mark ${rule.label || rule.pattern} as retired`}
+                            title={
+                              rule.retired === undefined && autoBadge
+                                ? `Auto-detected (${autoBadge}) — uncheck to mark active`
+                                : "Manual override: mark model as no longer available"
+                            }
+                            onChange={(e) =>
+                              updateRule(rule.id, { retired: e.target.checked })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <input
+                            ref={(el) => {
+                              if (el) patternRefs.current.set(rule.id, el);
+                              else patternRefs.current.delete(rule.id);
+                            }}
+                            type="text"
+                            className="input-field"
+                            style={{ width: "100%", minWidth: 185 }}
+                            value={rule.pattern}
+                            onChange={(e) =>
+                              updateRule(rule.id, { pattern: e.target.value })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                            <input
+                              type="text"
+                              className="input-field"
+                              style={{ flex: 1, minWidth: 155 }}
+                              value={rule.label}
+                              onChange={(e) =>
+                                updateRule(rule.id, { label: e.target.value })
+                              }
+                            />
+                            {badgeLabel && (
+                              <span
+                                className="badge badge-retired"
+                                title={badgeTitle}
+                              >
+                                {badgeLabel}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {sourceMeta.kind === "builtin" && sourceMeta.url ? (
+                            <button
+                              type="button"
+                              className="badge badge-source-builtin badge-source-link"
+                              title={sourceMeta.detail}
+                              onClick={() => {
+                                const url = sourceMeta.url!;
+                                if (onOpenExternalUrl) {
+                                  onOpenExternalUrl(url);
+                                } else if (typeof window !== "undefined") {
+                                  window.open(url, "_blank", "noopener,noreferrer");
+                                }
+                              }}
+                            >
+                              <span>{sourceMeta.label}</span>
+                              <ExternalLinkIcon />
+                            </button>
+                          ) : (
+                            <span
+                              className={`badge ${
+                                sourceMeta.kind === "builtin"
+                                  ? "badge-source-builtin"
+                                  : "badge-source-custom"
+                              }`}
+                              title={sourceMeta.detail}
+                            >
+                              {sourceMeta.label}
+                            </span>
+                          )}
+                        </td>
+                        <td className="text-right">
+                          <input
+                            ref={(el) => {
+                              if (el) inputRefs.current.set(rule.id, el);
+                              else inputRefs.current.delete(rule.id);
+                            }}
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="input-field text-right tabular"
+                            style={{ width: 78 }}
+                            value={rule.inputPer1M}
+                            onChange={(e) =>
+                              updateRule(rule.id, {
+                                inputPer1M: parseFloat(e.target.value) || 0
+                              })
+                            }
+                          />
+                        </td>
+                        <td className="text-right">
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0"
+                            className="input-field text-right tabular"
+                            style={{ width: 78 }}
+                            value={rule.cacheReadPer1M}
+                            onChange={(e) =>
+                              updateRule(rule.id, {
+                                cacheReadPer1M: parseFloat(e.target.value) || 0
+                              })
+                            }
+                          />
+                        </td>
+                        <td className="text-right">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="input-field text-right tabular"
+                            style={{ width: 78 }}
+                            value={rule.outputPer1M}
+                            onChange={(e) =>
+                              updateRule(rule.id, {
+                                outputPer1M: parseFloat(e.target.value) || 0
+                              })
+                            }
+                          />
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => removeRule(rule.id)}
+                            title="Remove rule"
+                          >
+                            ✕
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
 
         <div className="modal-footer">
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="btn" onClick={() => addEmptyRule()}>
-              + Add Model Rule
-            </button>
-            <button type="button" className="btn" onClick={resetDefaults}>
-              Reset Defaults
-            </button>
+            {showRateEditor && (
+              <>
+                <button type="button" className="btn" onClick={() => addEmptyRule()}>
+                  + Add Model Rule
+                </button>
+                <button type="button" className="btn" onClick={resetDefaults}>
+                  Reset Defaults
+                </button>
+              </>
+            )}
           </div>
           <div style={{ display: "flex", gap: 6 }}>
             <button type="button" className="btn" onClick={onClose}>
@@ -696,7 +731,7 @@ export const SettingsModal: React.FC<Props> = ({
               disabled={saving}
               onClick={handleSave}
             >
-              {saving ? "Saving..." : "Save Pricing"}
+              {saving ? "Saving..." : isQuotaPlan ? "Save Plan" : "Save Pricing"}
             </button>
           </div>
         </div>

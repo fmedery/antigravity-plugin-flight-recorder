@@ -1,9 +1,12 @@
 import React, { useMemo, useState } from "react";
 import {
+  formatTokenSharePct,
   getModelAvailability,
+  isQuotaBillingPlan,
   isUnpriceablePlaceholderModel
 } from "../../shared/pricing";
 import type {
+  BillingPlanId,
   ModelAvailabilitySignal,
   ModelPricingRule,
   ModelSwitchEvent,
@@ -270,6 +273,7 @@ interface ModelBreakdownPanelProps {
   subtitle?: string;
   breakdown: ModelUsageMetric[];
   pricingRules?: ModelPricingRule[];
+  billingPlan?: BillingPlanId;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   basis?: ModelShareBasis;
@@ -289,6 +293,7 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
   subtitle,
   breakdown,
   pricingRules = [],
+  billingPlan = "payg",
   modelSignals,
   latestGlobalActivityMs = 0,
   basis: controlledBasis,
@@ -304,6 +309,16 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
 }) => {
   const [internalBasis, setInternalBasis] = useState<ModelShareBasis>("tokens");
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded);
+
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const totalFreshOutput = useMemo(
+    () =>
+      breakdown.reduce(
+        (sum, m) => sum + m.inputTokens + m.outputTokens,
+        0
+      ),
+    [breakdown]
+  );
 
   const activeBasis = controlledBasis ?? internalBasis;
   const setBasis = (b: ModelShareBasis) => {
@@ -499,7 +514,9 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
                 <th scope="col">Share</th>
                 <th scope="col" className="text-right">Tokens &amp; Cache</th>
                 <th scope="col" className="text-right">Model Time</th>
-                <th scope="col" className="text-right">Est. Cost</th>
+                <th scope="col" className="text-right">
+                  {quotaMode ? "Fresh + Output" : "Est. Cost"}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -513,9 +530,11 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
                   latestGlobalActivityMs
                 );
                 const isUnpriced =
+                  !quotaMode &&
                   !isPlaceholder &&
                   (m.estimatedCostUsd === null || unpricedModels.includes(m.model));
                 const color = colorFor(m.model);
+                const freshOutput = m.inputTokens + m.outputTokens;
                 return (
                   <tr key={m.model}>
                     <td>
@@ -608,18 +627,40 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
                         ({fmtPct(m.timeShare)})
                       </span>
                     </td>
-                    <td className="text-right tabular">
-                      {isPlaceholder ? (
-                        <span
-                          className="cost-unpriced"
-                          title="Model not recorded in transcript — pricing not applicable"
-                        >
-                          —
-                        </span>
-                      ) : (
-                        <CostCell estimatedCostUsd={m.estimatedCostUsd} />
-                      )}
-                    </td>
+                    {quotaMode ? (
+                      <td
+                        className="text-right tabular"
+                        title={
+                          m.totalTokens > 0 || hasAnyTokens
+                            ? `${formatTokenSharePct(freshOutput, totalFreshOutput)} of fresh+output (${fmtK(m.inputTokens)} uncached input + ${fmtK(m.outputTokens)} output)`
+                            : "Legacy transcript without token counters"
+                        }
+                      >
+                        {m.totalTokens > 0 || hasAnyTokens ? (
+                          <div className="cost-cell">
+                            <div className="cost-amount">{fmtK(freshOutput)}</div>
+                            <div className="cell-sub">
+                              {fmtK(m.inputTokens)} in · {fmtK(m.outputTokens)} out
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="cost-unpriced">—</span>
+                        )}
+                      </td>
+                    ) : (
+                      <td className="text-right tabular">
+                        {isPlaceholder ? (
+                          <span
+                            className="cost-unpriced"
+                            title="Model not recorded in transcript — pricing not applicable"
+                          >
+                            —
+                          </span>
+                        ) : (
+                          <CostCell estimatedCostUsd={m.estimatedCostUsd} />
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}

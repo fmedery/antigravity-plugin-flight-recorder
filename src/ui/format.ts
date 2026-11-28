@@ -307,7 +307,8 @@ export type KpiHelpKey =
   | "activeAgentTime"
   | "userWaitIdle"
   | "contextHealth"
-  | "estCost";
+  | "estCost"
+  | "freshOutput";
 
 export interface KpiHelpEntry {
   title: string;
@@ -395,6 +396,13 @@ export const KPI_HELP_COPY: Record<KpiHelpKey, KpiHelpEntry> = {
       "Estimated API-equivalent USD across priced models, billed separately for uncached new input (full rate), cached reads (discounted rate), and output tokens (highest rate). Built-in defaults are static public Google Gemini API (≤200k standard tier) and Anthropic API reference rates—not live-fetched and not official Antigravity subscription or credit billing. Unlisted models are excluded and flagged as Unpriced.",
     impact:
       "Shows which projects, models, plugins, and skills drive budget or subscription rate-limit usage. Open Pricing (or click the unpriced badge) to review rate sources or add your own per-1M rates so totals cover every model."
+  },
+  freshOutput: {
+    title: "Fresh Input & Output Tokens",
+    meaning:
+      "Exact uncached new input plus generated output tokens recorded in your local transcripts (excluding prompt cache reads). On flat-rate quota plans, this replaces estimated USD with an exact non-cached workload counter — zero pricing assumptions.",
+    impact:
+      "Prompt cache reads are lightweight compared to fresh prefill and generated output, so Fresh + Output tracks the exact new workload driving quota pressure across 5h, daily, and weekly windows."
   }
 };
 

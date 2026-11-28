@@ -2038,6 +2038,7 @@ function computePriorProjectMetrics(
 interface CurrentComparisonInputs {
   chatCount: number;
   totalTokens: number;
+  freshOutputTokens: number;
   cacheHitRatio: number;
   hasTokenTelemetry: boolean;
   activeMs: number;
@@ -2074,6 +2075,7 @@ function buildPeriodComparison(
       priorChatCount: 0,
       priorSubagentCount: 0,
       priorTotalTokens: 0,
+      priorFreshOutputTokens: 0,
       priorCacheHitRatio: 0,
       priorActiveMs: 0,
       priorEstimatedCostUsd: null,
@@ -2081,6 +2083,7 @@ function buildPeriodComparison(
       priorMeasuredChatCount: 0,
       chatsDeltaPct: null,
       tokensDeltaPct: null,
+      freshOutputDeltaPct: null,
       cacheHitDeltaPp: null,
       activeMsDeltaPct: null,
       costDeltaPct: null,
@@ -2124,6 +2127,7 @@ function buildPeriodComparison(
 
   const priorTotalTokens =
     priorInputTokens + priorCacheReadTokens + priorOutputTokens;
+  const priorFreshOutputTokens = priorInputTokens + priorOutputTokens;
   const priorDenom = priorInputTokens + priorCacheReadTokens;
   const priorCacheHitRatio =
     priorDenom > 0 ? priorCacheReadTokens / priorDenom : 0;
@@ -2139,6 +2143,11 @@ function buildPeriodComparison(
     (current.hasTokenTelemetry || current.chatCount === 0) &&
     priorHasTokenTelemetry
       ? pctDelta(current.totalTokens, priorTotalTokens)
+      : null;
+  const freshOutputDeltaPct =
+    (current.hasTokenTelemetry || current.chatCount === 0) &&
+    priorHasTokenTelemetry
+      ? pctDelta(current.freshOutputTokens, priorFreshOutputTokens)
       : null;
   const cacheHitDeltaPp =
     current.hasTokenTelemetry && priorHasTokenTelemetry
@@ -2169,6 +2178,7 @@ function buildPeriodComparison(
     priorChatCount,
     priorSubagentCount,
     priorTotalTokens,
+    priorFreshOutputTokens,
     priorCacheHitRatio,
     priorActiveMs,
     priorEstimatedCostUsd,
@@ -2176,6 +2186,7 @@ function buildPeriodComparison(
     priorMeasuredChatCount: priorContextHealth.measuredChatCount,
     chatsDeltaPct,
     tokensDeltaPct,
+    freshOutputDeltaPct,
     cacheHitDeltaPp,
     activeMsDeltaPct,
     costDeltaPct,
@@ -2285,6 +2296,7 @@ export function buildProjectDetail(
       periodComparison: computeProjectPeriodComparison({
         chatCount: 0,
         totalTokens: 0,
+        freshOutputTokens: 0,
         cacheHitRatio: 0,
         hasTokenTelemetry: false,
         activeMs: 0,
@@ -2476,6 +2488,7 @@ export function buildProjectDetail(
   const periodComparison = computeProjectPeriodComparison({
     chatCount: topLevel.length,
     totalTokens: tokens.inputTokens + tokens.cacheReadTokens + tokens.outputTokens,
+    freshOutputTokens: tokens.inputTokens + tokens.outputTokens,
     cacheHitRatio: tokens.cacheHitRatio,
     hasTokenTelemetry: tokens.hasTokenTelemetry,
     activeMs,
@@ -2585,6 +2598,8 @@ export function buildDashboardData(
           totalsTokens.inputTokens +
           totalsTokens.cacheReadTokens +
           totalsTokens.outputTokens,
+        freshOutputTokens:
+          totalsTokens.inputTokens + totalsTokens.outputTokens,
         cacheHitRatio: totalsTokens.cacheHitRatio,
         hasTokenTelemetry: totalsTokens.hasTokenTelemetry,
         activeMs: totalActiveMs,

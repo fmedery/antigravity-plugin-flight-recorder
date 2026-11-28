@@ -39,11 +39,13 @@ import {
   DEFAULT_PRICING_SOURCE_INFO,
   describePricingRuleSource,
   formatPlanValueNote,
+  formatTokenSharePct,
   getBillingPlanOption,
   getCostKpiLabel,
   getModelAvailability,
   getRemainingUnpricedModels,
   isModelRetired,
+  isQuotaBillingPlan,
   isUnpriceablePlaceholderModel,
   isValidBillingPlanId,
   MODEL_INACTIVE_THRESHOLD_MS
@@ -2256,11 +2258,15 @@ test("computePriorTimeRangeBounds, buildDashboardData/buildProjectDetail periodC
     assert.equal(projAToday.periodComparison.label, "vs yesterday");
     assert.equal(projAToday.periodComparison.priorChatCount, 1);
     assert.equal(projAToday.periodComparison.priorTotalTokens, 202_000);
+    assert.equal(projAToday.periodComparison.priorFreshOutputTokens, 52_000);
     assert.equal(projAToday.periodComparison.priorActiveMs, 10_000);
     assert.equal(projAToday.periodComparison.priorAvgPeakContextTokens, 200_000);
     assert.equal(projAToday.periodComparison.chatsDeltaPct, 0);
     assert.ok(
       Math.abs((projAToday.periodComparison.tokensDeltaPct ?? 0) - -0.5) < 1e-9
+    );
+    assert.ok(
+      Math.abs((projAToday.periodComparison.freshOutputDeltaPct ?? 0) - -31 / 52) < 1e-9
     );
     assert.equal(projAToday.periodComparison.cacheHitDeltaPp, 5); // 80% vs 75%
     assert.ok(
@@ -2281,6 +2287,7 @@ test("computePriorTimeRangeBounds, buildDashboardData/buildProjectDetail periodC
     assert.equal(projBToday.periodComparison.hasPriorActivity, true);
     assert.equal(projBToday.periodComparison.chatsDeltaPct, -1);
     assert.equal(projBToday.periodComparison.tokensDeltaPct, -1);
+    assert.equal(projBToday.periodComparison.freshOutputDeltaPct, -1);
     assert.equal(projBToday.periodComparison.activeMsDeltaPct, -1);
     assert.equal(projBToday.periodComparison.costDeltaPct, -1);
     assert.equal(projBToday.periodComparison.cacheHitDeltaPp, null);
@@ -3383,7 +3390,10 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
       stdin: {
         contents: [
           'export { SettingsModal } from "./src/ui/components/SettingsModal.tsx";',
-          'export { AllProjectsView } from "./src/ui/components/ProjectOverview.tsx";'
+          'export { AllProjectsView } from "./src/ui/components/ProjectOverview.tsx";',
+          'export { ModelBreakdownPanel } from "./src/ui/components/ModelBreakdown.tsx";',
+          'export { PluginSkillLeaderboard } from "./src/ui/components/PluginSkillLeaderboard.tsx";',
+          'export { SkillToolMatrix } from "./src/ui/components/SkillToolMatrix.tsx";'
         ].join("\n"),
         resolveDir: repoRoot,
         loader: "tsx"
@@ -3397,9 +3407,18 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
 
     const React = (await import("react")).default;
     const { renderToStaticMarkup } = await import("react-dom/server");
-    const { SettingsModal, AllProjectsView } = (await import(pathToFileURL(outFile).href)) as {
+    const {
+      SettingsModal,
+      AllProjectsView,
+      ModelBreakdownPanel,
+      PluginSkillLeaderboard,
+      SkillToolMatrix
+    } = (await import(pathToFileURL(outFile).href)) as {
       SettingsModal: React.ComponentType<Record<string, unknown>>;
       AllProjectsView: React.ComponentType<Record<string, unknown>>;
+      ModelBreakdownPanel: React.ComponentType<Record<string, unknown>>;
+      PluginSkillLeaderboard: React.ComponentType<Record<string, unknown>>;
+      SkillToolMatrix: React.ComponentType<Record<string, unknown>>;
     };
 
     const noop = () => {};
@@ -3408,11 +3427,11 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     const activeCount = DEFAULT_PRICING_RULES.filter((r) => !r.retired).length;
     const retiredCount = DEFAULT_PRICING_RULES.filter((r) => Boolean(r.retired)).length;
 
-    // 1. Default catalog (active + retired rules): retired rules hidden by default, clickable official sources shown
+    // 1. Pay-as-you-go catalog: active + retired rules, unpriced banner, clickable official sources
     const withActiveHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
         rules: DEFAULT_PRICING_RULES,
-        billingPlan: "pro",
+        billingPlan: "payg",
         unpricedModels: ["gemini-4-neon-high", "orchestrator-carbon"],
         saving: false,
         onClose: noop,
@@ -3445,11 +3464,30 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.match(withActiveHtml, />\s*Cancel\s*<\/button>/);
     assert.match(withActiveHtml, />\s*Save Pricing\s*<\/button>/);
 
-    // 2. Only retired rules: Show retired defaults to checked and rows render immediately
+    // 1b. Quota plan mode in SettingsModal collapses USD table and suppresses Unpriced alerts by default
+    const quotaModalHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        rules: DEFAULT_PRICING_RULES,
+        billingPlan: "pro",
+        unpricedModels: ["orchestrator-carbon"],
+        saving: false,
+        onClose: noop,
+        onSave: noopAsync
+      })
+    );
+    assert.match(quotaModalHtml, /class="pricing-quota-note"/);
+    assert.match(quotaModalHtml, /USD estimates hidden on Google AI Pro \(\$19\.99\/mo\)/);
+    assert.match(quotaModalHtml, /Show model USD rates/);
+    assert.match(quotaModalHtml, />\s*Save Plan\s*<\/button>/);
+    assert.doesNotMatch(quotaModalHtml, /Unpriced models detected/);
+    assert.doesNotMatch(quotaModalHtml, /class="pricing-table-scroll"/);
+
+    // 2. Only retired rules on PAYG: Show retired defaults to checked and rows render immediately
     const retiredOnly = DEFAULT_PRICING_RULES.filter((r) => Boolean(r.retired));
     const defaultsOnlyHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
         rules: retiredOnly,
+        billingPlan: "payg",
         unpricedModels: ["orchestrator-carbon"],
         saving: false,
         onClose: noop,
@@ -3460,7 +3498,55 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.match(defaultsOnlyHtml, new RegExp(`${retiredOnly.length} rules`));
     assert.match(defaultsOnlyHtml, /value="gemini-2\.5-pro\*"/);
 
-    // 3. AllProjectsView adapts Cost KPI framing for subscription vs pay-as-you-go billing plans
+    // 3. AllProjectsView hides USD and shows exact token shares & Fresh + Output on quota plans vs Est. Cost on PAYG
+    const sampleProject = {
+      projectPath: "/proj/demo",
+      projectName: "demo",
+      chatCount: 3,
+      subagentCount: 0,
+      swarmCount: 0,
+      firstActivityMs: 1_764_000_000_000,
+      lastActivityMs: 1_764_290_000_000,
+      models: ["gemini-4-neon"],
+      modelBreakdown: [],
+      topSkills: [],
+      topPluginsSkills: [],
+      topTools: [],
+      mcpServers: [],
+      slashCommands: [],
+      tokens: {
+        inputTokens: 1_000_000,
+        cacheReadTokens: 2_000_000,
+        outputTokens: 500_000,
+        peakContextTokens: 80_000,
+        cacheHitRatio: 2 / 3,
+        hasTokenTelemetry: true,
+        estimatedCostUsd: 185.9,
+        cacheSavingsUsd: 25,
+        unpricedModels: []
+      },
+      time: {
+        activeMs: 60_000,
+        modelMs: 40_000,
+        toolWallMs: 20_000,
+        toolSumMs: 20_000,
+        parallelismFactor: 1,
+        subagentMs: 0,
+        userIdleMs: 0,
+        wallClockMs: 60_000
+      },
+      contextHealth: {
+        measuredChatCount: 3,
+        avgPeakContextTokens: 50_000,
+        maxPeakContextTokens: 80_000,
+        under200kCount: 3,
+        under200kRatio: 1,
+        cliff200kChats: 0,
+        compaction256kChats: 0,
+        compactionEventCount: 0
+      },
+      errorCount: 0
+    };
     const baseDash = {
       generatedAtMs: 1_764_300_000_000,
       timeRange: {
@@ -3480,6 +3566,7 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           inputTokens: 1_000_000,
           cacheReadTokens: 2_000_000,
           outputTokens: 500_000,
+          peakContextTokens: 80_000,
           cacheHitRatio: 2 / 3,
           hasTokenTelemetry: true,
           estimatedCostUsd: 185.9,
@@ -3500,6 +3587,7 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           measuredChatCount: 3,
           avgPeakContextTokens: 50_000,
           maxPeakContextTokens: 80_000,
+          under200kCount: 3,
           under200kRatio: 1,
           cliff200kChats: 0,
           compaction256kChats: 0,
@@ -3508,7 +3596,7 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         errorCount: 0,
         modelBreakdown: []
       },
-      projects: [],
+      projects: [sampleProject],
       pluginSkillMetrics: [],
       recentChats: [],
       pricingRules: DEFAULT_PRICING_RULES,
@@ -3525,8 +3613,14 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         onOpenSettings: noop
       })
     );
-    assert.match(proHomeHtml, /API-Equiv Value/);
-    assert.match(proHomeHtml, /~9\.3× AI Pro \(\$19\.99\/mo\)/);
+    assert.match(proHomeHtml, /Fresh \+ Output/);
+    assert.match(proHomeHtml, /1\.50M/);
+    assert.match(proHomeHtml, /1\.00M in · 500\.0k out/);
+    assert.match(proHomeHtml, /Window Share/);
+    assert.match(proHomeHtml, /100%/);
+    assert.doesNotMatch(proHomeHtml, /Est\. Cost/);
+    assert.doesNotMatch(proHomeHtml, /\$185\.90/);
+    assert.doesNotMatch(proHomeHtml, /API-Equiv Value/);
 
     const paygHomeHtml = renderToStaticMarkup(
       React.createElement(AllProjectsView, {
@@ -3539,7 +3633,102 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
       })
     );
     assert.match(paygHomeHtml, /Est\. Cost/);
-    assert.doesNotMatch(paygHomeHtml, /API-Equiv Value/);
+    assert.match(paygHomeHtml, /\$185\.90/);
+    assert.doesNotMatch(paygHomeHtml, /Fresh \+ Output/);
+    assert.doesNotMatch(paygHomeHtml, /Window Share/);
+
+    // 4. ModelBreakdownPanel, PluginSkillLeaderboard, and SkillToolMatrix suppress USD & Unpriced on quota plans
+    const proModelHtml = renderToStaticMarkup(
+      React.createElement(ModelBreakdownPanel, {
+        breakdown: [
+          {
+            model: "custom-model",
+            steps: 2,
+            stepShare: 1,
+            inputTokens: 100_000,
+            cacheReadTokens: 200_000,
+            outputTokens: 50_000,
+            totalTokens: 350_000,
+            tokenShare: 1,
+            cacheHitRatio: 200_000 / 300_000,
+            modelDurationMs: 5_000,
+            timeShare: 1,
+            estimatedCostUsd: null,
+            chatCount: 1
+          }
+        ],
+        pricingRules: DEFAULT_PRICING_RULES,
+        billingPlan: "pro",
+        unpricedModels: ["custom-model"],
+        onOpenSettings: noop
+      })
+    );
+    assert.match(proModelHtml, /Fresh \+ Output/);
+    assert.match(proModelHtml, /150\.0k/);
+    assert.match(proModelHtml, /100\.0k in · 50\.0k out/);
+    assert.doesNotMatch(proModelHtml, /\$\d|Unpriced|Est\. Cost/);
+
+    const proPluginHtml = renderToStaticMarkup(
+      React.createElement(PluginSkillLeaderboard, {
+        metrics: [
+          {
+            id: "p1",
+            name: "superpowers",
+            kind: "Plugin",
+            calls: 4,
+            errors: 0,
+            totalDurationMs: 4_000,
+            drivenActiveMs: 12_000,
+            timeShare: 1,
+            drivenCostUsd: null,
+            costShare: null,
+            instructionTokens: 100_000,
+            executionTokens: 400_000,
+            directTokens: 100_000,
+            compoundedCacheTokens: 400_000,
+            totalTokens: 500_000,
+            tokenShare: 1,
+            estimatedCostUsd: null,
+            warningCount: 0,
+            warnings: [],
+            prescription: null,
+            targetPaths: [],
+            children: [],
+            chatCount: 1
+          }
+        ],
+        billingPlan: "pro"
+      })
+    );
+    assert.match(proPluginHtml, /Context Share/);
+    assert.match(proPluginHtml, /\+500\.0k/);
+    assert.match(proPluginHtml, /Sort: Context Tokens/);
+    assert.match(proPluginHtml, /Sort: Active Time/);
+    assert.doesNotMatch(proPluginHtml, /\$\d|Unpriced|Spend &amp; Time/);
+
+    const proToolHtml = renderToStaticMarkup(
+      React.createElement(SkillToolMatrix, {
+        metrics: [
+          {
+            key: "t1",
+            name: "read_file",
+            category: "Tool",
+            pluginOrServer: null,
+            calls: 3,
+            errors: 0,
+            totalDurationMs: 1_200,
+            resultBytes: 8_192,
+            directTokens: 100_000,
+            compoundedCacheTokens: 300_000,
+            estimatedCostUsd: 4.5
+          }
+        ],
+        billingPlan: "pro"
+      })
+    );
+    assert.match(proToolHtml, /Context Share/);
+    assert.match(proToolHtml, /100%/);
+    assert.doesNotMatch(proToolHtml, /Est\. Cost|\$\d|Unpriced/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -3671,9 +3860,22 @@ test("billing plan helpers, TrackerDatabase billingPlan persistence, and appServ
   assert.equal(getBillingPlanOption("ultra_5x").monthlyUsd, 99.99);
   assert.equal(getBillingPlanOption(undefined).id, "payg");
 
+  assert.equal(isQuotaBillingPlan("payg"), false);
+  assert.equal(isQuotaBillingPlan("free"), true);
+  assert.equal(isQuotaBillingPlan("pro"), true);
+  assert.equal(isQuotaBillingPlan("ultra_5x"), true);
+  assert.equal(isQuotaBillingPlan("ultra_20x"), true);
+  assert.equal(isQuotaBillingPlan(undefined), false);
+
+  assert.equal(formatTokenSharePct(0, 100), "0%");
+  assert.equal(formatTokenSharePct(10, 0), "0%");
+  assert.equal(formatTokenSharePct(5, 10_000), "<0.1%");
+  assert.equal(formatTokenSharePct(412, 1_000), "41.2%");
+  assert.equal(formatTokenSharePct(9_996, 10_000), "100%");
+
   assert.equal(getCostKpiLabel("payg"), "Est. Cost");
-  assert.equal(getCostKpiLabel("pro"), "API-Equiv Value");
-  assert.equal(getCostKpiLabel("free"), "API-Equiv Value");
+  assert.equal(getCostKpiLabel("pro"), "Fresh + Output");
+  assert.equal(getCostKpiLabel("free"), "Fresh + Output");
 
   assert.equal(formatPlanValueNote(50, "payg", "30d"), null);
   assert.equal(formatPlanValueNote(null, "pro", "30d"), null);

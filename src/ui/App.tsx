@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { pathBaseName } from "../shared/paths";
+import { getBillingPlanOption, isQuotaBillingPlan } from "../shared/pricing";
 import { buildClientTimeRangeArgs } from "../shared/timeRange.js";
 import type {
   ConversationDetail,
@@ -569,6 +570,8 @@ export const AppRoot: React.FC = () => {
     (selectedProjectPath
       ? pathBaseName(selectedProjectPath) || selectedProjectPath
       : null);
+  const activePlanOption = getBillingPlanOption(dashboard?.billingPlan);
+  const isQuotaPlan = isQuotaBillingPlan(dashboard?.billingPlan);
 
   return (
     <div className="app-shell" data-app-version={APP_VERSION}>
@@ -646,10 +649,11 @@ export const AppRoot: React.FC = () => {
           <button
             type="button"
             className="btn"
+            title="Billing plan & model USD pricing settings"
             onClick={() => setShowSettings(true)}
             disabled={!dashboard}
           >
-            Pricing
+            {isQuotaPlan ? `Plan: ${activePlanOption.shortLabel}` : "Pricing"}
           </button>
           <button
             type="button"

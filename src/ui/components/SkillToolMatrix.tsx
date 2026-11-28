@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
-import type { SkillToolMetric } from "../../shared/types";
+import { formatTokenSharePct, isQuotaBillingPlan } from "../../shared/pricing";
+import type { BillingPlanId, SkillToolMetric } from "../../shared/types";
 import {
   buildErrorTroubleshootingPrompt,
   describeErrorBadge,
@@ -11,6 +12,7 @@ import { ErrorGuidanceBlock } from "./ErrorGuidanceBlock";
 
 interface Props {
   metrics: SkillToolMetric[];
+  billingPlan?: BillingPlanId;
   scopeLabel?: string;
   currentConversationId?: string;
   canSendMessage?: boolean;
@@ -39,6 +41,7 @@ const CATEGORY_FILTER_HELP: Record<CategoryFilter, string> = {
 
 export const SkillToolMatrix: React.FC<Props> = ({
   metrics,
+  billingPlan = "payg",
   scopeLabel = "current scope",
   currentConversationId,
   canSendMessage = false,
@@ -51,6 +54,16 @@ export const SkillToolMatrix: React.FC<Props> = ({
   const [sortDesc, setSortDesc] = useState(true);
   const [expandedErrorKeys, setExpandedErrorKeys] = useState<Set<string>>(
     () => new Set()
+  );
+
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const totalContextImpact = useMemo(
+    () =>
+      metrics.reduce(
+        (sum, m) => sum + m.directTokens + m.compoundedCacheTokens,
+        0
+      ),
+    [metrics]
   );
 
   const hasAnyErrors = useMemo(
@@ -198,7 +211,9 @@ export const SkillToolMatrix: React.FC<Props> = ({
                   Context Impact{" "}
                   {sortBy === "context" ? (sortDesc ? "↓" : "↑") : ""}
                 </th>
-                <th scope="col" className="text-right">Est. Cost</th>
+                <th scope="col" className="text-right">
+                  {quotaMode ? "Context Share" : "Est. Cost"}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -212,6 +227,10 @@ export const SkillToolMatrix: React.FC<Props> = ({
                 filtered.map((m) => {
                   const totalContextTok =
                     m.compoundedCacheTokens + m.directTokens;
+                  const contextSharePct = formatTokenSharePct(
+                    totalContextTok,
+                    totalContextImpact
+                  );
                   const pct = Math.max(
                     4,
                     Math.round((totalContextTok / maxImpact) * 100)
@@ -291,9 +310,24 @@ export const SkillToolMatrix: React.FC<Props> = ({
                             </span>
                           </div>
                         </td>
-                        <td className="text-right tabular">
-                          <CostCell estimatedCostUsd={m.estimatedCostUsd} />
-                        </td>
+                        {quotaMode ? (
+                          <td
+                            className="text-right tabular"
+                            title={
+                              totalContextImpact > 0
+                                ? `${contextSharePct} of tool context impact (+${fmtK(totalContextTok)} / +${fmtK(totalContextImpact)})`
+                                : undefined
+                            }
+                          >
+                            <span className="cost-amount">
+                              {totalContextImpact > 0 ? contextSharePct : "—"}
+                            </span>
+                          </td>
+                        ) : (
+                          <td className="text-right tabular">
+                            <CostCell estimatedCostUsd={m.estimatedCostUsd} />
+                          </td>
+                        )}
                       </tr>
                       {isErrOpen && m.errors > 0 && (
                         <tr className="err-detail-row">

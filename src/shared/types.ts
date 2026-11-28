@@ -350,6 +350,7 @@ export interface PeriodComparison {
   priorChatCount: number;
   priorSubagentCount: number;
   priorTotalTokens: number;
+  priorFreshOutputTokens?: number;
   priorCacheHitRatio: number;
   priorActiveMs: number;
   priorEstimatedCostUsd: number | null;
@@ -357,6 +358,7 @@ export interface PeriodComparison {
   priorMeasuredChatCount: number;
   chatsDeltaPct: number | null;
   tokensDeltaPct: number | null;
+  freshOutputDeltaPct?: number | null;
   cacheHitDeltaPp: number | null;
   activeMsDeltaPct: number | null;
   costDeltaPct: number | null;
