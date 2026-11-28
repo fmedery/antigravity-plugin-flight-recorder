@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
+### Added
+
+- **ui:** 1-click local **Billing Plan** selector in the Pricing modal (`Pay-as-you-go / AI Credits`, `Individual Free ($0/mo)`, `Google AI Pro ($19.99/mo)`, `Google AI Ultra 5x ($99.99/mo)`, `Google AI Ultra 20x ($199.99/mo)`, saved locally in `tracker.sqlite`), switching the Cost KPI to **API-Equiv Value** with `30d` plan multipliers and `5h` quota window context for subscription plans.
+- **ui:** **`5h`** rolling time-range preset (`Last 5 hours` / `vs prior 5h`) across the dashboard, project view, and MCP tools to match Antigravity Pro/Ultra's 5-hour quota refresh window.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added
@@ -120,7 +127,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.2...v0.7.0
 [0.6.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.0...v0.6.1
