@@ -10,6 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-11-28
+
+### Fixed
+
+- **ui:** Keep the **Token & Cache Breakdown by Planner Step** chart readable on long sessions (such as 5h / 200+ step chats) by switching to fixed CSS-pixel vertical height with a pinned Y-axis, pinned collision-free `200k cliff` / `256k compaction` labels, a **Fit all / Zoom** toggle (with auto-centered scrolling and double-click zoom), continuous pointer scrubbing, previous/next steppers, **Inspect** timeline jump, quota-plan cost hiding, compact `10px`/`9.5px` chart typography, and collision guards that prevent adjacent `Miss` tags and step labels from overlapping.
+
+### Documentation
+
+- Updated `README.md` and refreshed v0.8.1 screenshots.
+
 ## [0.8.1] - 2026-11-28
 
 ### Fixed
@@ -133,7 +143,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.6.2...v0.7.0
