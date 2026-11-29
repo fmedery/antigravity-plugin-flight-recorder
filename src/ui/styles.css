@@ -2158,7 +2158,7 @@ tr.pricing-row-retired td {
   position: relative;
   width: 48px;
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--txt-tertiary);
   user-select: none;
 }
@@ -2210,10 +2210,10 @@ tr.pricing-row-retired td {
 .token-chart-threshold-label {
   position: absolute;
   right: 0;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1.25;
-  padding: 1px 6px;
+  padding: 1px 5px;
   border-radius: 4px;
   white-space: nowrap;
   background: var(--bg-secondary);

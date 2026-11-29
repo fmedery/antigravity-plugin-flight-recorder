@@ -124,19 +124,47 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     const shortLayout = mod.computeTokenChartLayout(shortSteps, 1000, "fit");
     assert.equal(shortLayout.isOverflowing, false);
     assert.equal(shortLayout.effectiveMode, "detailed");
-    assert.equal(shortLayout.svgHeight, 252);
+    assert.equal(shortLayout.svgHeight, 256);
     assert.equal(shortLayout.chartHeight, 196);
     assert.equal(shortLayout.labelStride, 1);
     assert.equal(shortLayout.showMissText, true);
     assert.equal(shortLayout.continuousModelStrip, false);
 
-    // 3. Long 263-step 5h chat (peak 523.5k) at 1000px viewport
+    // 3. Medium 35-step chat (S1..S114) with adjacent cache misses prevents MissMiss & S100..S114 overlap
+    const mediumSteps = makeSteps(35, 144_600).map((s, i) => ({
+      ...s,
+      stepIndex: 1 + i * 3 + (i > 20 ? 11 : 0),
+      isCacheMiss: i === 6 || i === 7 || i === 26 || i === 27 || i === 28
+    }));
+    const mediumFit = mod.computeTokenChartLayout(mediumSteps, 1000, "fit");
+    assert.equal(mediumFit.isOverflowing, true);
+    assert.equal(mediumFit.effectiveMode, "fit");
+    assert.equal(mediumFit.showMissText, false);
+    assert.ok(mediumFit.labelStride >= 2);
+
+    const mediumZoom = mod.computeTokenChartLayout(mediumSteps, 1000, "detailed");
+    assert.equal(mediumZoom.effectiveMode, "detailed");
+    assert.ok(mediumZoom.colStep >= 44);
+    assert.equal(mediumZoom.labelStride, 1);
+    assert.equal(mediumZoom.showMissText, true);
+
+    const mediumFitHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: mediumSteps,
+        billingPlan: "payg"
+      })
+    );
+    assert.doesNotMatch(mediumFitHtml, />Miss<\/text>/);
+    assert.match(mediumFitHtml, /<title>Cache Miss<\/title>/);
+    assert.match(mediumFitHtml, /font-size="10"/);
+
+    // 4. Long 263-step 5h chat (peak 523.5k) at 1000px viewport
     const longSteps = makeSteps(263, 523_500);
     const fitLayout = mod.computeTokenChartLayout(longSteps, 1000, "fit");
     assert.equal(fitLayout.isOverflowing, true);
     assert.equal(fitLayout.effectiveMode, "fit");
     assert.equal(fitLayout.plotSvgWidth, 1000);
-    assert.equal(fitLayout.svgHeight, 252);
+    assert.equal(fitLayout.svgHeight, 256);
     assert.equal(fitLayout.chartHeight, 196);
     assert.ok(fitLayout.barW >= 1);
     assert.ok(fitLayout.labelStride > 1);
@@ -152,13 +180,15 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     const detailedLayout = mod.computeTokenChartLayout(longSteps, 1000, "detailed");
     assert.equal(detailedLayout.effectiveMode, "detailed");
     assert.ok(detailedLayout.plotSvgWidth > 1000);
-    assert.equal(detailedLayout.svgHeight, 252);
+    assert.equal(detailedLayout.svgHeight, 256);
     assert.equal(detailedLayout.chartHeight, 196);
-    assert.equal(detailedLayout.barW, 18);
+    assert.ok(detailedLayout.colStep >= 44);
+    assert.ok(detailedLayout.barW >= 18 && detailedLayout.barW <= 22);
+    assert.equal(detailedLayout.labelStride, 1);
     assert.equal(detailedLayout.showMissText, true);
     assert.equal(detailedLayout.continuousModelStrip, false);
 
-    // 4. Threshold label collision avoidance at 1.2M peak tokens
+    // 5. Threshold label collision avoidance at 1.2M peak tokens
     const hugeSteps = makeSteps(20, 1_200_000);
     const hugeLayout = mod.computeTokenChartLayout(hugeSteps, 1000, "fit");
     assert.equal(hugeLayout.show200k, true);
@@ -168,7 +198,7 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
       `Expected non-overlapping 200k/256k labels at 1.2M peak, got ${hugeLayout.label200kTop} and ${hugeLayout.label256kTop}`
     );
 
-    // 5. SSR renderToStaticMarkup for 263-step session (payg + quota plan)
+    // 6. SSR renderToStaticMarkup for 263-step session (payg + quota plan)
     const paygHtml = renderToStaticMarkup(
       React.createElement(mod.TokenBreakdownChart, {
         plannerSteps: longSteps,
@@ -176,7 +206,7 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
         onJumpToStep: () => {}
       })
     );
-    assert.match(paygHtml, /height="252"/);
+    assert.match(paygHtml, /height="256"/);
     assert.match(paygHtml, /263 steps/);
     assert.match(paygHtml, /Fit all/);
     assert.match(paygHtml, /Zoom/);
