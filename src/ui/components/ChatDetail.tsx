@@ -618,7 +618,11 @@ export const ChatDetailView: React.FC<Props> = ({
 
           return (
             <div>
-              <TokenBreakdownChart plannerSteps={detail.plannerSteps} />
+              <TokenBreakdownChart
+                plannerSteps={detail.plannerSteps}
+                billingPlan={billingPlan}
+                onJumpToStep={jumpToTimelineStep}
+              />
               {hasSubagentModels && (
                 <div
                   className="subtab-bar"
