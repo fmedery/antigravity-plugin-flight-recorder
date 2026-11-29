@@ -481,20 +481,15 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
 
     // 3. Manifest, hooks, skill, and public documentation contracts
     const allowedPluginKeys = new Set([
-      "$schema",
       "name",
       "displayName",
       "version",
       "description",
       "logo",
       "suggestedPrompts",
-      "skills",
       "author",
       "homepage",
       "repository",
-      "license",
-      "keywords",
-      "extensions",
       "disabled"
     ]);
     const pluginJson = JSON.parse(
@@ -503,19 +498,11 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     for (const key of Object.keys(pluginJson)) {
       assert.ok(allowedPluginKeys.has(key), `Unsupported plugin.json key: ${key}`);
     }
-    assert.equal(
-      pluginJson.$schema,
-      "https://antigravity.google/schemas/v1/plugin.json"
-    );
-    assert.equal(pluginJson.license, "MIT");
     assert.ok(
       typeof pluginJson.description === "string" &&
         pluginJson.description.length >= 40 &&
         pluginJson.description.length <= 160,
       `Expected Marketplace description length <= 160 chars, got ${String(pluginJson.description ?? "").length}`
-    );
-    assert.ok(
-      Array.isArray(pluginJson.keywords) && pluginJson.keywords.length > 0
     );
     assert.equal(
       pluginJson.repository,
@@ -641,7 +628,7 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     const uiHtml = fs.readFileSync(uiBundlePath, "utf8");
     assert.match(uiHtml, /positionAnchor/);
     assert.match(uiHtml, /aria-expanded/);
-    assert.match(uiHtml, /popovertargetaction/);
+    assert.match(uiHtml, /popoverTargetAction/);
     assert.match(uiHtml, /Impact for you:/);
     assert.equal(uiHtml.includes("aria-describedby"), false);
     assert.match(uiHtml, /Recent Chats/);

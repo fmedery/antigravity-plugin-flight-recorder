@@ -1,5 +1,4 @@
 {
-  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "flight-recorder",
   "displayName": "Flight Recorder",
   "version": "0.8.2",
@@ -15,20 +14,5 @@
     "url": "https://github.com/fmedery"
   },
   "homepage": "https://github.com/fmedery/antigravity-plugin-flight-recorder#readme",
-  "repository": "https://github.com/fmedery/antigravity-plugin-flight-recorder",
-  "license": "MIT",
-  "keywords": [
-    "analytics",
-    "tokens",
-    "cost",
-    "pricing",
-    "telemetry",
-    "cache",
-    "timing",
-    "performance",
-    "swarm",
-    "mcp",
-    "skills",
-    "dashboard"
-  ]
+  "repository": "https://github.com/fmedery/antigravity-plugin-flight-recorder"
 }

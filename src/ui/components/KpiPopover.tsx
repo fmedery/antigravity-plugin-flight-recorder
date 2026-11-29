@@ -289,10 +289,10 @@ export const KpiPopover: React.FC<KpiPopoverProps> = ({
             openPopoverFallback();
           }
         }}
+        popoverTarget={tipId}
+        popoverTargetAction="show"
         {...({
-          interestfor: tipId,
-          popovertarget: tipId,
-          popovertargetaction: "show"
+          interestfor: tipId
         } as Record<string, string>)}
       >
         {triggerContent}
