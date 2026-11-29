@@ -14,6 +14,8 @@ export type ProjectSource =
   | "manual"
   | "hook"
   | "parent"
+  | "sidebar"
+  | "standalone"
   | "inferred"
   | "unassigned";
 

@@ -485,6 +485,7 @@ test("projectDisplayName resolves displayName/name from manifests, git origin UR
     fs.mkdirSync(pPlain, { recursive: true });
     assert.equal(projectDisplayName(pPlain), "plain-folder");
     assert.equal(projectDisplayName("Unassigned"), "Unassigned");
+    assert.equal(projectDisplayName("Conversations"), "Conversations");
   } finally {
     clearProjectNameCache();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

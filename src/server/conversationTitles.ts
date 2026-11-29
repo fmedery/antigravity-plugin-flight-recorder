@@ -3,6 +3,7 @@ import { sanitizePreviewText } from "../shared/redact.js";
 export interface SidebarConversationTitle {
   title: string;
   isCustomTitle: boolean;
+  projectId?: string;
 }
 
 export interface FetchConversationTitlesOptions {
@@ -141,6 +142,7 @@ export async function fetchSidebarConversationTitles(
         if (!item || typeof item !== "object") continue;
         const conv = item as {
           id?: unknown;
+          metadata?: { projectId?: unknown };
           annotations?: { title?: unknown };
           state?: { summary?: unknown };
         };
@@ -151,17 +153,23 @@ export async function fetchSidebarConversationTitles(
           typeof conv.annotations?.title === "string" ? conv.annotations.title.trim() : "";
         const summaryTitle =
           typeof conv.state?.summary === "string" ? conv.state.summary.trim() : "";
+        const rawProjectId =
+          typeof conv.metadata?.projectId === "string"
+            ? conv.metadata.projectId.trim()
+            : "";
 
         const rawTitle = customTitle || summaryTitle;
-        if (!rawTitle) continue;
+        const cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
+        if (!cleanTitle && !rawProjectId) continue;
 
-        const cleanTitle = sanitizePreviewText(rawTitle, 120);
-        if (!cleanTitle) continue;
-
-        result.set(id, {
+        const entry: SidebarConversationTitle = {
           title: cleanTitle,
-          isCustomTitle: Boolean(customTitle)
-        });
+          isCustomTitle: Boolean(customTitle && cleanTitle)
+        };
+        if (rawProjectId) {
+          entry.projectId = rawProjectId;
+        }
+        result.set(id, entry);
       }
 
       const nextToken =

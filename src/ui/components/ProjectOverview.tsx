@@ -6,6 +6,11 @@ import {
   getCostKpiLabel,
   isQuotaBillingPlan
 } from "../../shared/pricing";
+import {
+  isStandaloneConversationsProject,
+  projectScopeLabel,
+  projectSubtitle
+} from "../../shared/projects";
 import type {
   BillingPlanId,
   ContextHealthSummary,
@@ -335,6 +340,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
           (p) =>
             p.projectName.toLowerCase().includes(q) ||
             p.projectPath.toLowerCase().includes(q) ||
+            projectSubtitle(p.projectPath).toLowerCase().includes(q) ||
             p.models.some((m) => m.toLowerCase().includes(q)) ||
             p.topPluginsSkills.some((s) => s.toLowerCase().includes(q)) ||
             p.topSkills.some((s) => s.toLowerCase().includes(q)) ||
@@ -662,13 +668,25 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                           onClick={() => onSelectProject(p.projectPath)}
                         >
                           <td>
-                            <div style={{ fontWeight: 600 }}>{p.projectName}</div>
+                            <div
+                              style={{
+                                fontWeight: 600,
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 6
+                              }}
+                            >
+                              <span>{p.projectName}</span>
+                              {isStandaloneConversationsProject(p.projectPath) && (
+                                <span className="badge badge-info">Standalone</span>
+                              )}
+                            </div>
                             <div
                               className="cell-sub truncate"
                               style={{ maxWidth: 340 }}
-                              title={p.projectPath}
+                              title={projectSubtitle(p.projectPath)}
                             >
-                              {p.projectPath}
+                              {projectSubtitle(p.projectPath)}
                             </div>
                           </td>
                           <td className="text-right tabular">
@@ -1387,9 +1405,22 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   return (
     <div>
       <div style={{ marginTop: 10 }}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>{s.projectName}</h2>
+        <h2
+          style={{
+            margin: 0,
+            fontSize: 16,
+            display: "flex",
+            alignItems: "center",
+            gap: 8
+          }}
+        >
+          <span>{s.projectName}</span>
+          {isStandaloneConversationsProject(s.projectPath) && (
+            <span className="badge badge-info">Standalone</span>
+          )}
+        </h2>
         <div style={{ fontSize: 12, color: "var(--txt-tertiary)" }}>
-          {s.projectPath}
+          {projectSubtitle(s.projectPath)}
         </div>
       </div>
 
@@ -1673,7 +1704,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 metrics={detail.pluginSkillMetrics}
                 billingPlan={billingPlan}
                 defaultLimit={5}
-                scopeLabel={`project "${s.projectName}"`}
+                scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
                 canSendMessage={canSendMessage}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
@@ -1725,7 +1756,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 title="Plugins & Skills Impact"
                 metrics={detail.pluginSkillMetrics}
                 billingPlan={billingPlan}
-                scopeLabel={`project "${s.projectName}"`}
+                scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
                 canSendMessage={canSendMessage}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
@@ -1750,7 +1781,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               <SkillToolMatrix
                 metrics={detail.skillToolMetrics}
                 billingPlan={billingPlan}
-                scopeLabel={`project "${s.projectName}"`}
+                scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
                 canSendMessage={canSendMessage}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}

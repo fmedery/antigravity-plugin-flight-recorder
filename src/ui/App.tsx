@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { pathBaseName } from "../shared/paths";
+import { CONVERSATIONS_PROJECT_PATH } from "../shared/projects";
 import { getBillingPlanOption, isQuotaBillingPlan } from "../shared/pricing";
 import { buildClientTimeRangeArgs } from "../shared/timeRange.js";
 import type {
@@ -831,7 +832,12 @@ export const AppRoot: React.FC = () => {
               billingPlan={dashboard.billingPlan ?? "payg"}
               modelSignals={dashboard.modelSignals}
               latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
-              knownProjects={dashboard.projects.map((p) => p.projectPath)}
+              knownProjects={Array.from(
+                new Set([
+                  ...dashboard.projects.map((p) => p.projectPath),
+                  CONVERSATIONS_PROJECT_PATH
+                ])
+              )}
               canSendMessage={canMessage}
               initialHighlightStep={initialChatStep}
               onAssignProject={handleAssignProject}

@@ -10,6 +10,14 @@ import {
   pathJoin,
   unwrapFileUri
 } from "../shared/paths.js";
+import {
+  CONVERSATIONS_PROJECT_PATH,
+  isDefaultCliProjectId,
+  isOutsideOfProjectId,
+  isStandaloneProjectId,
+  isVirtualProjectPath,
+  UNASSIGNED_PROJECT_PATH
+} from "../shared/projects.js";
 import { sanitizePreviewText } from "../shared/redact.js";
 import type {
   ChildConversationLink,
@@ -45,6 +53,7 @@ export interface ScanStats {
   transcriptsIndexed: number;
   transcriptsSkipped: number;
   titlesUpdated?: number;
+  projectsUpdated?: number;
 }
 
 interface DiscoveredTranscript {
@@ -598,7 +607,9 @@ function resolveProject(
   subagentLinks: Map<
     string,
     { parentConversationId: string; role: string | null; typeName: string | null }
-  >
+  >,
+  sidebarTitles: Map<string, SidebarConversationTitle>,
+  projectIdToPath: Map<string, string>
 ): {
   projectPath: string;
   projectSource: ProjectSource;
@@ -636,7 +647,11 @@ function resolveProject(
       };
     }
     const parentRow = db.getConversationRecord(parentConversationId);
-    if (parentRow && parentRow.projectPath && parentRow.projectPath !== "Unassigned") {
+    if (
+      parentRow &&
+      parentRow.projectPath &&
+      parentRow.projectPath !== UNASSIGNED_PROJECT_PATH
+    ) {
       return {
         projectPath: parentRow.projectPath,
         projectSource: "parent",
@@ -677,7 +692,31 @@ function resolveProject(
     }
   }
 
-  // 4. Heuristic inference from file & command paths referenced in transcript
+  // 4. Sidebar ConversationService metadata.projectId
+  const sidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
+  if (isOutsideOfProjectId(sidebarProjectId)) {
+    return {
+      projectPath: CONVERSATIONS_PROJECT_PATH,
+      projectSource: "standalone",
+      parentConversationId,
+      subagentRole,
+      subagentType
+    };
+  }
+  if (sidebarProjectId && !isStandaloneProjectId(sidebarProjectId)) {
+    const siblingPath = projectIdToPath.get(sidebarProjectId);
+    if (siblingPath) {
+      return {
+        projectPath: siblingPath,
+        projectSource: "sidebar",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+    }
+  }
+
+  // 5. Heuristic inference from file & command paths referenced in transcript
   if (parsed) {
     const inferred = inferProjectFromPaths(parsed.candidatePaths);
     if (inferred) {
@@ -691,8 +730,19 @@ function resolveProject(
     }
   }
 
+  // 6. CLI standalone conversation without an active workspace/repo
+  if (isDefaultCliProjectId(sidebarProjectId)) {
+    return {
+      projectPath: CONVERSATIONS_PROJECT_PATH,
+      projectSource: "standalone",
+      parentConversationId,
+      subagentRole,
+      subagentType
+    };
+  }
+
   return {
-    projectPath: "Unassigned",
+    projectPath: UNASSIGNED_PROJECT_PATH,
     projectSource: "unassigned",
     parentConversationId,
     subagentRole,
@@ -846,6 +896,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     return aIsChild - bIsChild;
   });
 
+  const projectIdToPath = db.buildProjectIdPathMap(sidebarTitles);
+
   let indexedCount = 0;
   for (const item of toProcess) {
     const parsed = parsedMap.get(item.conversationId);
@@ -857,8 +909,22 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         parsed,
         hookEvents,
         db,
-        subagentLinks
+        subagentLinks,
+        sidebarTitles,
+        projectIdToPath
       );
+      const itemSidebarProjectId =
+        sidebarTitles.get(item.conversationId)?.projectId?.trim() ?? "";
+      if (
+        itemSidebarProjectId &&
+        !isStandaloneProjectId(itemSidebarProjectId) &&
+        !isVirtualProjectPath(meta.projectPath) &&
+        (meta.projectSource === "hook" ||
+          meta.projectSource === "manual" ||
+          !projectIdToPath.has(itemSidebarProjectId))
+      ) {
+        projectIdToPath.set(itemSidebarProjectId, meta.projectPath);
+      }
       const swarmMeta = swarmMetaMap.get(item.conversationId);
       const isSwarmChild = meta.subagentType === "swarm";
       const swarmRole: SwarmRole | null = isSwarmChild
@@ -877,7 +943,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
           : undefined;
 
       const sidebarTitle = !meta.parentConversationId
-        ? (sidebarTitles.get(item.conversationId)?.title ?? null)
+        ? (sidebarTitles.get(item.conversationId)?.title || null)
         : null;
 
       const analyzed = analyzeConversation(parsed, hookEvents, {
@@ -965,12 +1031,15 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
 
   const titlesUpdated =
     sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0;
+  const projectsUpdated =
+    sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
 
   return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length,
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
-    titlesUpdated
+    titlesUpdated,
+    projectsUpdated
   };
 }

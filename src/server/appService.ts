@@ -227,7 +227,8 @@ export function createTrackerAppService(
       const changed =
         stats.transcriptsIndexed > 0 ||
         stats.hookEventsIngested > 0 ||
-        (stats.titlesUpdated ?? 0) > 0;
+        (stats.titlesUpdated ?? 0) > 0 ||
+        (stats.projectsUpdated ?? 0) > 0;
       if (input.onlyIfChanged && !changed) {
         return {
           stats,

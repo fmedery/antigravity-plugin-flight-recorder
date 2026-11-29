@@ -10,6 +10,7 @@ import {
   getCostKpiLabel,
   isQuotaBillingPlan
 } from "../../shared/pricing";
+import { isStandaloneConversationsProject } from "../../shared/projects";
 import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiStatusPill } from "./KpiStatusPill";
@@ -253,7 +254,15 @@ export const ChatDetailView: React.FC<Props> = ({
             }}
           >
             <span>
-              Project: <strong>{s.projectName}</strong> ({s.projectSource})
+              {isStandaloneConversationsProject(s.projectPath) ? (
+                <>
+                  Scope: <strong>{s.projectName}</strong> ({s.projectSource})
+                </>
+              ) : (
+                <>
+                  Project: <strong>{s.projectName}</strong> ({s.projectSource})
+                </>
+              )}
             </span>
             {!editingProj ? (
               <button

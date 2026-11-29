@@ -676,3 +676,559 @@ test("UI components render Open chat controls, First prompt subtitle, and zero e
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("fetchSidebarConversationTitles captures metadata.projectId including outside-of-project and titleless entries", async () => {
+  const mockFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        conversations: [
+          {
+            id: "conv-standalone",
+            metadata: { projectId: "outside-of-project" },
+            annotations: { title: "Using The Swarm Feature" },
+            state: { summary: "there is a new feature called swarm" }
+          },
+          {
+            id: "conv-project",
+            metadata: { projectId: "7043bd6a-f28f-4e1b-9fbb-667c8a10545d" },
+            annotations: {},
+            state: { summary: "Cloudflare Access Address Whitelist" }
+          },
+          {
+            id: "conv-titleless-standalone",
+            metadata: { projectId: "outside-of-project" },
+            annotations: {},
+            state: {}
+          },
+          {
+            id: "conv-no-project-id",
+            annotations: { title: "Legacy Entry" },
+            state: {}
+          }
+        ],
+        nextPageToken: ""
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    )) as unknown as typeof fetch;
+
+  const map = await fetchSidebarConversationTitles({
+    lsAddress: "127.0.0.1:50557",
+    csrfToken: "tok",
+    fetchFn: mockFetch
+  });
+
+  assert.deepEqual(map.get("conv-standalone"), {
+    title: "Using The Swarm Feature",
+    isCustomTitle: true,
+    projectId: "outside-of-project"
+  });
+  assert.deepEqual(map.get("conv-project"), {
+    title: "Cloudflare Access Address Whitelist",
+    isCustomTitle: false,
+    projectId: "7043bd6a-f28f-4e1b-9fbb-667c8a10545d"
+  });
+  assert.deepEqual(map.get("conv-titleless-standalone"), {
+    title: "",
+    isCustomTitle: false,
+    projectId: "outside-of-project"
+  });
+  assert.deepEqual(map.get("conv-no-project-id"), {
+    title: "Legacy Entry",
+    isCustomTitle: true
+  });
+});
+
+test("runScan and rescanAll separate standalone Conversations, link sibling projectId chats, and keep unresolved chats Unassigned", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(tmpBase, "fr-conv-bucket-"));
+  const brainDir = path.join(tmpDir, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  const fakeRepo = path.join(tmpDir, "musiclab");
+  fs.mkdirSync(path.join(fakeRepo, ".git"), { recursive: true });
+  fs.writeFileSync(
+    path.join(fakeRepo, "package.json"),
+    JSON.stringify({ name: "musiclab" }),
+    "utf8"
+  );
+  const sampleRepoFile = path.join(fakeRepo, "README.md");
+  fs.writeFileSync(sampleRepoFile, "# musiclab\n", "utf8");
+
+  const anchorId = "aaaaaaaa-1111-2222-3333-444444444444";
+  const siblingId = "bbbbbbbb-1111-2222-3333-444444444444";
+  const standaloneId = "cccccccc-1111-2222-3333-444444444444";
+  const standaloneChildId = "dddddddd-1111-2222-3333-444444444444";
+  const cliStandaloneId = "eeeeeeee-1111-2222-3333-444444444444";
+  const cliRepoId = "ffffffff-1111-2222-3333-444444444444";
+  const orphanId = "12121212-1111-2222-3333-444444444444";
+  const sharedProjectId = "7043bd6a-f28f-4e1b-9fbb-667c8a10545d";
+
+  const writeTranscript = (convId: string, lines: unknown[]) => {
+    const logDir = path.join(brainDir, convId, ".system_generated", "logs");
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(logDir, "transcript_full.jsonl"),
+      lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+      "utf8"
+    );
+  };
+
+  const simpleChatLines = (prompt: string, ts: string) => [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: ts,
+      content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: ts,
+      model: "gemini-4-neon",
+      input_tokens: 1000,
+      cache_read_tokens: 0,
+      output_tokens: 100,
+      content: "Done."
+    }
+  ];
+
+  writeTranscript(anchorId, simpleChatLines("Add track queue", "2026-11-28T10:00:00Z"));
+  writeTranscript(siblingId, simpleChatLines("Whitelist Cloudflare IP", "2026-11-28T11:00:00Z"));
+  // Standalone conversation that even reads a file from fakeRepo and spawns a subagent
+  writeTranscript(standaloneId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-11-28T12:00:00Z",
+      content: "<USER_REQUEST>\nHow do I use swarm?\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-11-28T12:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 2000,
+      cache_read_tokens: 500,
+      output_tokens: 150,
+      tool_calls: [
+        { id: "r1", name: "read_file", args: { Path: sampleRepoFile } },
+        {
+          id: "sub1",
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Swarm Researcher" }
+        }
+      ]
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      created_at: "2026-11-28T12:00:02Z",
+      content: "Created At: 2026-11-28T12:00:02Z\nCompleted At: 2026-11-28T12:00:02Z\n# musiclab"
+    },
+    {
+      step_index: 3,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      created_at: "2026-11-28T12:00:02Z",
+      content: `Created At: 2026-11-28T12:00:02Z\nCompleted At: 2026-11-28T12:00:03Z\nLaunched ${standaloneChildId}`
+    }
+  ]);
+  writeTranscript(
+    standaloneChildId,
+    simpleChatLines("Research swarm docs", "2026-11-28T12:00:02Z")
+  );
+  writeTranscript(
+    cliStandaloneId,
+    simpleChatLines("Montreal weather forecast", "2026-11-28T13:00:00Z")
+  );
+  writeTranscript(
+    cliRepoId,
+    simpleChatLines("Run repo tests from CLI", "2026-11-28T14:00:00Z")
+  );
+  writeTranscript(
+    orphanId,
+    simpleChatLines("Old deleted chat with no metadata", "2026-11-28T08:00:00Z")
+  );
+
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    eventsPath,
+    [anchorId, cliRepoId]
+      .map((cid) =>
+        JSON.stringify({
+          tsMs: Date.parse("2026-11-28T10:00:00Z"),
+          hookEventName: "SessionStart",
+          conversationId: cid,
+          workspacePaths: [fakeRepo]
+        })
+      )
+      .join("\n") + "\n",
+    "utf8"
+  );
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    // 1) Initial scan WITHOUT sidebar metadata: sibling/cliStandalone/orphan are Unassigned,
+    //    and standaloneId was heuristically inferred into fakeRepo.
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => new Map<string, SidebarConversationTitle>()
+    });
+
+    assert.equal(db.getConversationRecord(siblingId)?.projectPath, "Unassigned");
+    assert.equal(db.getConversationRecord(cliStandaloneId)?.projectPath, "Unassigned");
+    assert.equal(db.getConversationRecord(orphanId)?.projectPath, "Unassigned");
+    assert.equal(db.getConversationRecord(standaloneId)?.projectPath, fakeRepo);
+
+    // 2) Second scan WITH sidebar metadata (transcripts unchanged): reconciles existing rows!
+    const sidebarMap = new Map<string, SidebarConversationTitle>([
+      [anchorId, { title: "Track Queue", isCustomTitle: true, projectId: sharedProjectId }],
+      [
+        siblingId,
+        {
+          title: "Cloudflare Access Address Whitelist",
+          isCustomTitle: true,
+          projectId: sharedProjectId
+        }
+      ],
+      [
+        standaloneId,
+        {
+          title: "Using The Swarm Feature",
+          isCustomTitle: true,
+          projectId: "outside-of-project"
+        }
+      ],
+      [
+        cliStandaloneId,
+        {
+          title: "Montreal Weather Forecast",
+          isCustomTitle: true,
+          projectId: "default-cli-project"
+        }
+      ],
+      [
+        cliRepoId,
+        {
+          title: "CLI Repo Tests",
+          isCustomTitle: true,
+          projectId: "default-cli-project"
+        }
+      ]
+    ]);
+
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => sidebarMap
+    });
+    const rescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescan.stats.transcriptsIndexed, 0);
+    assert.equal(rescan.changed, true);
+
+    assert.equal(db.getConversationRecord(anchorId)?.projectPath, fakeRepo);
+    assert.equal(db.getConversationRecord(siblingId)?.projectPath, fakeRepo);
+    assert.equal(db.getConversationRecord(siblingId)?.projectSource, "sidebar");
+
+    assert.equal(db.getConversationRecord(standaloneId)?.projectPath, "Conversations");
+    assert.equal(db.getConversationRecord(standaloneId)?.projectSource, "standalone");
+    assert.equal(db.getConversationRecord(standaloneChildId)?.projectPath, "Conversations");
+    assert.equal(db.getConversationRecord(standaloneChildId)?.projectSource, "parent");
+
+    assert.equal(db.getConversationRecord(cliStandaloneId)?.projectPath, "Conversations");
+    assert.equal(db.getConversationRecord(cliStandaloneId)?.projectSource, "standalone");
+    // CLI chat with explicit workspace hook stays in the repo, not Conversations
+    assert.equal(db.getConversationRecord(cliRepoId)?.projectPath, fakeRepo);
+    assert.equal(db.getConversationRecord(cliRepoId)?.projectSource, "hook");
+
+    // Truly unresolved legacy/orphan chat remains Unassigned
+    assert.equal(db.getConversationRecord(orphanId)?.projectPath, "Unassigned");
+    assert.equal(db.getConversationRecord(orphanId)?.projectSource, "unassigned");
+
+    // Manual override must NOT be overwritten by subsequent sidebar reconciliation
+    await appService.assignProject({
+      conversationId: standaloneId,
+      projectPath: fakeRepo
+    });
+    await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(db.getConversationRecord(standaloneId)?.projectPath, fakeRepo);
+    assert.equal(db.getConversationRecord(standaloneId)?.projectSource, "manual");
+
+    // Restore standaloneId back to Conversations via manual override to verify MCP tools
+    await appService.assignProject({
+      conversationId: standaloneId,
+      projectPath: "Conversations"
+    });
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => sidebarMap
+    });
+    const client = new Client({ name: "conv-bucket-mcp", version: "1.0.0" });
+    const [cTrans, sTrans] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mcpServer.connect(sTrans), client.connect(cTrans)]);
+    try {
+      const listRes = await client.callTool({ name: "list_projects", arguments: {} });
+      const listText = ((listRes.content as Array<{ text?: string }>)?.[0]?.text ?? "");
+      assert.match(listText, /\*\*Conversations\*\*/);
+      assert.match(listText, /standalone/i);
+
+      // Default get_project_summary (no args) should pick real repo, not Conversations/Unassigned
+      const defaultProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: {}
+      });
+      const defaultProjText =
+        ((defaultProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "");
+      assert.match(defaultProjText, /# Project: musiclab/);
+
+      // Explicit get_project_summary for Conversations works cleanly
+      const convProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectName: "Conversations" }
+      });
+      const convProjText =
+        ((convProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "");
+      assert.match(convProjText, /# Conversations/);
+
+      // get_chat_analysis labels standalone chat as Scope: Conversations
+      const chatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: cliStandaloneId }
+      });
+      const chatText = ((chatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "");
+      assert.match(chatText, /- \*\*Scope\*\*: Conversations/);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("UI components render Conversations standalone badge/subtitle and Scope label cleanly", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+  const rootReq = createRequire(path.join(repoRoot, "package.json"));
+  let esbuild: typeof import("esbuild");
+  try {
+    esbuild = rootReq("esbuild");
+  } catch {
+    const vitePkgPath = rootReq.resolve("vite/package.json");
+    const viteReq = createRequire(vitePkgPath);
+    esbuild = viteReq("esbuild");
+  }
+
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(tmpBase, "fr-conv-ui-ssr-"));
+  try {
+    const outFile = path.join(tmpDir, "ui-bundle.mjs");
+    await esbuild.build({
+      stdin: {
+        contents: [
+          'export { AllProjectsView, ProjectDetailView } from "./src/ui/components/ProjectOverview.tsx";',
+          'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";'
+        ].join("\n"),
+        resolveDir: repoRoot,
+        loader: "tsx"
+      },
+      outfile: outFile,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      external: ["react", "react-dom", "react-dom/*"]
+    });
+
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const ui = (await import(pathToFileURL(outFile).href)) as {
+      AllProjectsView: React.ComponentType<Record<string, unknown>>;
+      ProjectDetailView: React.ComponentType<Record<string, unknown>>;
+      ChatDetailView: React.ComponentType<Record<string, unknown>>;
+    };
+
+    const noop = () => {};
+    const noopAsync = async () => {};
+    const baseTokens = {
+      inputTokens: 1000,
+      cacheReadTokens: 4000,
+      outputTokens: 300,
+      peakContextTokens: 8000,
+      cacheHitRatio: 0.8,
+      hasTokenTelemetry: true,
+      estimatedCostUsd: 0.02,
+      cacheSavingsUsd: 0.05,
+      unpricedModels: []
+    };
+    const baseTime = {
+      activeMs: 30_000,
+      modelMs: 20_000,
+      toolWallMs: 10_000,
+      toolSumMs: 10_000,
+      parallelismFactor: 1,
+      subagentMs: 0,
+      userIdleMs: 0,
+      wallClockMs: 30_000
+    };
+    const baseCtx = {
+      measuredChatCount: 1,
+      avgPeakContextTokens: 8000,
+      maxPeakContextTokens: 8000,
+      under200kCount: 1,
+      under200kRatio: 1,
+      cliff200kChats: 0,
+      compaction256kChats: 0,
+      compactionEventCount: 0
+    };
+    const convProjectSummary = {
+      projectPath: "Conversations",
+      projectName: "Conversations",
+      chatCount: 2,
+      subagentCount: 1,
+      swarmCount: 0,
+      firstActivityMs: 1_795_000_000_000,
+      lastActivityMs: 1_795_000_060_000,
+      models: ["gemini-4-neon"],
+      modelBreakdown: [],
+      topSkills: [],
+      topPluginsSkills: [],
+      topTools: [],
+      mcpServers: [],
+      slashCommands: [],
+      tokens: baseTokens,
+      time: baseTime,
+      contextHealth: baseCtx,
+      errorCount: 0
+    };
+    const unassignedProjectSummary = {
+      ...convProjectSummary,
+      projectPath: "Unassigned",
+      projectName: "Unassigned"
+    };
+    const standaloneChat = {
+      conversationId: "conv-standalone-ssr",
+      title: "Using The Swarm Feature",
+      titleSource: "sidebar",
+      firstPromptPreview: "how to use swarm?",
+      surface: "antigravity",
+      projectPath: "Conversations",
+      projectName: "Conversations",
+      projectSource: "standalone",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      startedAtMs: 1_795_000_000_000,
+      endedAtMs: 1_795_000_030_000,
+      terminationReason: null,
+      models: ["gemini-4-neon"],
+      modelBreakdown: [],
+      slashCommands: [],
+      turnCount: 1,
+      stepCount: 2,
+      toolCallCount: 1,
+      errorCount: 0,
+      skillsUsed: [],
+      topPluginsSkills: [],
+      tokens: baseTokens,
+      time: baseTime,
+      hasLiveHooks: false
+    };
+
+    const allHtml = renderToStaticMarkup(
+      React.createElement(ui.AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_100_000,
+          totals: {
+            projectCount: 2,
+            chatCount: 4,
+            subagentCount: 2,
+            swarmCount: 0,
+            tokens: baseTokens,
+            time: baseTime,
+            modelBreakdown: [],
+            contextHealth: baseCtx
+          },
+          projects: [convProjectSummary, unassignedProjectSummary],
+          recentChats: [standaloneChat],
+          pluginSkillMetrics: [],
+          pricingRules: [],
+          billingPlan: "payg",
+          unpricedModels: [],
+          modelSignals: {},
+          latestGlobalActivityMs: 1_795_000_100_000
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(allHtml, /Standalone/);
+    assert.match(allHtml, /Outside of project \(standalone chats\)/);
+    assert.match(allHtml, /No workspace path detected/);
+
+    const detailHtml = renderToStaticMarkup(
+      React.createElement(ui.ProjectDetailView, {
+        detail: {
+          summary: convProjectSummary,
+          chats: [standaloneChat],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: []
+        },
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(detailHtml, /Standalone/);
+    assert.match(detailHtml, /Outside of project \(standalone chats\)/);
+
+    const chatHtml = renderToStaticMarkup(
+      React.createElement(ui.ChatDetailView, {
+        detail: {
+          summary: standaloneChat,
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          subagents: []
+        },
+        knownProjects: ["Conversations", "/Users/dev/musiclab"],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(chatHtml, /Scope:\s*<strong>Conversations<\/strong>\s*\(standalone\)/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,6 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { pathBaseName, sameLocalPath, unwrapFileUri } from "../shared/paths.js";
+import {
+  isStandaloneConversationsProject,
+  isUnassignedProject,
+  isVirtualProjectPath
+} from "../shared/projects.js";
 import type {
   ContextHealthSummary,
   DiagnosticFinding,
@@ -193,8 +198,10 @@ function resolveProjectMatch(
   }
 
   // Default to the most recently active assigned project, else first project.
-  const nonUnassigned = dash.projects.find((p) => p.projectPath !== "Unassigned");
-  return (nonUnassigned ?? dash.projects[0]).projectPath;
+  const nonVirtual = dash.projects.find(
+    (p) => !isVirtualProjectPath(p.projectPath)
+  );
+  return (nonVirtual ?? dash.projects[0]).projectPath;
 }
 
 export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
@@ -321,7 +328,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const lines = list.map((p) => {
         const sc = p.swarmCount ?? 0;
         const swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "";
-        return `- **${p.projectName}** (\`${p.projectPath}\`): ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        const locationLabel = isStandaloneConversationsProject(p.projectPath)
+          ? "standalone chats, no project"
+          : isUnassignedProject(p.projectPath)
+            ? "no workspace path"
+            : `\`${p.projectPath}\``;
+        return `- **${p.projectName}** (${locationLabel}): ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       });
 
       const pluginSection =
@@ -406,8 +418,11 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const ctxSummary = fmtContextHealth(s.contextHealth);
       const cmpSummary = fmtPeriodComparison(detail.periodComparison);
       const projSwarmCount = s.swarmCount ?? 0;
+      const projectHeading = isStandaloneConversationsProject(s.projectPath)
+        ? `# ${s.projectName} (outside of project)`
+        : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
       const text = [
-        `# Project: ${s.projectName} (\`${s.projectPath}\`)`,
+        projectHeading,
         `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
         ...(projSwarmCount > 0
           ? [`- **Swarm Runs**: ${projSwarmCount}`]
@@ -545,9 +560,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         );
       }
 
+      const scopeLine = isStandaloneConversationsProject(s.projectPath)
+        ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})`
+        : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`;
       const textParts = [
         `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)`,
-        `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`,
+        scopeLine,
         ...(modeLine ? [modeLine] : []),
         ...combinedSwarmLines,
         `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
@@ -762,7 +780,9 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             content: [{ type: "text", text: `Project not found: ${resolved}` }]
           };
         }
-        scopeLabel = `Project ${proj.summary.projectName} (${proj.summary.projectPath})`;
+        scopeLabel = isStandaloneConversationsProject(proj.summary.projectPath)
+          ? `${proj.summary.projectName} (standalone chats)`
+          : `Project ${proj.summary.projectName} (${proj.summary.projectPath})`;
         totalActiveMs = proj.summary.time.activeMs;
         totalEstimatedCostUsd = proj.summary.tokens.estimatedCostUsd;
         metrics = proj.pluginSkillMetrics;

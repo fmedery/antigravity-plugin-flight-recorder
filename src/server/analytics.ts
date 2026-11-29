@@ -7,6 +7,10 @@ import {
 } from "../shared/pricing.js";
 import { pathBaseName } from "../shared/paths.js";
 import {
+  CONVERSATIONS_PROJECT_PATH,
+  UNASSIGNED_PROJECT_PATH
+} from "../shared/projects.js";
+import {
   computePriorTimeRangeBounds,
   resolveTimeRangeBounds,
   type TimeRangeQuery
@@ -1259,7 +1263,12 @@ function resolveProjectDisplayName(projectPath: string): string {
 }
 
 export function projectDisplayName(projectPath: string): string {
-  if (!projectPath || projectPath === "Unassigned") return "Unassigned";
+  if (!projectPath || projectPath === UNASSIGNED_PROJECT_PATH) {
+    return UNASSIGNED_PROJECT_PATH;
+  }
+  if (projectPath === CONVERSATIONS_PROJECT_PATH) {
+    return CONVERSATIONS_PROJECT_PATH;
+  }
 
   const now = Date.now();
   const cached = projectNameCache.get(projectPath);

@@ -33,6 +33,14 @@ import {
   isValidBillingPlanId,
   LEGACY_DEFAULT_PRICING_UPDATES
 } from "../shared/pricing.js";
+import {
+  CONVERSATIONS_PROJECT_PATH,
+  isDefaultCliProjectId,
+  isOutsideOfProjectId,
+  isStandaloneProjectId,
+  isVirtualProjectPath,
+  UNASSIGNED_PROJECT_PATH
+} from "../shared/projects.js";
 import type {
   BillingPlanId,
   ChildConversationLink,
@@ -1402,6 +1410,188 @@ export class TrackerDatabase {
     }
 
     return updatedCount;
+  }
+
+  buildProjectIdPathMap(
+    sidebarMeta: Map<string, SidebarConversationTitle>
+  ): Map<string, string> {
+    const resolved = new Map<string, string>();
+    if (sidebarMeta.size === 0) return resolved;
+
+    const rows = this.db
+      .prepare(
+        "SELECT conversation_id, project_path, project_source FROM conversations"
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const votes = new Map<string, Map<string, number>>();
+    for (const row of rows) {
+      const convId = String(row.conversation_id ?? "");
+      const projectPath = String(row.project_path ?? "");
+      const projectSource = String(row.project_source ?? "") as ProjectSource;
+      if (!convId || isVirtualProjectPath(projectPath)) continue;
+
+      const projectId = sidebarMeta.get(convId)?.projectId?.trim();
+      if (!projectId || isStandaloneProjectId(projectId)) continue;
+
+      const weight =
+        projectSource === "hook" || projectSource === "manual"
+          ? 10
+          : projectSource === "parent"
+            ? 5
+            : projectSource === "inferred"
+              ? 2
+              : 1;
+
+      let bucket = votes.get(projectId);
+      if (!bucket) {
+        bucket = new Map<string, number>();
+        votes.set(projectId, bucket);
+      }
+      bucket.set(projectPath, (bucket.get(projectPath) ?? 0) + weight);
+    }
+
+    for (const [projectId, bucket] of votes.entries()) {
+      let bestPath: string | null = null;
+      let bestScore = -1;
+      for (const [p, score] of bucket.entries()) {
+        if (
+          score > bestScore ||
+          (score === bestScore && bestPath !== null && p.localeCompare(bestPath) < 0)
+        ) {
+          bestScore = score;
+          bestPath = p;
+        }
+      }
+      if (bestPath) {
+        resolved.set(projectId, bestPath);
+      }
+    }
+
+    return resolved;
+  }
+
+  syncSidebarProjects(
+    sidebarMeta: Map<string, SidebarConversationTitle>
+  ): number {
+    if (sidebarMeta.size === 0) return 0;
+
+    const projectIdToPath = this.buildProjectIdPathMap(sidebarMeta);
+    const rows = this.db
+      .prepare(
+        "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations"
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const state = new Map<
+      string,
+      {
+        projectPath: string;
+        projectSource: ProjectSource;
+        parentConversationId: string | null;
+      }
+    >();
+    for (const row of rows) {
+      const convId = String(row.conversation_id ?? "");
+      if (!convId) continue;
+      state.set(convId, {
+        projectPath: String(row.project_path ?? UNASSIGNED_PROJECT_PATH),
+        projectSource: String(row.project_source ?? "unassigned") as ProjectSource,
+        parentConversationId: row.parent_conversation_id
+          ? String(row.parent_conversation_id)
+          : null
+      });
+    }
+
+    const updates = new Map<
+      string,
+      { projectPath: string; projectSource: ProjectSource }
+    >();
+
+    // Pass 1: Reconcile top-level conversations from ConversationService metadata.projectId
+    for (const [convId, cur] of state.entries()) {
+      if (cur.parentConversationId || cur.projectSource === "manual") continue;
+      const projectId = sidebarMeta.get(convId)?.projectId?.trim();
+      if (!projectId) continue;
+
+      let nextPath: string | null = null;
+      let nextSource: ProjectSource | null = null;
+
+      if (isOutsideOfProjectId(projectId)) {
+        if (cur.projectSource !== "hook") {
+          nextPath = CONVERSATIONS_PROJECT_PATH;
+          nextSource = "standalone";
+        }
+      } else if (isDefaultCliProjectId(projectId)) {
+        if (cur.projectSource === "unassigned") {
+          nextPath = CONVERSATIONS_PROJECT_PATH;
+          nextSource = "standalone";
+        }
+      } else {
+        const siblingPath = projectIdToPath.get(projectId);
+        if (
+          siblingPath &&
+          (cur.projectSource === "unassigned" ||
+            cur.projectSource === "standalone" ||
+            (cur.projectSource === "sidebar" && cur.projectPath !== siblingPath))
+        ) {
+          nextPath = siblingPath;
+          nextSource = "sidebar";
+        }
+      }
+
+      if (
+        nextPath &&
+        nextSource &&
+        (cur.projectPath !== nextPath || cur.projectSource !== nextSource)
+      ) {
+        cur.projectPath = nextPath;
+        cur.projectSource = nextSource;
+        updates.set(convId, { projectPath: nextPath, projectSource: nextSource });
+      }
+    }
+
+    // Pass 2: Propagate resolved parent projects (including Conversations) down to child subagents
+    for (let hop = 0; hop < 6; hop++) {
+      let changedInHop = false;
+      for (const [convId, cur] of state.entries()) {
+        if (!cur.parentConversationId || cur.projectSource === "manual") continue;
+        const parent = state.get(cur.parentConversationId);
+        if (!parent || parent.projectPath === UNASSIGNED_PROJECT_PATH) continue;
+        if (cur.projectPath !== parent.projectPath) {
+          cur.projectPath = parent.projectPath;
+          cur.projectSource = "parent";
+          updates.set(convId, {
+            projectPath: parent.projectPath,
+            projectSource: "parent"
+          });
+          changedInHop = true;
+        }
+      }
+      if (!changedInHop) break;
+    }
+
+    if (updates.size === 0) return 0;
+
+    const updateStmt = this.db.prepare(`
+      UPDATE conversations
+      SET project_path = ?,
+          project_source = ?
+      WHERE conversation_id = ?
+    `);
+
+    this.db.exec("BEGIN");
+    try {
+      for (const [convId, next] of updates.entries()) {
+        updateStmt.run(next.projectPath, next.projectSource, convId);
+      }
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return updates.size;
   }
 }
 

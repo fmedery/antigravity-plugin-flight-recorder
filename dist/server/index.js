@@ -10623,6 +10623,27 @@ function aggregateCosts(steps, rules) {
   };
 }
 
+// src/shared/projects.ts
+var UNASSIGNED_PROJECT_PATH = "Unassigned", CONVERSATIONS_PROJECT_PATH = "Conversations", OUTSIDE_OF_PROJECT_ID = "outside-of-project", DEFAULT_CLI_PROJECT_ID = "default-cli-project";
+function isOutsideOfProjectId(projectId) {
+  return typeof projectId == "string" && projectId.trim().toLowerCase() === OUTSIDE_OF_PROJECT_ID;
+}
+function isDefaultCliProjectId(projectId) {
+  return typeof projectId == "string" && projectId.trim().toLowerCase() === DEFAULT_CLI_PROJECT_ID;
+}
+function isStandaloneProjectId(projectId) {
+  return isOutsideOfProjectId(projectId) || isDefaultCliProjectId(projectId);
+}
+function isStandaloneConversationsProject(projectPath) {
+  return projectPath === CONVERSATIONS_PROJECT_PATH;
+}
+function isUnassignedProject(projectPath) {
+  return !projectPath || projectPath === UNASSIGNED_PROJECT_PATH;
+}
+function isVirtualProjectPath(projectPath) {
+  return isUnassignedProject(projectPath) || isStandaloneConversationsProject(projectPath);
+}
+
 // src/server/transcriptParser.ts
 import fs2 from "node:fs";
 import readline from "node:readline";
@@ -12135,6 +12156,86 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       throw this.db.exec("ROLLBACK"), err;
     }
     return updatedCount;
+  }
+  buildProjectIdPathMap(sidebarMeta) {
+    let resolved = /* @__PURE__ */ new Map();
+    if (sidebarMeta.size === 0) return resolved;
+    let rows = this.db.prepare(
+      "SELECT conversation_id, project_path, project_source FROM conversations"
+    ).all(), votes = /* @__PURE__ */ new Map();
+    for (let row of rows) {
+      let convId = String(row.conversation_id ?? ""), projectPath = String(row.project_path ?? ""), projectSource = String(row.project_source ?? "");
+      if (!convId || isVirtualProjectPath(projectPath)) continue;
+      let projectId = sidebarMeta.get(convId)?.projectId?.trim();
+      if (!projectId || isStandaloneProjectId(projectId)) continue;
+      let weight = projectSource === "hook" || projectSource === "manual" ? 10 : projectSource === "parent" ? 5 : projectSource === "inferred" ? 2 : 1, bucket = votes.get(projectId);
+      bucket || (bucket = /* @__PURE__ */ new Map(), votes.set(projectId, bucket)), bucket.set(projectPath, (bucket.get(projectPath) ?? 0) + weight);
+    }
+    for (let [projectId, bucket] of votes.entries()) {
+      let bestPath = null, bestScore = -1;
+      for (let [p, score] of bucket.entries())
+        (score > bestScore || score === bestScore && bestPath !== null && p.localeCompare(bestPath) < 0) && (bestScore = score, bestPath = p);
+      bestPath && resolved.set(projectId, bestPath);
+    }
+    return resolved;
+  }
+  syncSidebarProjects(sidebarMeta) {
+    if (sidebarMeta.size === 0) return 0;
+    let projectIdToPath = this.buildProjectIdPathMap(sidebarMeta), rows = this.db.prepare(
+      "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations"
+    ).all(), state = /* @__PURE__ */ new Map();
+    for (let row of rows) {
+      let convId = String(row.conversation_id ?? "");
+      convId && state.set(convId, {
+        projectPath: String(row.project_path ?? UNASSIGNED_PROJECT_PATH),
+        projectSource: String(row.project_source ?? "unassigned"),
+        parentConversationId: row.parent_conversation_id ? String(row.parent_conversation_id) : null
+      });
+    }
+    let updates = /* @__PURE__ */ new Map();
+    for (let [convId, cur] of state.entries()) {
+      if (cur.parentConversationId || cur.projectSource === "manual") continue;
+      let projectId = sidebarMeta.get(convId)?.projectId?.trim();
+      if (!projectId) continue;
+      let nextPath = null, nextSource = null;
+      if (isOutsideOfProjectId(projectId))
+        cur.projectSource !== "hook" && (nextPath = CONVERSATIONS_PROJECT_PATH, nextSource = "standalone");
+      else if (isDefaultCliProjectId(projectId))
+        cur.projectSource === "unassigned" && (nextPath = CONVERSATIONS_PROJECT_PATH, nextSource = "standalone");
+      else {
+        let siblingPath = projectIdToPath.get(projectId);
+        siblingPath && (cur.projectSource === "unassigned" || cur.projectSource === "standalone" || cur.projectSource === "sidebar" && cur.projectPath !== siblingPath) && (nextPath = siblingPath, nextSource = "sidebar");
+      }
+      nextPath && nextSource && (cur.projectPath !== nextPath || cur.projectSource !== nextSource) && (cur.projectPath = nextPath, cur.projectSource = nextSource, updates.set(convId, { projectPath: nextPath, projectSource: nextSource }));
+    }
+    for (let hop = 0; hop < 6; hop++) {
+      let changedInHop = !1;
+      for (let [convId, cur] of state.entries()) {
+        if (!cur.parentConversationId || cur.projectSource === "manual") continue;
+        let parent = state.get(cur.parentConversationId);
+        !parent || parent.projectPath === UNASSIGNED_PROJECT_PATH || cur.projectPath !== parent.projectPath && (cur.projectPath = parent.projectPath, cur.projectSource = "parent", updates.set(convId, {
+          projectPath: parent.projectPath,
+          projectSource: "parent"
+        }), changedInHop = !0);
+      }
+      if (!changedInHop) break;
+    }
+    if (updates.size === 0) return 0;
+    let updateStmt = this.db.prepare(`
+      UPDATE conversations
+      SET project_path = ?,
+          project_source = ?
+      WHERE conversation_id = ?
+    `);
+    this.db.exec("BEGIN");
+    try {
+      for (let [convId, next] of updates.entries())
+        updateStmt.run(next.projectPath, next.projectSource, convId);
+      this.db.exec("COMMIT");
+    } catch (err) {
+      throw this.db.exec("ROLLBACK"), err;
+    }
+    return updates.size;
   }
 };
 function mapStoredConversationRow(r) {
@@ -13943,7 +14044,10 @@ function resolveProjectDisplayName(projectPath) {
   return gitName || pathBaseName(projectPath) || projectPath;
 }
 function projectDisplayName(projectPath) {
-  if (!projectPath || projectPath === "Unassigned") return "Unassigned";
+  if (!projectPath || projectPath === UNASSIGNED_PROJECT_PATH)
+    return UNASSIGNED_PROJECT_PATH;
+  if (projectPath === CONVERSATIONS_PROJECT_PATH)
+    return CONVERSATIONS_PROJECT_PATH;
   let now = Date.now(), cached2 = projectNameCache.get(projectPath);
   if (cached2 && cached2.expiresAt > now)
     return cached2.name;
@@ -14830,13 +14934,13 @@ async function fetchSidebarConversationTitles(options = {}) {
         if (!item || typeof item != "object") continue;
         let conv = item, id = typeof conv.id == "string" ? conv.id.trim() : "";
         if (!id) continue;
-        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawTitle = customTitle || summaryTitle;
-        if (!rawTitle) continue;
-        let cleanTitle = sanitizePreviewText(rawTitle, 120);
-        cleanTitle && result.set(id, {
+        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawProjectId = typeof conv.metadata?.projectId == "string" ? conv.metadata.projectId.trim() : "", rawTitle = customTitle || summaryTitle, cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
+        if (!cleanTitle && !rawProjectId) continue;
+        let entry = {
           title: cleanTitle,
-          isCustomTitle: !!customTitle
-        });
+          isCustomTitle: !!(customTitle && cleanTitle)
+        };
+        rawProjectId && (entry.projectId = rawProjectId), result.set(id, entry);
       }
       let nextToken = typeof data?.nextPageToken == "string" ? data.nextPageToken.trim() : "";
       if (!nextToken || seenTokens.has(nextToken))
@@ -15237,7 +15341,7 @@ function discoverTranscripts(roots, db) {
   }
   return Array.from(byConv.values());
 }
-function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks) {
+function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, sidebarTitles, projectIdToPath) {
   let link = subagentLinks.get(conversationId) ?? null, parentConversationId = link?.parentConversationId ?? null, subagentRole = link?.role ?? null, subagentType = link?.typeName ?? null, manual = db.getProjectOverride(conversationId);
   if (manual)
     return {
@@ -15258,7 +15362,7 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks) {
         subagentType
       };
     let parentRow = db.getConversationRecord(parentConversationId);
-    if (parentRow && parentRow.projectPath && parentRow.projectPath !== "Unassigned")
+    if (parentRow && parentRow.projectPath && parentRow.projectPath !== UNASSIGNED_PROJECT_PATH)
       return {
         projectPath: parentRow.projectPath,
         projectSource: "parent",
@@ -15292,6 +15396,26 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks) {
         };
     }
   }
+  let sidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
+  if (isOutsideOfProjectId(sidebarProjectId))
+    return {
+      projectPath: CONVERSATIONS_PROJECT_PATH,
+      projectSource: "standalone",
+      parentConversationId,
+      subagentRole,
+      subagentType
+    };
+  if (sidebarProjectId && !isStandaloneProjectId(sidebarProjectId)) {
+    let siblingPath = projectIdToPath.get(sidebarProjectId);
+    if (siblingPath)
+      return {
+        projectPath: siblingPath,
+        projectSource: "sidebar",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+  }
   if (parsed) {
     let inferred = inferProjectFromPaths(parsed.candidatePaths);
     if (inferred)
@@ -15303,8 +15427,14 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks) {
         subagentType
       };
   }
-  return {
-    projectPath: "Unassigned",
+  return isDefaultCliProjectId(sidebarProjectId) ? {
+    projectPath: CONVERSATIONS_PROJECT_PATH,
+    projectSource: "standalone",
+    parentConversationId,
+    subagentRole,
+    subagentType
+  } : {
+    projectPath: UNASSIGNED_PROJECT_PATH,
     projectSource: "unassigned",
     parentConversationId,
     subagentRole,
@@ -15381,7 +15511,7 @@ async function runScanInternal(options) {
     let aIsChild = subagentLinks.has(a.conversationId) ? 1 : 0, bIsChild = subagentLinks.has(b.conversationId) ? 1 : 0;
     return aIsChild - bIsChild;
   });
-  let indexedCount = 0;
+  let projectIdToPath = db.buildProjectIdPathMap(sidebarTitles), indexedCount = 0;
   for (let item of toProcess) {
     let parsed = parsedMap.get(item.conversationId);
     if (parsed)
@@ -15391,8 +15521,12 @@ async function runScanInternal(options) {
           parsed,
           hookEvents,
           db,
-          subagentLinks
-        ), swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, sidebarTitle = meta.parentConversationId ? null : sidebarTitles.get(item.conversationId)?.title ?? null, analyzed = analyzeConversation(parsed, hookEvents, {
+          subagentLinks,
+          sidebarTitles,
+          projectIdToPath
+        ), itemSidebarProjectId = sidebarTitles.get(item.conversationId)?.projectId?.trim() ?? "";
+        itemSidebarProjectId && !isStandaloneProjectId(itemSidebarProjectId) && !isVirtualProjectPath(meta.projectPath) && (meta.projectSource === "hook" || meta.projectSource === "manual" || !projectIdToPath.has(itemSidebarProjectId)) && projectIdToPath.set(itemSidebarProjectId, meta.projectPath);
+        let swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, sidebarTitle = meta.parentConversationId ? null : sidebarTitles.get(item.conversationId)?.title || null, analyzed = analyzeConversation(parsed, hookEvents, {
           surface: item.surface,
           ...meta,
           sidebarTitle,
@@ -15442,13 +15576,14 @@ async function runScanInternal(options) {
       childId
     ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
   }
-  let titlesUpdated = sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0;
+  let titlesUpdated = sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0, projectsUpdated = sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
   return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length,
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
-    titlesUpdated
+    titlesUpdated,
+    projectsUpdated
   };
 }
 
@@ -21812,7 +21947,7 @@ function createTrackerAppService(ctx) {
       return detail;
     },
     async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0;
+      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -21951,7 +22086,9 @@ function resolveProjectMatch(db, projectPath, projectName) {
     );
     if (match) return match.projectPath;
   }
-  return (dash.projects.find((p) => p.projectPath !== "Unassigned") ?? dash.projects[0]).projectPath;
+  return (dash.projects.find(
+    (p) => !isVirtualProjectPath(p.projectPath)
+  ) ?? dash.projects[0]).projectPath;
 }
 function createTrackerMcpServer(ctx) {
   let server = new McpServer({
@@ -22024,8 +22161,8 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
     async ({ limit, timeRange }) => {
       await scanNow();
       let dash = buildDashboardData(ctx.db, { preset: timeRange }), list = dash.projects.slice(0, limit ?? 30), lines = list.map((p) => {
-        let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "";
-        return `- **${p.projectName}** (\`${p.projectPath}\`): ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "", locationLabel = isStandaloneConversationsProject(p.projectPath) ? "standalone chats, no project" : isUnassignedProject(p.projectPath) ? "no workspace path" : `\`${p.projectPath}\``;
+        return `- **${p.projectName}** (${locationLabel}): ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       }), pluginSection = dash.pluginSkillMetrics.length > 0 ? `
 
 Most Token-Hungry Plugins & Skills (All Projects):
@@ -22083,7 +22220,7 @@ ${lines.join(`
       ), topChats = detail.chats.slice(0, 10).map((c) => `  - ${c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : ""}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison), projSwarmCount = s.swarmCount ?? 0;
       return {
         content: [{ type: "text", text: [
-          `# Project: ${s.projectName} (\`${s.projectPath}\`)`,
+          isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`,
           `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
           ...projSwarmCount > 0 ? [`- **Swarm Runs**: ${projSwarmCount}`] : [],
           `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
@@ -22162,10 +22299,11 @@ ${lines.join(`
           `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} \xB7 ${fmtCost(detail.combinedTokens.estimatedCostUsd, detail.combinedTokens.unpricedModels)} \xB7 ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
         );
       }
+      let scopeLine = isStandaloneConversationsProject(s.projectPath) ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})` : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`;
       return {
         content: [{ type: "text", text: [
           `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)`,
-          `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`,
+          scopeLine,
           ...modeLine ? [modeLine] : [],
           ...combinedSwarmLines,
           `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
@@ -22299,7 +22437,7 @@ ${lines.join(`
           return {
             content: [{ type: "text", text: `Project not found: ${resolved}` }]
           };
-        scopeLabel = `Project ${proj.summary.projectName} (${proj.summary.projectPath})`, totalActiveMs = proj.summary.time.activeMs, totalEstimatedCostUsd = proj.summary.tokens.estimatedCostUsd, metrics = proj.pluginSkillMetrics, diagnostics = proj.diagnostics;
+        scopeLabel = isStandaloneConversationsProject(proj.summary.projectPath) ? `${proj.summary.projectName} (standalone chats)` : `Project ${proj.summary.projectName} (${proj.summary.projectPath})`, totalActiveMs = proj.summary.time.activeMs, totalEstimatedCostUsd = proj.summary.tokens.estimatedCostUsd, metrics = proj.pluginSkillMetrics, diagnostics = proj.diagnostics;
       } else {
         let dash = buildDashboardData(ctx.db);
         totalActiveMs = dash.totals.time.activeMs, totalEstimatedCostUsd = dash.totals.tokens.estimatedCostUsd, metrics = dash.pluginSkillMetrics;
