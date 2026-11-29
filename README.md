@@ -1,12 +1,18 @@
 # Flight Recorder (`flight-recorder`)
 
-**See which plugins, skills, MCP servers, tools, and models drive your tokens, prompt-cache carry, estimated USD, and active agent time in Google Antigravity — and pinpoint concrete bottlenecks across projects and chats.**
+**See which plugins, skills, MCP servers, tools, and models drive your tokens, prompt-cache carry, active agent time, and quota burn or estimated USD in Google Antigravity — and pinpoint concrete bottlenecks across projects and chats.**
 
-Flight Recorder is a **local-first Antigravity plugin with an interactive dashboard and chat tools** — all transcript parsing and SQLite indexing stay on your machine, with zero background network calls or telemetry. It works with the **Antigravity App (2.x)** (personal, corporate, and pay-as-you-go accounts), **Antigravity IDE**, and **Antigravity CLI (`agy`)** on **Windows, macOS, and Linux**.
+Flight Recorder is a **local-first Antigravity plugin with an interactive dashboard and chat tools** — all transcript parsing and SQLite indexing stay on your machine, with zero background network calls or telemetry. Choose **Pay-as-you-go / AI Credits** for estimated API-equivalent USD, or switch to a **Quota plan** (`Free`, `AI Pro`, `Ultra 5x`, `Ultra 20x`) to hide dollar guesses and measure **exact transcript-derived token shares** (`Window Share`, `Project Share`, `Context Share`) and **Fresh + Output** workload across **Antigravity 2.x (Hub)**, **Antigravity IDE**, and **Antigravity CLI (`agy`)** on **Windows, macOS, and Linux**.
 
-[Install](#installation--setup) · [Dashboard](#using-the-dashboard) · [Asking in Chat](#asking-in-chat) · [Pricing](#pricing--rate-sources) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting) · [Updating](#updating--uninstalling)
+[Install](#installation--setup) · [Dashboard](#using-the-dashboard) · [Quota vs PAYG](#2-quota-plans-vs-pay-as-you-go) · [Asking in Chat](#asking-in-chat) · [Pricing](#pricing--rate-sources) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting) · [Updating](#updating--uninstalling)
 
-![All Projects dashboard with annotated navigation, time-range filter, KPIs, and workspace table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/all-projects.png)
+![All Projects dashboard with annotated navigation, 5h quota window, KPIs, and workspace table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/all-projects.png)
+
+### What Flight Recorder Answers
+
+- **Which project or plugin burned my last 5-hour quota window or spend?** Compare rolling `5h` / `Today` / `7d` / `30d` windows, **Window Share**, **Fresh + Output** workload, or **Est. Cost** rolled up to each parent plugin and standalone skill.
+- **Why did tokens or latency spike in a chat?** Inspect turn-by-turn waterfalls separating model reasoning, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and `200k` / `256k` compaction thresholds.
+- **Which loaded skills or failing tools are wasting context?** Spot **Unused load** skills, duplicate **`N× read`** `SKILL.md` loads, and failing CLI/MCP calls with one-click **Troubleshoot With Agent** prompts.
 
 ---
 
@@ -82,52 +88,62 @@ Existing chats are backfilled automatically on the first scan, so you see your p
 Navigate with the breadcrumb at the top (**All Projects / *project* / *chat***). Two global controls are always available:
 
 - **Time range** — `5h` (matching Pro/Ultra's 5-hour quota refresh window), `Today`, `7d`, `30d`, or `All time`; every view, KPI, and leaderboard is filtered to the selected window, and `5h` / `Today` / `7d` / `30d` display period-over-period delta pills (`vs prior 5h`, `vs yesterday`, `vs prior 7d`, `vs prior 30d`).
-- **Top-right bar** — **`Last scan`** shows when the index last refreshed (automatically checks for changes every 30s while visible); **Rescan** re-indexes transcripts and hook events on demand; **Pricing** opens per-model USD rates; **Updates** checks GitHub for a newer version on demand (never runs automatically in the background).
+- **Top-right bar** — **`Last scan`** shows when the index last refreshed (auto-refreshes every 30s while visible); **Rescan** re-indexes transcripts and hook events on demand; **Pricing** (or **`Plan: <tier>`** when a quota plan is active) opens Billing Plan & Model Pricing settings; **Updates** checks GitHub for a newer release on demand (never automatically in the background).
 
-Every KPI card has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <200k`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
+Every KPI card has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <200k`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens / Active Time**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
 
 ### 1. All Projects (home)
 
-Shown in the overview screenshot at the top. KPIs: **Projects** (with subagent and **Swarm** counts), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (avg peak context, color-coded `% <200k` status pill, `200k` cliff / `256k` compaction hits, and resets), **Est. Cost**.
+Shown in the overview screenshot at the top. KPIs: **Projects** (with subagent and **Swarm** counts), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (avg peak context, color-coded `% <200k` status pill, `200k` cliff / `256k` compaction hits, and resets), and **Est. Cost** (or **Fresh + Output** on quota plans).
 
 | Tab | What you get |
 |---|---|
-| **Projects** | Every tracked workspace with tokens, active time, and cost. Filter and sort, then click a row to drill in. |
+| **Projects** | Every tracked workspace with tokens, active time, and **Est. Cost** (PAYG) or **Window Share** % + `fresh+out` workload (Quota plans). Filter and sort, then click a row to drill in. |
 | **Plugins & Models** | The global **parent-first plugin & skill leaderboard** and model mix across all projects. |
-| **Recent Chats** | Latest chats across all projects — click one to open its timeline. |
+| **Recent Chats** | Latest chats across all projects — click one to open its timeline, or click the jump icon to open it in Antigravity. |
 
-### 2. Plugins & Skills leaderboard
+### 2. Quota Plans vs. Pay-as-you-go
+
+Antigravity subscriptions (**Free**, **AI Pro**, **Ultra 5x**, **Ultra 20x**) bill a flat quota rather than per-token USD, and internal provider quota weights are not exposed to plugins. When you select a quota plan in **Pricing** (turning the topbar button into **`Plan: AI Pro`**, **`Plan: Ultra 5x`**, etc.), Flight Recorder hides dollar estimates and `Unpriced` warnings across the dashboard and replaces them with **100% exact metrics computed directly from `transcript.jsonl`**:
+
+- **Fresh + Output KPI & Delta:** tracks exact uncached new input + generated output tokens (excluding lightweight prompt cache reads) alongside `vs prior 5h` / `vs yesterday` / `vs prior 7d` deltas.
+- **Exact Token Shares (`Window Share`, `Project Share`, `Context Share`):** replaces per-row `$` amounts in Projects, Chats, Plugins/Skills drilldowns, and Tools with exact percentages (`row tokens ÷ scope total tokens`, with full numerator ÷ denominator breakdown on hover) and sorts rankings by **Fresh + Output**, **Context Tokens**, or **Active Time**.
+- **Switch back anytime:** your local per-model USD rates stay saved in SQLite if you later switch back to **Pay-as-you-go / AI Credits**.
+
+![Quota Plan mode dashboard showing Plan AI Pro topbar button, 5h rolling quota window, Fresh + Output KPI, and exact Window Share column](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/quota-plan-mode.png)
+
+### 3. Plugins & Skills leaderboard
 
 Available globally on the **Plugins & Models** tab as well as per-project and per-chat — this is where most optimization starts:
 
-- **Parent-first:** rows are top-level plugins or standalone skills (e.g. `Superpowers`, `Cloudflare`, `Gmail`), so you see what drives most of your spend and time *before* drilling into sub-skills, MCP tools, or CLIs. Click a row to expand its children.
-- **Filter & sort:** `All / Plugins / Skills` (with hover tooltips distinguishing parent-level plugins from standalone skills), sorted by **Spend & Time** or **Context Tokens** with a live one-liner explaining the active ranking.
-- **Waste badges:**
+- **Parent-first:** rows are top-level plugins or standalone skills (e.g. `Superpowers`, `Cloudflare`, `Chrome DevTools`), so you see what drives your quota burn, spend, and active time *before* drilling into sub-skills, MCP tools, or CLIs. Click a row to expand its children (including **Share** `%` in Quota mode or **Spend** in PAYG mode).
+- **Filter & sort:** `All / Plugins / Skills` (with hover tooltips distinguishing parent-level plugins from standalone skills), sorted by **Spend & Time** / **Context Tokens** (PAYG) or **Context Tokens** / **Active Time** (Quota plans), with a live one-liner explaining the active ranking.
+- **Waste & error badges:**
   - **Unused load** — a tool-backed `SKILL.md` sat in context, but the chat never called its CLI or MCP tools.
   - **N× read** — the same `SKILL.md` was read multiple times.
-  - Red **err** badges — click to open an inline error drawer with recorded samples, what it means, remediation steps, and **Troubleshoot With Agent**.
+  - Red **err** badges — click to open an inline error drawer with recorded samples, what it means, remediation steps, and **Troubleshoot With Agent** (or copy prompt outside Antigravity).
 
-![Plugins and Skills leaderboard with annotated model mix, waste badges, and expanded breakdown drawer](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/plugins-leaderboard.png)
+![Plugins and Skills leaderboard with active Gemini 4 and Claude 5.5 model mix, waste badges, and expanded Superpowers error trace](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/plugins-leaderboard.png)
 
-### 3. Project view
+### 4. Project view
 
-KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (with color-coded `% <200k` status pill), **Est. Cost**.
-
-| Tab | What you get |
-|---|---|
-| **Overview** | Model mix, recent chats (with inline model pills and expandable subagent / **Swarm** worker rows), and the project's top plugins & skills. |
-| **Usage** | Sub-tabs for **Plugins & Skills**, **Models** (toggle **Tokens**, **Steps**, or **Model Time** share, with auto-detected **Retired / Unavailable** tags), **Tools** (sort by **Context Impact** or **Wall Time**), and **Files** (`r` read · `e` edit · `c` create touches and `Context Carry`, click to open). |
-| **Chats** | Every chat, **Swarm** coordinator/worker run, and subagent in the project with inline model pills. |
-
-![Project view with annotated KPIs, model mix, and grouped chats with expanded subagents](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/project-view.png)
-
-### 4. Chat view
-
-KPIs: **Active Time**, **Turns & Wait**, **Tokens & Cache** (with color-coded cache-hit status pill), **Est. Cost**. Use **Reassign** to move a chat to a different project if it was attributed to the wrong workspace. For **Swarm** sessions, **Swarm Coordinator** / **Swarm Worker** badges, expandable worker chips with inline model pills, and a **Combined Swarm** vs. **Coordinator only** KPI toggle let you inspect team totals or coordinator overhead alone.
+KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (with color-coded `% <200k` status pill), **Est. Cost** (or **Fresh + Output** on quota plans).
 
 | Tab | What you get |
 |---|---|
-| **Timeline** | Turn-by-turn waterfall separating **active agent time** (model + parallel-merged tools + subagents) from **user wait / idle**, with cache-miss and subagent markers. |
+| **Overview** | Model mix, recent chats (with inline model pills, expandable subagent / **Swarm** worker rows, and **Est. Cost** or **Project Share** `%`), and the project's top plugins & skills. |
+| **Usage** | Sub-tabs for **Plugins & Skills**, **Models** (toggle **Tokens**, **Steps**, or **Model Time** share, plus **Est. Cost** or **Fresh + Output**, with auto-detected **Retired / Unavailable** tags), **Tools** (sort by **Context Impact** or **Wall Time**, with **Est. Cost** or **Context Share**), and **Files** (`r` read · `e` edit · `c` create touches and `Context Carry`, click to open). |
+| **Chats** | Every chat, **Swarm** coordinator/worker run, and subagent in the project with inline model pills and **Est. Cost** or **Project Share**. |
+
+![Project view with annotated KPIs, active Gemini 4 model mix, and grouped chats with Swarm badge and expanded subagents](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/project-view.png)
+
+### 5. Chat view
+
+KPIs: **Active Time**, **Turns & Wait**, **Tokens & Cache** (with color-coded cache-hit status pill), **Est. Cost** (or **Fresh + Output** on quota plans). Use **Reassign** to move a chat to a different project if it was attributed to the wrong workspace, or **Open chat** to jump back into that Antigravity thread. For **Swarm** sessions, **Swarm Coordinator** / **Swarm Worker** badges, expandable worker chips with inline model pills, and a **Combined Swarm** vs. **Coordinator only** KPI toggle let you inspect team totals or coordinator overhead alone.
+
+| Tab | What you get |
+|---|---|
+| **Timeline** | Turn-by-turn waterfall separating **active agent time** (model + parallel-merged tools + subagents) from **user wait / idle**, with cache-miss, parallel-batch (`2.5x parallel`), and subagent markers. |
 | **Tokens & Models** | Per-step context bars with **`200k` cliff** and **`256k` compaction** thresholds, cache-miss flags, a **Combined / Orchestrator only / Subagents only** (or **Workers only**) scope toggle, and per-model breakdown (**Tokens**, **Steps**, or **Model Time** share) with **orchestrator model-switch** detection. |
 | **Plugins & Tools** | The chat's plugin & skill leaderboard and per-tool metrics. |
 
@@ -185,6 +201,8 @@ On first run, automatically on upgrade (non-destructively, without touching user
 - **No guessed prices:** Any unlisted or internal model alias without a published API price stays **`Unpriced`** rather than being guessed.
 - **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `${PLUGIN_DATA}/tracker.sqlite`.
 
+![Billing Plan and Model Pricing modal showing 1-click billing plan selector, verified API rate sources, search and Show retired toggle, and editable rate table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/billing-pricing-modal.png)
+
 ---
 
 ## How It Works
@@ -225,7 +243,7 @@ See [SECURITY.md](./SECURITY.md) for the full audit table.
   4. Check **Settings → MCP Servers** to confirm `flight-recorder_recorder` is running, or toggle **Flight Recorder** off/on in **Customizations → Installed**.
 - **A recent chat is missing:** click **Rescan**, and check the time-range filter isn't hiding it.
 - **A chat is under the wrong project:** open the chat and use **Reassign**.
-- **Models show `Unpriced`:** click **Pricing** to add per-1M USD rates for those model families.
+- **Models show `Unpriced`:** if you are on a quota plan (**Free**, **AI Pro**, **Ultra 5x**, **Ultra 20x**), select your plan in **Pricing** to hide USD estimates and track exact token shares instead; if you are on **Pay-as-you-go / AI Credits**, click **Pricing** (or the unpriced badge) to add per-1M USD rates for those model families.
 
 ---
 
