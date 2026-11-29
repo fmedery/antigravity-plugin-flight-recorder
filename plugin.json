@@ -1,7 +1,7 @@
 {
   "name": "flight-recorder",
   "displayName": "Flight Recorder",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Track and diagnose which plugins, skills, MCP tools, and models drive your tokens, spend, cache hits, and active time across projects and chats.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
