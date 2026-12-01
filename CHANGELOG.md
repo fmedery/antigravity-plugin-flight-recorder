@@ -10,6 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- **telemetry:** Read-only local Antigravity SQLite & protobuf telemetry enrichment (`conversation_summaries.db` and `conversations/<id>.db` via Node's built-in `node:sqlite`, zero external dependencies) with clean `.db`-only fallback for conversations without transcripts.
+- **analytics:** Calibrated per-chat context ceilings (using reported `ctxLimit`, CLI `AGY_CLI_AUTO_COMPACT_OVERRIDE`, `512k` for Gemini 4, or `256k` fallback), `% <80%` Context Health, sustained true compaction detection (`-Xk`) vs. prefix/cache evictions, consistent live `Peak` context across all views, and full-pipeline `thinkingTokens` vs. `responseTokens` (`Think %`) tracking while keeping billed cost/cache/Fresh+Output calculations pure.
+- **ui:** Calibrated ceiling & `80%` dashed lines with headroom and `-Xk` compaction markers in **Tokens & Models**, conditional `Think %` column in **Model Breakdown**, quiet `Running` / `Killed` status pills, and a separate **Outside of Projects** section on All Projects (excluding virtual `Conversations` / `Unassigned` buckets from `Projects` count).
+- **mcp:** Report calibrated context ceilings, headroom, true compactions (`-Xk`), thinking token breakdowns & citations, and live run status across `get_chat_analysis`, `explain_bottlenecks`, and `get_project_summary`.
+
+### Documentation
+
+- Updated `README.md` for calibrated ceilings, thinking share, `Outside of Projects`, and read-only SQLite telemetry, and refreshed 4 annotated screenshots in `docs/screenshots/`.
+
 ## [0.8.4] - 2026-11-29
 
 ### Fixed
@@ -155,7 +168,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.4...v0.9.0
 [0.8.4]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.1...v0.8.2
