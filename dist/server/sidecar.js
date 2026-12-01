@@ -6542,7 +6542,7 @@ function buildDashboardData(db, options) {
     },
     periodComparison,
     totals: {
-      projectCount: projects.length,
+      projectCount: projects.filter((p) => !isVirtualProjectPath(p.projectPath)).length,
       chatCount: totalChatCount,
       subagentCount: totalSubagentCount,
       swarmCount: totalSwarmCount,

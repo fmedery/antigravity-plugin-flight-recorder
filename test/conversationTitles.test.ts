@@ -963,6 +963,13 @@ test("runScan and rescanAll separate standalone Conversations, link sibling proj
     assert.equal(db.getConversationRecord(orphanId)?.projectPath, "Unassigned");
     assert.equal(db.getConversationRecord(orphanId)?.projectSource, "unassigned");
 
+    // totals.projectCount counts only real workspace projects (excluding Conversations and Unassigned),
+    // while totals.chatCount includes all top-level chats across all buckets.
+    const dashAfterSync = buildDashboardData(db);
+    assert.equal(dashAfterSync.projects.length, 3);
+    assert.equal(dashAfterSync.totals.projectCount, 1);
+    assert.equal(dashAfterSync.totals.chatCount, 6);
+
     // Manual override must NOT be overwritten by subsequent sidebar reconciliation
     await appService.assignProject({
       conversationId: standaloneId,
@@ -1157,13 +1164,21 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
       hasLiveHooks: false
     };
 
+    const realProjectSummary = {
+      ...convProjectSummary,
+      projectPath: "/Users/dev/musiclab",
+      projectName: "musiclab"
+    };
+
+    // Pass Unassigned BEFORE Conversations to verify fixed ordering (Conversations first)
+    // and verify separation into "All Tracked Projects" vs "Outside of Projects".
     const allHtml = renderToStaticMarkup(
       React.createElement(ui.AllProjectsView, {
         dashboard: {
           generatedAtMs: 1_795_000_100_000,
           totals: {
-            projectCount: 2,
-            chatCount: 4,
+            projectCount: 1,
+            chatCount: 6,
             subagentCount: 2,
             swarmCount: 0,
             tokens: baseTokens,
@@ -1171,7 +1186,11 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
             modelBreakdown: [],
             contextHealth: baseCtx
           },
-          projects: [convProjectSummary, unassignedProjectSummary],
+          projects: [
+            unassignedProjectSummary,
+            realProjectSummary,
+            convProjectSummary
+          ],
           recentChats: [standaloneChat],
           pluginSkillMetrics: [],
           pricingRules: [],
@@ -1185,9 +1204,91 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
         onOpenSettings: noop
       })
     );
+    assert.match(allHtml, />Projects \(1\)</);
+    assert.match(allHtml, /All Tracked Projects/);
+    assert.match(allHtml, /Outside of Projects/);
     assert.match(allHtml, /Standalone/);
     assert.match(allHtml, /Outside of project \(standalone chats\)/);
     assert.match(allHtml, /No workspace path detected/);
+    assert.match(allHtml, /role="region"/);
+    assert.match(allHtml, /tabindex="0"/);
+
+    // Ordering check: real repo is inside "All Tracked Projects", while "Conversations"
+    // and "Unassigned" appear AFTER "Outside of Projects" with Conversations first.
+    const outsideIdx = allHtml.indexOf("Outside of Projects");
+    const repoIdx = allHtml.indexOf("/Users/dev/musiclab");
+    const convIdx = allHtml.indexOf("Outside of project (standalone chats)");
+    const unassignedIdx = allHtml.indexOf("No workspace path detected");
+    assert.ok(repoIdx > 0 && repoIdx < outsideIdx, "Real project must be in primary panel");
+    assert.ok(convIdx > outsideIdx, "Conversations must be in Outside of Projects panel");
+    assert.ok(unassignedIdx > convIdx, "Conversations must appear before Unassigned");
+
+    // When only real workspace projects exist, "Outside of Projects" panel is hidden
+    const reposOnlyHtml = renderToStaticMarkup(
+      React.createElement(ui.AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_100_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 2,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: baseTokens,
+            time: baseTime,
+            modelBreakdown: [],
+            contextHealth: baseCtx
+          },
+          projects: [realProjectSummary],
+          recentChats: [],
+          pluginSkillMetrics: [],
+          pricingRules: [],
+          billingPlan: "payg",
+          unpricedModels: [],
+          modelSignals: {},
+          latestGlobalActivityMs: 1_795_000_100_000
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.equal(reposOnlyHtml.includes("Outside of Projects"), false);
+
+    // When 0 workspace projects exist in range but standalone conversations exist,
+    // both a clean workspace empty state and the Outside of Projects panel render.
+    const standaloneOnlyHtml = renderToStaticMarkup(
+      React.createElement(ui.AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_100_000,
+          totals: {
+            projectCount: 0,
+            chatCount: 2,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: baseTokens,
+            time: baseTime,
+            modelBreakdown: [],
+            contextHealth: baseCtx
+          },
+          projects: [convProjectSummary],
+          recentChats: [standaloneChat],
+          pluginSkillMetrics: [],
+          pricingRules: [],
+          billingPlan: "payg",
+          unpricedModels: [],
+          modelSignals: {},
+          latestGlobalActivityMs: 1_795_000_100_000
+        },
+        timeRange: "5h",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(standaloneOnlyHtml, />Projects \(0\)</);
+    assert.match(standaloneOnlyHtml, /No workspace projects active in/);
+    assert.match(standaloneOnlyHtml, /Outside of Projects/);
+    assert.match(standaloneOnlyHtml, /Outside of project \(standalone chats\)/);
 
     const detailHtml = renderToStaticMarkup(
       React.createElement(ui.ProjectDetailView, {

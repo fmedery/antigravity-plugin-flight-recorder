@@ -8,6 +8,7 @@ import {
 import { pathBaseName } from "../shared/paths.js";
 import {
   CONVERSATIONS_PROJECT_PATH,
+  isVirtualProjectPath,
   UNASSIGNED_PROJECT_PATH
 } from "../shared/projects.js";
 import {
@@ -2667,7 +2668,8 @@ export function buildDashboardData(
     },
     periodComparison,
     totals: {
-      projectCount: projects.length,
+      projectCount: projects.filter((p) => !isVirtualProjectPath(p.projectPath))
+        .length,
       chatCount: totalChatCount,
       subagentCount: totalSubagentCount,
       swarmCount: totalSwarmCount,

@@ -8,6 +8,7 @@ import {
 } from "../../shared/pricing";
 import {
   isStandaloneConversationsProject,
+  isVirtualProjectPath,
   projectScopeLabel,
   projectSubtitle
 } from "../../shared/projects";
@@ -332,22 +333,40 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
 
   const rawTabId = useId();
   const tabIdPrefix = `home-tab-${rawTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const projectsTitleId = `${tabIdPrefix}-projects-title`;
+  const outsideTitleId = `${tabIdPrefix}-outside-title`;
+
+  const workspaceProjects = useMemo(
+    () => dashboard.projects.filter((p) => !isVirtualProjectPath(p.projectPath)),
+    [dashboard.projects]
+  );
+
+  const nonProjectBuckets = useMemo(() => {
+    const buckets = dashboard.projects.filter((p) =>
+      isVirtualProjectPath(p.projectPath)
+    );
+    return [...buckets].sort((a, b) => {
+      const aStandalone = isStandaloneConversationsProject(a.projectPath) ? 0 : 1;
+      const bStandalone = isStandaloneConversationsProject(b.projectPath) ? 0 : 1;
+      return aStandalone - bStandalone || a.projectName.localeCompare(b.projectName);
+    });
+  }, [dashboard.projects]);
+
+  const matchesProjectQuery = (p: ProjectSummary, q: string): boolean =>
+    p.projectName.toLowerCase().includes(q) ||
+    p.projectPath.toLowerCase().includes(q) ||
+    projectSubtitle(p.projectPath).toLowerCase().includes(q) ||
+    p.models.some((m) => m.toLowerCase().includes(q)) ||
+    p.topPluginsSkills.some((s) => s.toLowerCase().includes(q)) ||
+    p.topSkills.some((s) => s.toLowerCase().includes(q)) ||
+    p.topTools.some((t) => t.toLowerCase().includes(q)) ||
+    ((p.swarmCount ?? 0) > 0 && q.length >= 2 && "swarm".includes(q));
 
   const filteredProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = q
-      ? dashboard.projects.filter(
-          (p) =>
-            p.projectName.toLowerCase().includes(q) ||
-            p.projectPath.toLowerCase().includes(q) ||
-            projectSubtitle(p.projectPath).toLowerCase().includes(q) ||
-            p.models.some((m) => m.toLowerCase().includes(q)) ||
-            p.topPluginsSkills.some((s) => s.toLowerCase().includes(q)) ||
-            p.topSkills.some((s) => s.toLowerCase().includes(q)) ||
-            p.topTools.some((t) => t.toLowerCase().includes(q)) ||
-            ((p.swarmCount ?? 0) > 0 && q.length >= 2 && "swarm".includes(q))
-        )
-      : dashboard.projects;
+      ? workspaceProjects.filter((p) => matchesProjectQuery(p, q))
+      : workspaceProjects;
 
     return [...list].sort((a, b) => {
       if (sortBy === "cost") {
@@ -372,9 +391,18 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
       if (sortBy === "chats") return b.chatCount - a.chatCount;
       return b.lastActivityMs - a.lastActivityMs;
     });
-  }, [dashboard.projects, query, sortBy, quotaMode]);
+  }, [workspaceProjects, query, sortBy, quotaMode]);
+
+  const filteredNonProjects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return q
+      ? nonProjectBuckets.filter((p) => matchesProjectQuery(p, q))
+      : nonProjectBuckets;
+  }, [nonProjectBuckets, query]);
 
   const tot = dashboard.totals;
+  const displayProjectCount =
+    dashboard.projects.length > 0 ? workspaceProjects.length : tot.projectCount;
   const grandTokens =
     tot.tokens.inputTokens + tot.tokens.cacheReadTokens + tot.tokens.outputTokens;
   const windowFreshOutput = tot.tokens.inputTokens + tot.tokens.outputTokens;
@@ -392,10 +420,107 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   });
 
   const homeTabs: Array<TabItem<HomeTab>> = [
-    { key: "projects", label: `Projects (${dashboard.projects.length})` },
+    { key: "projects", label: `Projects (${workspaceProjects.length})` },
     { key: "plugins", label: "Plugins & Models" },
     { key: "chats", label: `Recent Chats (${dashboard.recentChats.length})` }
   ];
+
+  const renderProjectRow = (p: ProjectSummary) => {
+    const pTokens =
+      p.tokens.inputTokens +
+      p.tokens.cacheReadTokens +
+      p.tokens.outputTokens;
+    const pFreshOutput = p.tokens.inputTokens + p.tokens.outputTokens;
+    const pSharePct = formatTokenSharePct(pTokens, grandTokens);
+
+    return (
+      <tr
+        key={p.projectPath}
+        className="clickable"
+        onClick={() => onSelectProject(p.projectPath)}
+      >
+        <td>
+          <div
+            style={{
+              fontWeight: 600,
+              display: "flex",
+              alignItems: "center",
+              gap: 6
+            }}
+          >
+            <span>{p.projectName}</span>
+            {isStandaloneConversationsProject(p.projectPath) && (
+              <span className="badge badge-info">Standalone</span>
+            )}
+          </div>
+          <div
+            className="cell-sub truncate"
+            style={{ maxWidth: 340 }}
+            title={projectSubtitle(p.projectPath)}
+          >
+            {projectSubtitle(p.projectPath)}
+          </div>
+        </td>
+        <td className="text-right tabular">
+          <div className="metric-primary">{p.chatCount}</div>
+          {(p.subagentCount > 0 || (p.swarmCount ?? 0) > 0) && (
+            <div className="cell-sub">
+              {p.subagentCount > 0 ? `+${p.subagentCount} sub` : ""}
+              {p.subagentCount > 0 && (p.swarmCount ?? 0) > 0 ? " · " : ""}
+              {(p.swarmCount ?? 0) > 0
+                ? `${p.swarmCount} swarm${p.swarmCount === 1 ? "" : "s"}`
+                : ""}
+            </div>
+          )}
+        </td>
+        <td className="text-right tabular">
+          {p.tokens.hasTokenTelemetry ? (
+            <>
+              <div className="metric-primary">{fmtK(pTokens)}</div>
+              <div className="cell-sub metric-cache">
+                {fmtPct(p.tokens.cacheHitRatio)} cache
+              </div>
+            </>
+          ) : (
+            <span className="cell-muted">N/A (legacy)</span>
+          )}
+        </td>
+        <td className="text-right tabular">
+          <div className="metric-primary">
+            {fmtDuration(p.time.activeMs)}
+          </div>
+        </td>
+        {quotaMode ? (
+          <td
+            className="text-right tabular"
+            title={
+              p.tokens.hasTokenTelemetry && grandTokens > 0
+                ? `${pSharePct} of window tokens (${fmtK(pTokens)} / ${fmtK(grandTokens)}) · ${fmtK(p.tokens.inputTokens)} in + ${fmtK(p.tokens.outputTokens)} out`
+                : "No token telemetry in window"
+            }
+          >
+            {p.tokens.hasTokenTelemetry && grandTokens > 0 ? (
+              <div className="cost-cell">
+                <div className="cost-amount">{pSharePct}</div>
+                <div className="cell-sub">
+                  {fmtK(pFreshOutput)} fresh+out
+                </div>
+              </div>
+            ) : (
+              <span className="cost-unpriced">—</span>
+            )}
+          </td>
+        ) : (
+          <td className="text-right tabular">
+            <CostCell
+              estimatedCostUsd={p.tokens.estimatedCostUsd}
+              unpricedModels={p.tokens.unpricedModels}
+            />
+          </td>
+        )}
+      </tr>
+    );
+  };
 
   return (
     <div>
@@ -417,7 +542,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
             <span>Projects</span>
             <KpiHelpTip helpKey="projects" />
           </div>
-          <div className="kpi-value">{tot.projectCount}</div>
+          <div className="kpi-value">{displayProjectCount}</div>
           <div className="kpi-sub">
             <span>
               {tot.chatCount} chats (+{tot.subagentCount} sub
@@ -579,181 +704,141 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
 
       <div role="tabpanel" aria-labelledby={`${tabIdPrefix}-${tab}`}>
         {tab === "projects" && (
-          <div className="panel">
-            <div className="panel-header">
-              <span className="panel-title">All Tracked Projects</span>
-              <div className="panel-controls">
-                <input
-                  type="text"
-                  className="input-field input-field-sm"
-                  placeholder="Filter projects, models, skills..."
-                  aria-label="Filter projects"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                />
-                <select
-                  className="input-field input-field-sm"
-                  aria-label="Sort projects"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as ProjectSort)}
-                >
-                  <option value="lastActivityMs">Sort: Recent</option>
-                  <option value="cost">
-                    {quotaMode ? "Sort: Fresh + Output" : "Sort: Cost"}
-                  </option>
-                  <option value="tokens">Sort: Tokens</option>
-                  <option value="activeMs">Sort: Active Time</option>
-                  <option value="chats">Sort: Chats</option>
-                </select>
+          <>
+            <div className="panel">
+              <div className="panel-header">
+                <span id={projectsTitleId} className="panel-title">
+                  All Tracked Projects
+                </span>
+                <div className="panel-controls">
+                  <input
+                    type="text"
+                    className="input-field input-field-sm"
+                    placeholder="Filter projects, models, skills..."
+                    aria-label="Filter projects"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                  />
+                  <select
+                    className="input-field input-field-sm"
+                    aria-label="Sort projects"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as ProjectSort)}
+                  >
+                    <option value="lastActivityMs">Sort: Recent</option>
+                    <option value="cost">
+                      {quotaMode ? "Sort: Fresh + Output" : "Sort: Cost"}
+                    </option>
+                    <option value="tokens">Sort: Tokens</option>
+                    <option value="activeMs">Sort: Active Time</option>
+                    <option value="chats">Sort: Chats</option>
+                  </select>
+                </div>
+              </div>
+
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-labelledby={projectsTitleId}
+              >
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Project</th>
+                      <th scope="col" className="text-right">Chats</th>
+                      <th scope="col" className="text-right">Tokens &amp; Cache</th>
+                      <th scope="col" className="text-right">Active Time</th>
+                      <th
+                        scope="col"
+                        className="text-right"
+                        title={
+                          quotaMode
+                            ? "Exact share of total tokens in this time window (project tokens ÷ window total tokens)"
+                            : undefined
+                        }
+                      >
+                        {quotaMode ? "Window Share" : "Est. Cost"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredProjects.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} style={{ color: "var(--txt-tertiary)", padding: 14 }}>
+                          {workspaceProjects.length === 0 && timeRange !== "all" ? (
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <span>
+                                No workspace projects active in {activeRangeLabel.toLowerCase()}.
+                              </span>
+                              {onTimeRangeChange && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => onTimeRangeChange("all")}
+                                >
+                                  Show all time
+                                </button>
+                              )}
+                            </span>
+                          ) : workspaceProjects.length === 0 ? (
+                            "No workspace projects found."
+                          ) : (
+                            "No matching projects found."
+                          )}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredProjects.map(renderProjectRow)
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Project</th>
-                    <th scope="col" className="text-right">Chats</th>
-                    <th scope="col" className="text-right">Tokens &amp; Cache</th>
-                    <th scope="col" className="text-right">Active Time</th>
-                    <th
-                      scope="col"
-                      className="text-right"
-                      title={
-                        quotaMode
-                          ? "Exact share of total tokens in this time window (project tokens ÷ window total tokens)"
-                          : undefined
-                      }
-                    >
-                      {quotaMode ? "Window Share" : "Est. Cost"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredProjects.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} style={{ color: "var(--txt-tertiary)", padding: 14 }}>
-                        {dashboard.projects.length === 0 && timeRange !== "all" ? (
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                            <span>No projects active in {activeRangeLabel.toLowerCase()}.</span>
-                            {onTimeRangeChange && (
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                onClick={() => onTimeRangeChange("all")}
-                              >
-                                Show all time
-                              </button>
-                            )}
-                          </span>
-                        ) : (
-                          "No matching projects found."
-                        )}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredProjects.map((p: ProjectSummary) => {
-                      const pTokens =
-                        p.tokens.inputTokens +
-                        p.tokens.cacheReadTokens +
-                        p.tokens.outputTokens;
-                      const pFreshOutput =
-                        p.tokens.inputTokens + p.tokens.outputTokens;
-                      const pSharePct = formatTokenSharePct(pTokens, grandTokens);
+            {filteredNonProjects.length > 0 && (
+              <div className="panel" style={{ marginTop: 14 }}>
+                <div className="panel-header">
+                  <span id={outsideTitleId} className="panel-title">
+                    Outside of Projects
+                  </span>
+                  <span className="cell-sub tabular">
+                    {filteredNonProjects.reduce((sum, b) => sum + b.chatCount, 0)} chats
+                  </span>
+                </div>
 
-                      return (
-                        <tr
-                          key={p.projectPath}
-                          className="clickable"
-                          onClick={() => onSelectProject(p.projectPath)}
+                <div
+                  className="table-wrap"
+                  tabIndex={0}
+                  role="region"
+                  aria-labelledby={outsideTitleId}
+                >
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Scope</th>
+                        <th scope="col" className="text-right">Chats</th>
+                        <th scope="col" className="text-right">Tokens &amp; Cache</th>
+                        <th scope="col" className="text-right">Active Time</th>
+                        <th
+                          scope="col"
+                          className="text-right"
+                          title={
+                            quotaMode
+                              ? "Exact share of total tokens in this time window (scope tokens ÷ window total tokens)"
+                              : undefined
+                          }
                         >
-                          <td>
-                            <div
-                              style={{
-                                fontWeight: 600,
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 6
-                              }}
-                            >
-                              <span>{p.projectName}</span>
-                              {isStandaloneConversationsProject(p.projectPath) && (
-                                <span className="badge badge-info">Standalone</span>
-                              )}
-                            </div>
-                            <div
-                              className="cell-sub truncate"
-                              style={{ maxWidth: 340 }}
-                              title={projectSubtitle(p.projectPath)}
-                            >
-                              {projectSubtitle(p.projectPath)}
-                            </div>
-                          </td>
-                          <td className="text-right tabular">
-                            <div className="metric-primary">{p.chatCount}</div>
-                            {(p.subagentCount > 0 || (p.swarmCount ?? 0) > 0) && (
-                              <div className="cell-sub">
-                                {p.subagentCount > 0 ? `+${p.subagentCount} sub` : ""}
-                                {p.subagentCount > 0 && (p.swarmCount ?? 0) > 0 ? " · " : ""}
-                                {(p.swarmCount ?? 0) > 0
-                                  ? `${p.swarmCount} swarm${p.swarmCount === 1 ? "" : "s"}`
-                                  : ""}
-                              </div>
-                            )}
-                          </td>
-                          <td className="text-right tabular">
-                            {p.tokens.hasTokenTelemetry ? (
-                              <>
-                                <div className="metric-primary">{fmtK(pTokens)}</div>
-                                <div className="cell-sub metric-cache">
-                                  {fmtPct(p.tokens.cacheHitRatio)} cache
-                                </div>
-                              </>
-                            ) : (
-                              <span className="cell-muted">N/A (legacy)</span>
-                            )}
-                          </td>
-                          <td className="text-right tabular">
-                            <div className="metric-primary">
-                              {fmtDuration(p.time.activeMs)}
-                            </div>
-                          </td>
-                          {quotaMode ? (
-                            <td
-                              className="text-right tabular"
-                              title={
-                                p.tokens.hasTokenTelemetry && grandTokens > 0
-                                  ? `${pSharePct} of window tokens (${fmtK(pTokens)} / ${fmtK(grandTokens)}) · ${fmtK(p.tokens.inputTokens)} in + ${fmtK(p.tokens.outputTokens)} out`
-                                  : "No token telemetry in window"
-                              }
-                            >
-                              {p.tokens.hasTokenTelemetry && grandTokens > 0 ? (
-                                <div className="cost-cell">
-                                  <div className="cost-amount">{pSharePct}</div>
-                                  <div className="cell-sub">
-                                    {fmtK(pFreshOutput)} fresh+out
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="cost-unpriced">—</span>
-                              )}
-                            </td>
-                          ) : (
-                            <td className="text-right tabular">
-                              <CostCell
-                                estimatedCostUsd={p.tokens.estimatedCostUsd}
-                                unpricedModels={p.tokens.unpricedModels}
-                              />
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
+                          {quotaMode ? "Window Share" : "Est. Cost"}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>{filteredNonProjects.map(renderProjectRow)}</tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
         )}
 
         {tab === "plugins" && (
