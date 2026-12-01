@@ -255,6 +255,16 @@ test("readConversationGenMetadata decodes steps, model normalization fallback, a
       locker.exec("ROLLBACK");
       locker.close();
     }
+
+    // Non-finite idx value falls back cleanly to 0 instead of NaN
+    const nonFiniteDbPath = path.join(dir, "non-finite-idx.db");
+    const nfDb = new DatabaseSync(nonFiniteDbPath);
+    nfDb.exec("CREATE TABLE gen_metadata (idx TEXT, data BLOB)");
+    nfDb.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run("not-a-number", step1);
+    nfDb.close();
+    const nfSteps = readConversationGenMetadata(nonFiniteDbPath);
+    assert.equal(nfSteps.length, 1);
+    assert.equal(nfSteps[0].idx, 0);
   });
 });
 

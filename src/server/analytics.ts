@@ -164,17 +164,19 @@ export function alignGenMetadataToSteps(
 
   const sortedGen = [...genMetadata].sort((a, b) => a.idx - b.idx);
   let nextUnmatched = 0;
+  let drift = 0;
 
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     const stepContext = step.inputTokens + step.cacheReadTokens;
+    const expectedJ = i + drift;
     const candidateIndices: number[] = [];
     const seen = new Set<number>();
     const addCandidate = (j: number) => {
       if (
         j >= nextUnmatched &&
         j < sortedGen.length &&
-        Math.abs(j - i) <= 2 &&
+        Math.abs(j - expectedJ) <= 2 &&
         !seen.has(j)
       ) {
         seen.add(j);
@@ -182,12 +184,12 @@ export function alignGenMetadataToSteps(
       }
     };
 
-    addCandidate(i);
+    addCandidate(expectedJ);
     for (let offset = 0; offset <= 2; offset++) {
       addCandidate(nextUnmatched + offset);
     }
     for (const offset of [-1, 1, -2, 2]) {
-      addCandidate(i + offset);
+      addCandidate(expectedJ + offset);
     }
 
     for (const j of candidateIndices) {
@@ -199,6 +201,7 @@ export function alignGenMetadataToSteps(
       ) {
         aligned.set(i, g);
         nextUnmatched = j + 1;
+        drift = j - i;
         break;
       }
     }
@@ -217,7 +220,7 @@ export function detectTrueCompactions(
   return effectiveContexts.map((curr, i) => {
     if (i === 0) return { isCompaction: false, compactedTokens: 0 };
     const prev = effectiveContexts[i - 1];
-    if (prev <= 0 || curr >= prev - 10_000) {
+    if (curr <= 0 || prev <= 0 || curr >= prev - 10_000) {
       return { isCompaction: false, compactedTokens: 0 };
     }
     const reboundThreshold = prev * 0.85;

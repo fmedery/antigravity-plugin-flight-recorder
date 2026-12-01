@@ -456,9 +456,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const ctxSummary = fmtContextHealth(s.contextHealth);
       const cmpSummary = fmtPeriodComparison(detail.periodComparison);
       const projSwarmCount = s.swarmCount ?? 0;
-      const projThinkingPart = s.tokens.hasThinkingTelemetry
-        ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
-        : "";
+      const projThinkingPart =
+        s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0
+          ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
+          : "";
       const projectHeading = isStandaloneConversationsProject(s.projectPath)
         ? `# ${s.projectName} (outside of project)`
         : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
@@ -619,7 +620,11 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           : null;
       const lastStep = detail.plannerSteps[detail.plannerSteps.length - 1];
       const currentCtx = lastStep
-        ? (lastStep.liveContextTokens ?? lastStep.totalContextTokens)
+        ? lastStep.liveContextTokens !== null &&
+          lastStep.liveContextTokens !== undefined &&
+          lastStep.liveContextTokens > 0
+          ? lastStep.liveContextTokens
+          : lastStep.totalContextTokens
         : s.tokens.peakContextTokens;
       const ceiling =
         s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null;
@@ -635,9 +640,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         ceiling && ceiling > 0
           ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill`
           : "";
-      const chatThinkingPart = s.tokens.hasThinkingTelemetry
-        ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
-        : "";
+      const chatThinkingPart =
+        s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0
+          ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
+          : "";
       const textParts = [
         `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
         scopeLine,

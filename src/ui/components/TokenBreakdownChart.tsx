@@ -131,7 +131,17 @@ export function computeTokenChartLayout(
     contextLimitOverride
   );
   const warningTokens = Math.round(ceilingTokens * 0.8);
-  const peakContext = Math.max(0, ...plannerSteps.map(effectiveStepContext));
+  const hasAnyLiveContext = plannerSteps.some(
+    (s) => (s.liveContextTokens ?? 0) > 0
+  );
+  const peakContext = hasAnyLiveContext
+    ? Math.max(
+        0,
+        ...plannerSteps.map((s) =>
+          (s.liveContextTokens ?? 0) > 0 ? s.liveContextTokens! : 0
+        )
+      )
+    : Math.max(0, ...plannerSteps.map((s) => s.totalContextTokens));
   const lastStep = plannerSteps[plannerSteps.length - 1];
   const latestEffectiveCtx = lastStep ? effectiveStepContext(lastStep) : 0;
   const latestHeadroom =
@@ -254,7 +264,9 @@ export const TokenBreakdownChart: React.FC<Props> = ({
   onJumpToStep
 }) => {
   const [selectedIdx, setSelectedIdx] = useState<number>(() => {
-    const missIdx = plannerSteps.findIndex((s) => s.isCompaction || s.isCacheMiss);
+    const compIdx = plannerSteps.findIndex((s) => s.isCompaction);
+    const missIdx =
+      compIdx >= 0 ? compIdx : plannerSteps.findIndex((s) => s.isCacheMiss);
     return missIdx >= 0 ? missIdx : Math.max(0, plannerSteps.length - 1);
   });
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);

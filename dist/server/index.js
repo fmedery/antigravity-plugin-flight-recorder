@@ -12660,7 +12660,7 @@ function readConversationGenMetadata(dbPath) {
       return [];
     let rows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").all(), steps = [];
     for (let row of rows) {
-      let idx = typeof row.idx == "number" && Number.isFinite(row.idx) ? row.idx : Number(row.idx ?? 0), data = row.data instanceof Uint8Array ? row.data : null, root = data ? parseProto(data) : [], meta = findFirstMessage(root, 1) ?? root, modelSlug = findFirstString(meta, 19), modelLabel = findFirstString(meta, 21), resolvedModel = (modelLabel ? normalizeModelSelectionLabel(modelLabel) : null) ?? modelSlug, usage = findFirstMessage(meta, 4), nonCachedTokens = (usage ? findFirstVarintNumber(usage, 2) : null) ?? 0, cachedTokens = (usage ? findFirstVarintNumber(usage, 5) : null) ?? 0, outputTokens = (usage ? findFirstVarintNumber(usage, 3) : null) ?? 0, thinkingTokens = usage ? findFirstVarintNumber(usage, 9) : null, responseTokens = usage ? findFirstVarintNumber(usage, 10) : null, tag9 = findFirstMessage(meta, 9), ctxInfo = tag9 ? findFirstMessage(tag9, 10) : null, liveContextTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 1) : null, contextLimitTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 4) : null, durationMsg = findFirstMessage(meta, 12), durationSecs = (durationMsg ? findFirstVarintNumber(durationMsg, 1) : null) ?? 0, durationNanos = (durationMsg ? findFirstVarintNumber(durationMsg, 2) : null) ?? 0, modelDurationMs = Math.max(
+      let parsedIdx = Number(row.idx ?? 0), idx = Number.isFinite(parsedIdx) ? parsedIdx : 0, data = row.data instanceof Uint8Array ? row.data : null, root = data ? parseProto(data) : [], meta = findFirstMessage(root, 1) ?? root, modelSlug = findFirstString(meta, 19), modelLabel = findFirstString(meta, 21), resolvedModel = (modelLabel ? normalizeModelSelectionLabel(modelLabel) : null) ?? modelSlug, usage = findFirstMessage(meta, 4), nonCachedTokens = (usage ? findFirstVarintNumber(usage, 2) : null) ?? 0, cachedTokens = (usage ? findFirstVarintNumber(usage, 5) : null) ?? 0, outputTokens = (usage ? findFirstVarintNumber(usage, 3) : null) ?? 0, thinkingTokens = usage ? findFirstVarintNumber(usage, 9) : null, responseTokens = usage ? findFirstVarintNumber(usage, 10) : null, tag9 = findFirstMessage(meta, 9), ctxInfo = tag9 ? findFirstMessage(tag9, 10) : null, liveContextTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 1) : null, contextLimitTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 4) : null, durationMsg = findFirstMessage(meta, 12), durationSecs = (durationMsg ? findFirstVarintNumber(durationMsg, 1) : null) ?? 0, durationNanos = (durationMsg ? findFirstVarintNumber(durationMsg, 2) : null) ?? 0, modelDurationMs = Math.max(
         0,
         Math.round(durationSecs * 1e3 + durationNanos / 1e6)
       );
@@ -13925,20 +13925,20 @@ function tokensWithinTolerance(a, b) {
 function alignGenMetadataToSteps(steps, genMetadata) {
   let aligned = /* @__PURE__ */ new Map();
   if (steps.length === 0 || genMetadata.length === 0) return aligned;
-  let sortedGen = [...genMetadata].sort((a, b) => a.idx - b.idx), nextUnmatched = 0;
+  let sortedGen = [...genMetadata].sort((a, b) => a.idx - b.idx), nextUnmatched = 0, drift = 0;
   for (let i = 0; i < steps.length; i++) {
-    let step = steps[i], stepContext = step.inputTokens + step.cacheReadTokens, candidateIndices = [], seen = /* @__PURE__ */ new Set(), addCandidate = (j) => {
-      j >= nextUnmatched && j < sortedGen.length && Math.abs(j - i) <= 2 && !seen.has(j) && (seen.add(j), candidateIndices.push(j));
+    let step = steps[i], stepContext = step.inputTokens + step.cacheReadTokens, expectedJ = i + drift, candidateIndices = [], seen = /* @__PURE__ */ new Set(), addCandidate = (j) => {
+      j >= nextUnmatched && j < sortedGen.length && Math.abs(j - expectedJ) <= 2 && !seen.has(j) && (seen.add(j), candidateIndices.push(j));
     };
-    addCandidate(i);
+    addCandidate(expectedJ);
     for (let offset = 0; offset <= 2; offset++)
       addCandidate(nextUnmatched + offset);
     for (let offset of [-1, 1, -2, 2])
-      addCandidate(i + offset);
+      addCandidate(expectedJ + offset);
     for (let j of candidateIndices) {
       let g = sortedGen[j], genContext = g.nonCachedTokens + g.cachedTokens;
       if (tokensWithinTolerance(stepContext, genContext) && tokensWithinTolerance(step.outputTokens, g.outputTokens)) {
-        aligned.set(i, g), nextUnmatched = j + 1;
+        aligned.set(i, g), nextUnmatched = j + 1, drift = j - i;
         break;
       }
     }
@@ -13949,7 +13949,7 @@ function detectTrueCompactions(effectiveContexts) {
   return effectiveContexts.map((curr, i) => {
     if (i === 0) return { isCompaction: !1, compactedTokens: 0 };
     let prev = effectiveContexts[i - 1];
-    if (prev <= 0 || curr >= prev - 1e4)
+    if (curr <= 0 || prev <= 0 || curr >= prev - 1e4)
       return { isCompaction: !1, compactedTokens: 0 };
     let reboundThreshold = prev * 0.85, next1 = i + 1 < effectiveContexts.length ? effectiveContexts[i + 1] : null, next2 = i + 2 < effectiveContexts.length ? effectiveContexts[i + 2] : null;
     return next1 !== null && next1 >= reboundThreshold || next2 !== null && next2 >= reboundThreshold ? { isCompaction: !1, compactedTokens: 0 } : { isCompaction: !0, compactedTokens: prev - curr };
@@ -16142,7 +16142,7 @@ function canSkipByCommonSignals(db, conversationId, existingConv, companionSig, 
   return !override || override.updatedAtMs <= existingConv.indexedAtMs;
 }
 function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord) {
-  summaryRecord && existingConv.runStatus !== summaryRecord.runStatus && db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
+  return summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
 }
 function mergeSummarySubagentLinks(roots, subagentLinks) {
   for (let root of roots)
@@ -16182,7 +16182,7 @@ function resolveConversationTitles(conversationId, isSubagent, sidebarTitles, su
 function buildEffectiveSyncTitles(sidebarTitles, roots, subagentLinks) {
   let merged = /* @__PURE__ */ new Map();
   for (let [convId, entry] of sidebarTitles.entries()) {
-    if (entry.isCustomTitle && entry.title) {
+    if (entry.isCustomTitle && entry.title.trim()) {
       merged.set(convId, entry);
       continue;
     }
@@ -16328,7 +16328,7 @@ function runScan(options) {
 async function runScanInternal(options) {
   let { db, dataDir } = options, eventsPath = options.eventsPath ?? path6.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
     () => /* @__PURE__ */ new Map()
-  ), antigravityRoots = deriveAntigravityRoots(brainRoots), needsEnrichmentBackfill = db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION, hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], companionSigByConvId = /* @__PURE__ */ new Map(), skipped = 0;
+  ), antigravityRoots = deriveAntigravityRoots(brainRoots), needsEnrichmentBackfill = db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION, hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], companionSigByConvId = /* @__PURE__ */ new Map(), skipped = 0, runStatusUpdated = 0;
   for (let item of discovered) {
     let indexed = db.getIndexedFile(item.transcriptPath), existingConv = db.getConversationRecord(item.conversationId), companionSig = getCompanionDbSigForConversation(
       antigravityRoots,
@@ -16348,7 +16348,7 @@ async function runScanInternal(options) {
         item.conversationId,
         existingConv,
         findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
-      ), skipped += 1;
+      ) && (runStatusUpdated += 1), skipped += 1;
       continue;
     }
     toProcess.push(item);
@@ -16385,7 +16385,7 @@ async function runScanInternal(options) {
           convId,
           existingConv,
           findSummaryRecord(antigravityRoots, convId, root.surface)
-        ), dbOnlyDiscoveredCount += 1, skipped += 1;
+        ) && (runStatusUpdated += 1), dbOnlyDiscoveredCount += 1, skipped += 1;
         continue;
       }
       dbOnlyToProcess.push({
@@ -16612,7 +16612,8 @@ async function runScanInternal(options) {
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
     titlesUpdated,
-    projectsUpdated
+    projectsUpdated,
+    runStatusUpdated
   };
 }
 
@@ -22976,7 +22977,7 @@ function createTrackerAppService(ctx) {
       return detail;
     },
     async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0;
+      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -23261,7 +23262,7 @@ ${lines.join(`
       ), topChats = detail.chats.slice(0, 10).map((c) => {
         let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "";
         return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
-      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
+      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
       return {
         content: [{ type: "text", text: [
           isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`,
@@ -23344,9 +23345,9 @@ ${lines.join(`
           `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} \xB7 ${fmtCost(detail.combinedTokens.estimatedCostUsd, detail.combinedTokens.unpricedModels)} \xB7 ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
         );
       }
-      let scopeLine = isStandaloneConversationsProject(s.projectPath) ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})` : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`, dbOnlyNoteLine = s.telemetrySource === "db_only" ? "- **Note**: Token & context telemetry only \u2014 no transcript log available for tool/plugin/turn attribution." : null, lastStep = detail.plannerSteps[detail.plannerSteps.length - 1], currentCtx = lastStep ? lastStep.liveContextTokens ?? lastStep.totalContextTokens : s.tokens.peakContextTokens, ceiling = s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null, peakFillPct = ceiling && ceiling > 0 ? Math.round(
+      let scopeLine = isStandaloneConversationsProject(s.projectPath) ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})` : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`, dbOnlyNoteLine = s.telemetrySource === "db_only" ? "- **Note**: Token & context telemetry only \u2014 no transcript log available for tool/plugin/turn attribution." : null, lastStep = detail.plannerSteps[detail.plannerSteps.length - 1], currentCtx = lastStep ? lastStep.liveContextTokens !== null && lastStep.liveContextTokens !== void 0 && lastStep.liveContextTokens > 0 ? lastStep.liveContextTokens : lastStep.totalContextTokens : s.tokens.peakContextTokens, ceiling = s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null, peakFillPct = ceiling && ceiling > 0 ? Math.round(
         (s.tokens.peakFillRatio && s.tokens.peakFillRatio > 0 ? s.tokens.peakFillRatio : s.tokens.peakContextTokens / ceiling) * 100
-      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
+      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
       return {
         content: [{ type: "text", text: [
           `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,

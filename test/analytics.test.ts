@@ -4125,6 +4125,117 @@ test("alignGenMetadataToSteps handles partial WAL, ±2 offset matching, and pres
   assert.equal(offsetAligned.get(1)?.idx, 2);
 });
 
+test("alignGenMetadataToSteps keeps cumulative drift >= 3 aligned for trailing steps while blocking distant unrelated rows", () => {
+  const t0 = Date.parse("2026-11-30T10:30:00Z");
+  const makeStep = (stepIndex: number, inputTokens: number, cacheReadTokens: number, outputTokens: number) => ({
+    stepIndex,
+    turnIndex: 0,
+    model: "gemini-4-neon-high",
+    modelSource: "transcript" as const,
+    createdAtMs: t0 + stepIndex * 5_000,
+    thinkingChars: 50,
+    contentChars: 50,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    totalContextTokens: inputTokens + cacheReadTokens,
+    toolCallCount: 0,
+    status: "DONE"
+  });
+  const makeGen = (
+    idx: number,
+    nonCachedTokens: number,
+    cachedTokens: number,
+    outputTokens: number,
+    liveContextTokens: number
+  ): GenMetadataStep => ({
+    idx,
+    modelSlug: "gemini-4-neon",
+    modelLabel: "Gemini 4 Neon (High)",
+    resolvedModel: "gemini-4-neon-high",
+    nonCachedTokens,
+    cachedTokens,
+    outputTokens,
+    thinkingTokens: Math.round(outputTokens * 0.7),
+    responseTokens: outputTokens - Math.round(outputTokens * 0.7),
+    liveContextTokens,
+    contextLimitTokens: 512_000,
+    modelDurationMs: 1_500
+  });
+
+  // 5 transcript steps, with 3 extra unmatched transient gen_metadata rows interleaved
+  // mid-session (indices 1, 3, 5) before the 2 trailing matching steps (steps 3 & 4 -> idx 6 & 7).
+  const steps = [
+    makeStep(1, 10_000, 0, 100),
+    makeStep(2, 10_000, 10_000, 200),
+    makeStep(3, 10_000, 20_000, 300),
+    makeStep(4, 10_000, 30_000, 400),
+    makeStep(5, 10_000, 40_000, 500)
+  ];
+  const genRows: GenMetadataStep[] = [
+    makeGen(0, 10_000, 0, 100, 12_000),
+    makeGen(1, 901_000, 0, 9_001, 901_000), // unmatched transient #1
+    makeGen(2, 10_000, 10_000, 200, 24_000),
+    makeGen(3, 902_000, 0, 9_002, 902_000), // unmatched transient #2
+    makeGen(4, 10_000, 20_000, 300, 36_000),
+    makeGen(5, 903_000, 0, 9_003, 903_000), // unmatched transient #3 (cumulative drift = +3)
+    makeGen(6, 10_000, 30_000, 400, 48_000), // trailing step 3
+    makeGen(7, 10_000, 40_000, 500, 60_000)  // trailing step 4
+  ];
+
+  const aligned = alignGenMetadataToSteps(steps, genRows);
+  assert.equal(aligned.size, 5);
+  assert.equal(aligned.get(0)?.idx, 0);
+  assert.equal(aligned.get(1)?.idx, 2);
+  assert.equal(aligned.get(2)?.idx, 4);
+  assert.equal(aligned.get(3)?.idx, 6);
+  assert.equal(aligned.get(4)?.idx, 7);
+
+  const analyzed = analyzeConversation(
+    {
+      conversationId: "conv-drift-3",
+      transcriptPath: "/tmp/drift.jsonl",
+      title: "Cumulative drift alignment",
+      startedAtMs: t0,
+      endedAtMs: t0 + 30_000,
+      models: ["gemini-4-neon-high"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [],
+      plannerSteps: steps,
+      toolCalls: []
+    },
+    [],
+    {
+      surface: "antigravity",
+      projectPath: "/proj/drift",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      genMetadata: genRows
+    }
+  );
+  assert.equal(analyzed.plannerSteps[3].liveContextTokens, 48_000);
+  assert.equal(analyzed.plannerSteps[3].thinkingTokens, 280);
+  assert.equal(analyzed.plannerSteps[4].liveContextTokens, 60_000);
+  assert.equal(analyzed.plannerSteps[4].thinkingTokens, 350);
+
+  // Distant unrelated row (> ±2 away from i + drift) must still be blocked
+  const distantBlocked = alignGenMetadataToSteps(
+    [makeStep(1, 10_000, 0, 100), makeStep(2, 10_000, 10_000, 200)],
+    [
+      makeGen(0, 10_000, 0, 100, 12_000),
+      makeGen(1, 901_000, 0, 9_001, 901_000),
+      makeGen(2, 902_000, 0, 9_002, 902_000),
+      makeGen(3, 903_000, 0, 9_003, 903_000),
+      makeGen(4, 10_000, 10_000, 200, 24_000)
+    ]
+  );
+  assert.equal(distantBlocked.get(0)?.idx, 0);
+  assert.equal(distantBlocked.get(1), undefined);
+});
+
 test("detectTrueCompactions, cacheMissCause, peakFillRatio, and computeContextHealth separate V-dips and prefix misses from true compactions", () => {
   // Multi-model sequence:
   // Gemini 3 (256k): [100k, 230k, 180k (V-dip rebounds to 220k >= 230k*0.85), 220k]
@@ -4137,6 +4248,11 @@ test("detectTrueCompactions, cacheMissCause, peakFillRatio, and computeContextHe
   assert.equal(compactions[6].isCompaction, true);
   assert.equal(compactions[6].compactedTokens, 464_000);
   assert.equal(compactions.filter((c) => c.isCompaction).length, 1);
+
+  // Aborted/empty trailing step (curr === 0) must never be misclassified as a compaction
+  const abortedZeroSeq = detectTrueCompactions([50_000, 100_000, 0]);
+  assert.deepEqual(abortedZeroSeq[2], { isCompaction: false, compactedTokens: 0 });
+  assert.equal(abortedZeroSeq.filter((c) => c.isCompaction).length, 0);
 
   const t0 = Date.parse("2026-11-30T11:00:00Z");
   const multiSteps = seq.map((ctx, i) => {

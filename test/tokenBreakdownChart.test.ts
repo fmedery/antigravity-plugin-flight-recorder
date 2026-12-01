@@ -380,6 +380,69 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     );
     assert.match(denseCompactionHtml, /<title>Compaction \(-464\.0k\)<\/title>/);
     assert.match(denseCompactionHtml, /<title>Cache Miss<\/title>/);
+
+    // Partially-aligned steps: peakContext stays aligned to liveContextTokens (90k), not unaligned trailing totalContextTokens (120k)
+    const partiallyAlignedSteps: PlannerStepRecord[] = [
+      {
+        ...liveThinkingStep,
+        stepIndex: 1,
+        cacheReadTokens: 60_000,
+        inputTokens: 20_000,
+        totalContextTokens: 80_000,
+        liveContextTokens: 90_000,
+        contextLimitTokens: 512_000
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 2,
+        cacheReadTokens: 100_000,
+        inputTokens: 20_000,
+        totalContextTokens: 120_000,
+        liveContextTokens: null,
+        contextLimitTokens: 512_000
+      }
+    ];
+    const partialLayout = mod.computeTokenChartLayout(
+      partiallyAlignedSteps,
+      1000,
+      "fit",
+      512_000
+    );
+    assert.equal(partialLayout.peakContext, 90_000);
+    const partialHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: partiallyAlignedSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(partialHtml, /Peak: 90\.0k \(18% of 512\.0k ceiling · 392\.0k headroom\)/);
+
+    // Initial selection prefers compaction step over an earlier non-compaction cache miss
+    const missBeforeCompactionSteps: PlannerStepRecord[] = [
+      {
+        ...liveThinkingStep,
+        stepIndex: 1,
+        isCacheMiss: true,
+        isCompaction: false,
+        compactedTokens: 0,
+        cacheMissCause: "Prefix change or cache eviction"
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 2,
+        isCacheMiss: true,
+        isCompaction: true,
+        compactedTokens: 464_000,
+        cacheMissCause: "Context compaction (-464.0k)"
+      }
+    ];
+    const missBeforeCompactionHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: missBeforeCompactionSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(missBeforeCompactionHtml, /badge badge-danger">Compacted -464\.0k</);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

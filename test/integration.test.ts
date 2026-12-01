@@ -1588,16 +1588,28 @@ test("live runStatus refresh on unchanged transcripts & companion .db-wal change
       sumDb.close();
     }
 
-    // Scan 2: unchanged transcript is skipped, runStatus is cheaply synced to idle
-    const stats2 = await runScan({
+    // Scan 2: unchanged transcript is skipped, runStatus is cheaply synced to idle and triggers rescanAll({ onlyIfChanged: true })
+    const appService = createTrackerAppService({
       db,
       dataDir,
       brainRoots: [{ surface: "antigravity", dir: brainDir }],
       eventsPath
     });
+    const rescan2 = await appService.rescanAll({ onlyIfChanged: true });
+    const stats2 = rescan2.stats;
     assert.equal(stats2.transcriptsIndexed, 0);
     assert.equal(stats2.transcriptsSkipped, 1);
+    assert.equal(stats2.runStatusUpdated, 1);
+    assert.equal(rescan2.changed, true);
+    assert.ok(rescan2.dashboard !== undefined);
     assert.equal(db.getConversationRecord(convId)?.runStatus, "idle");
+
+    // Immediate steady rescan with no status or file changes reports changed: false
+    const rescanSteady = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanSteady.stats.transcriptsIndexed, 0);
+    assert.equal(rescanSteady.stats.runStatusUpdated, 0);
+    assert.equal(rescanSteady.changed, false);
+    assert.equal(rescanSteady.dashboard, undefined);
 
     // Open companion .db in WAL mode with autocheckpoint disabled and append step 1 into -wal
     const origStat = fs.statSync(convDbPath);
@@ -2150,6 +2162,213 @@ test("MCP tools report calibrated ceilings, true compactions, thinking tokens, l
       assert.match(compactedBottlenecksText, /-464\.0k/);
       assert.match(compactedBottlenecksText, /512k ceiling/);
       assert.equal(/200k|256k/i.test(compactedBottlenecksText), false);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("get_chat_analysis falls back to totalContextTokens when liveContextTokens is 0, omits zero-output thinking split, and db-only runStatus flip triggers rescanAll", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-live0-headroom-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const zeroLiveId = "77777777-aaaa-bbbb-cccc-000000000001";
+  const dbOnlyFlipId = "77777777-aaaa-bbbb-cccc-000000000002";
+
+  writeTranscriptJsonl(brainDir, zeroLiveId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T16:00:00Z",
+      content: "<USER_REQUEST>\nZero liveCtx check\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T16:00:01Z",
+      model: "gemini-3.1-pro",
+      input_tokens: 20_000,
+      cache_read_tokens: 80_000,
+      output_tokens: 0
+    }
+  ]);
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: zeroLiveId,
+      title: "Zero LiveCtx Zero Out",
+      workspaceUris: ["file:///Users/dev/zero-live-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: dbOnlyFlipId,
+      title: "DB Only Status Flip",
+      lastModifiedTime: "2026-12-01T16:05:00.000Z",
+      workspaceUris: ["file:///Users/dev/zero-live-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    }
+  ]);
+
+  createConversationDb(fakeRoot, zeroLiveId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-3.1-pro",
+      nonCached: 20_000,
+      cached: 80_000,
+      output: 0,
+      thinking: 0,
+      response: 0,
+      liveCtx: 0,
+      ctxLimit: 256_000
+    })
+  ]);
+
+  createConversationDb(fakeRoot, dbOnlyFlipId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 5_000,
+      cached: 15_000,
+      output: 400,
+      thinking: 250,
+      response: 150,
+      liveCtx: 40_000,
+      ctxLimit: 512_000
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const firstRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(firstRescan.changed, true);
+
+    // Flip .db-only conversation status from running -> killed without modifying .db
+    const sumDb = new DatabaseSync(summariesDbPath);
+    try {
+      sumDb
+        .prepare("UPDATE conversation_summaries SET killed = 1, status = ? WHERE conversation_id = ?")
+        .run("CASCADE_RUN_STATUS_IDLE", dbOnlyFlipId);
+    } finally {
+      sumDb.close();
+    }
+
+    const statusFlipRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(statusFlipRescan.stats.transcriptsIndexed, 0);
+    assert.equal(statusFlipRescan.stats.runStatusUpdated, 1);
+    assert.equal(statusFlipRescan.changed, true);
+    assert.ok(statusFlipRescan.dashboard !== undefined);
+    assert.equal(db.getConversationRecord(dbOnlyFlipId)?.runStatus, "killed");
+
+    const steadyRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(steadyRescan.stats.runStatusUpdated, 0);
+    assert.equal(steadyRescan.changed, false);
+
+    // Verify get_chat_analysis headroom (256k - 100k = 156.0k, NOT 256.0k) and zero-output thinking guard
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-live0-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    try {
+      const chatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: zeroLiveId }
+      });
+      const chatText =
+        (chatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(chatText, /ceiling 256\.0k \(headroom 156\.0k\)/);
+      assert.equal(/headroom 256\.0k/.test(chatText), false);
+      assert.equal(/0 output \(0 thinking/.test(chatText), false);
+
+      // Verify get_project_summary omits (0 thinking / 0 reply) when zero-output project is inspected
+      // (zeroLiveId has 0 output while dbOnlyFlipId has 400 output; test zeroLiveId in standalone or separate check)
+      const standaloneChatId = "77777777-aaaa-bbbb-cccc-000000000003";
+      writeTranscriptJsonl(brainDir, standaloneChatId, [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-01T16:10:00Z",
+          content: "<USER_REQUEST>\nZero output proj\n</USER_REQUEST>"
+        },
+        {
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-01T16:10:01Z",
+          model: "gemini-3.1-pro",
+          input_tokens: 10_000,
+          cache_read_tokens: 0,
+          output_tokens: 0
+        }
+      ]);
+      createConversationDb(fakeRoot, standaloneChatId, [
+        encodeGenMetaStep({
+          modelSlug: "gemini-3.1-pro",
+          nonCached: 10_000,
+          cached: 0,
+          output: 0,
+          thinking: 0,
+          response: 0,
+          liveCtx: 15_000,
+          ctxLimit: 256_000
+        })
+      ]);
+      const sumDb2 = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb2
+          .prepare(
+            "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status) VALUES (?, ?, ?, ?)"
+          )
+          .run(
+            standaloneChatId,
+            "Zero Output Standalone",
+            JSON.stringify(["file:///Users/dev/zero-output-only-proj"]),
+            "CASCADE_RUN_STATUS_IDLE"
+          );
+      } finally {
+        sumDb2.close();
+      }
+      await runScan({
+        db,
+        dataDir,
+        brainRoots: [{ surface: "antigravity", dir: brainDir }],
+        eventsPath
+      });
+      const zeroProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/zero-output-only-proj" }
+      });
+      const zeroProjText =
+        (zeroProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.equal(/0 thinking \/ 0 reply/.test(zeroProjText), false);
     } finally {
       await client.close();
       await mcpServer.close();

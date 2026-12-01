@@ -67,6 +67,7 @@ export interface ScanStats {
   transcriptsSkipped: number;
   titlesUpdated?: number;
   projectsUpdated?: number;
+  runStatusUpdated?: number;
 }
 
 interface DiscoveredTranscript {
@@ -744,10 +745,12 @@ function maybeSyncSkippedRunStatus(
   conversationId: string,
   existingConv: StoredConversationRow,
   summaryRecord: AntigravitySummaryRecord | null
-): void {
+): boolean {
   if (summaryRecord && existingConv.runStatus !== summaryRecord.runStatus) {
     db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
+    return true;
   }
+  return false;
 }
 
 function mergeSummarySubagentLinks(
@@ -867,7 +870,7 @@ function buildEffectiveSyncTitles(
   const merged = new Map<string, SidebarConversationTitle>();
 
   for (const [convId, entry] of sidebarTitles.entries()) {
-    if (entry.isCustomTitle && entry.title) {
+    if (entry.isCustomTitle && entry.title.trim()) {
       merged.set(convId, entry);
       continue;
     }
@@ -1108,6 +1111,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
   const toProcess: DiscoveredTranscript[] = [];
   const companionSigByConvId = new Map<string, CompanionDbSignature>();
   let skipped = 0;
+  let runStatusUpdated = 0;
 
   for (const item of discovered) {
     const indexed = db.getIndexedFile(item.transcriptPath);
@@ -1136,12 +1140,16 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         needsEnrichmentBackfill
       )
     ) {
-      maybeSyncSkippedRunStatus(
-        db,
-        item.conversationId,
-        existingConv,
-        findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
-      );
+      if (
+        maybeSyncSkippedRunStatus(
+          db,
+          item.conversationId,
+          existingConv,
+          findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+        )
+      ) {
+        runStatusUpdated += 1;
+      }
       skipped += 1;
       continue;
     }
@@ -1188,12 +1196,16 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
           needsEnrichmentBackfill
         )
       ) {
-        maybeSyncSkippedRunStatus(
-          db,
-          convId,
-          existingConv,
-          findSummaryRecord(antigravityRoots, convId, root.surface)
-        );
+        if (
+          maybeSyncSkippedRunStatus(
+            db,
+            convId,
+            existingConv,
+            findSummaryRecord(antigravityRoots, convId, root.surface)
+          )
+        ) {
+          runStatusUpdated += 1;
+        }
         dbOnlyDiscoveredCount += 1;
         skipped += 1;
         continue;
@@ -1592,6 +1604,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
     titlesUpdated,
-    projectsUpdated
+    projectsUpdated,
+    runStatusUpdated
   };
 }

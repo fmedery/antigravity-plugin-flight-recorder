@@ -439,10 +439,8 @@ export function readConversationGenMetadata(dbPath: string): GenMetadataStep[] {
 
     const steps: GenMetadataStep[] = [];
     for (const row of rows) {
-      const idx =
-        typeof row.idx === "number" && Number.isFinite(row.idx)
-          ? row.idx
-          : Number(row.idx ?? 0);
+      const parsedIdx = Number(row.idx ?? 0);
+      const idx = Number.isFinite(parsedIdx) ? parsedIdx : 0;
       const data = row.data instanceof Uint8Array ? row.data : null;
       const root = data ? parseProto(data) : [];
       const meta = findFirstMessage(root, 1) ?? root;
