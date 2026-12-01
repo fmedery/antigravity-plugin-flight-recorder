@@ -4585,4 +4585,40 @@ test("analyzeDbOnlyConversation synthesizes PersistConversationInput with real T
   const slowDiag = persisted.diagnostics.find((d) => d.category === "slow_step");
   assert.ok(slowDiag);
   assert.match(slowDiag.detail, /\(2\.1k thinking · 823 reply\)/);
+
+  // When trajectory_metadata has no start time (startedAtMs: 0), wallClockMs must fall back to activeMs
+  const noStart = analyzeDbOnlyConversation({
+    conversationId: "conv-db-only-no-start",
+    surface: "antigravity",
+    projectPath: "/proj/db-only",
+    projectSource: "summary_db",
+    title: "No start timestamp DB-only session",
+    parentConversationId: null,
+    subagentRole: null,
+    subagentType: null,
+    runStatus: "idle",
+    startedAtMs: 0,
+    endedAtMs: 1_796_056_846_000,
+    dbPath: "/Users/dev/.gemini/antigravity/conversations/conv-db-only-no-start.db",
+    dbMtimeMs: 1_796_056_846_000,
+    dbWalSize: 0,
+    genMetadata: [
+      {
+        idx: 0,
+        modelSlug: "gemini-4-neon",
+        modelLabel: "Gemini 4 Neon (High)",
+        resolvedModel: "gemini-4-neon-high",
+        nonCachedTokens: 10_000,
+        cachedTokens: 20_000,
+        outputTokens: 500,
+        thinkingTokens: 300,
+        responseTokens: 200,
+        liveContextTokens: 32_000,
+        contextLimitTokens: 512_000,
+        modelDurationMs: 4_500
+      }
+    ]
+  });
+  assert.equal(noStart.activeMs, 4_500);
+  assert.equal(noStart.wallClockMs, noStart.activeMs);
 });

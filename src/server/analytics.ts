@@ -1061,7 +1061,9 @@ export function analyzeDbOnlyConversation(input: {
   const modelMs = plannerSteps.reduce((sum, p) => sum + p.modelDurationMs, 0);
   const activeMs = modelMs;
   const wallClockMs =
-    input.endedAtMs > input.startedAtMs ? input.endedAtMs - input.startedAtMs : activeMs;
+    input.startedAtMs > 0 && input.endedAtMs > input.startedAtMs
+      ? input.endedAtMs - input.startedAtMs
+      : activeMs;
   const models = Array.from(
     new Set(plannerSteps.map((p) => p.model).filter((m) => m && m !== "unknown"))
   );
