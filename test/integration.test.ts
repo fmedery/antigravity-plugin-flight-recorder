@@ -2378,3 +2378,421 @@ test("get_chat_analysis falls back to totalContextTokens when liveContextTokens 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("MCP tools honor active billingPlan (payg vs enterprise vs google_ai, including Swarm, period deltas, ranking, and legacy zero-token chats)", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-mcp-plan-"));
+  const brainDir = path.join(tmpDir, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(brainDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const now = Date.now();
+    const curStart = new Date(now - 30 * 60 * 1000).toISOString();
+    const curStep1 = new Date(now - 29 * 60 * 1000).toISOString();
+    const curStep2 = new Date(now - 28 * 60 * 1000).toISOString();
+    const curStep3 = new Date(now - 27 * 60 * 1000).toISOString();
+    const curStep4 = new Date(now - 26 * 60 * 1000).toISOString();
+    const curStep5 = new Date(now - 25 * 60 * 1000).toISOString();
+    const curStep6 = new Date(now - 24 * 60 * 1000).toISOString();
+    const priorStart = new Date(now - 6 * 60 * 60 * 1000).toISOString();
+    const priorStep1 = new Date(now - 6 * 60 * 60 * 1000 + 2_000).toISOString();
+    const legacyStart = new Date(now - 20 * 60 * 1000).toISOString();
+    const legacyStep1 = new Date(now - 19 * 60 * 1000).toISOString();
+
+    const coordId = "88888888-1111-2222-3333-000000000001";
+    const workerId = "88888888-1111-2222-3333-000000000002";
+    const priorId = "88888888-1111-2222-3333-000000000003";
+    const legacyId = "88888888-1111-2222-3333-000000000004";
+    const unpricedId = "88888888-1111-2222-3333-000000000005";
+
+    // Current-window Swarm coordinator with two plugins:
+    // - superpowers: small context on expensive claude-opus-5-5 (higher driven USD spend)
+    // - cloudflare: large context on cheap claude-haiku-5-5 (higher totalTokens, lower USD spend)
+    writeTranscriptJsonl(brainDir, coordId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: curStart,
+        content: "<USER_REQUEST>\nDeploy worker with superpowers and cloudflare\n</USER_REQUEST>"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: curStep1,
+        completed_at: curStep2,
+        model: "claude-opus-5-5",
+        input_tokens: 40_000,
+        cache_read_tokens: 10_000,
+        output_tokens: 15_000,
+        tool_calls: [
+          {
+            id: "tc-sp-1",
+            name: "read_file",
+            args: {
+              Path: "/Users/dev/.gemini/config/plugins/superpowers/skills/brainstorming/SKILL.md"
+            }
+          },
+          {
+            id: "tc-sw-1",
+            name: "swarm",
+            args: {
+              action: "add",
+              name: "worker-1",
+              brief: "Check deployment config"
+            }
+          }
+        ]
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: curStep2,
+        content: `Created At: ${curStep2}\nCompleted At: ${curStep3}\n${"S".repeat(2_000)}`
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: curStep2,
+        content: `Created At: ${curStep2}\nCompleted At: ${curStep3}\nAdded worker conversationId: ${workerId}`
+      },
+      {
+        step_index: 4,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: curStep3,
+        completed_at: curStep4,
+        model: "claude-opus-5-5",
+        input_tokens: 20_000,
+        cache_read_tokens: 20_000,
+        output_tokens: 15_000,
+        tool_calls: [
+          {
+            id: "tc-cf-1",
+            name: "read_file",
+            args: {
+              Path: "/Users/dev/.gemini/config/plugins/cloudflare/skills/workers-best-practices/SKILL.md"
+            }
+          }
+        ]
+      },
+      {
+        step_index: 5,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: curStep4,
+        content: `Created At: ${curStep4}\nCompleted At: ${curStep5}\n${"C".repeat(48_000)}`
+      },
+      {
+        step_index: 6,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: curStep5,
+        completed_at: curStep6,
+        model: "claude-haiku-5-5",
+        input_tokens: 250_000,
+        cache_read_tokens: 50_000,
+        output_tokens: 5_000,
+        content: "Checked both plugins in /Users/dev/enterprise-proj/src/index.ts"
+      }
+    ]);
+
+    writeTranscriptJsonl(brainDir, workerId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: curStep2,
+        content: "Check deployment config for /Users/dev/enterprise-proj/wrangler.toml"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: curStep3,
+        completed_at: curStep4,
+        model: "gemini-4-neon",
+        input_tokens: 20_000,
+        cache_read_tokens: 5_000,
+        output_tokens: 5_000,
+        content: "Worker verified"
+      }
+    ]);
+
+    // Prior 5h window chat so 5h periodComparison has both costDeltaPct and freshOutputDeltaPct
+    writeTranscriptJsonl(brainDir, priorId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: priorStart,
+        content: "<USER_REQUEST>\nPrior window task in /Users/dev/enterprise-proj/src/app.ts\n</USER_REQUEST>"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: priorStep1,
+        model: "gemini-4-neon",
+        input_tokens: 50_000,
+        cache_read_tokens: 10_000,
+        output_tokens: 10_000,
+        content: "Prior done"
+      }
+    ]);
+
+    // Legacy zero-token transcript in a second workspace
+    writeTranscriptJsonl(brainDir, legacyId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: legacyStart,
+        content: "<USER_REQUEST>\nLegacy chat in /Users/dev/legacy-proj/main.ts\n</USER_REQUEST>"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: legacyStep1,
+        model: "legacy-model-x",
+        content: "Done without token telemetry"
+      }
+    ]);
+
+    // Unpriced model with tokens in a third workspace
+    writeTranscriptJsonl(brainDir, unpricedId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: curStart,
+        content: "<USER_REQUEST>\nInternal model check in /Users/dev/internal-proj/app.ts\n</USER_REQUEST>"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: curStep1,
+        completed_at: curStep2,
+        model: "internal-enterprise-model",
+        input_tokens: 25_000,
+        cache_read_tokens: 10_000,
+        output_tokens: 5_000,
+        content: "Done on internal model"
+      }
+    ]);
+
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    db.setProjectOverride(coordId, "/Users/dev/enterprise-proj");
+    db.setProjectOverride(workerId, "/Users/dev/enterprise-proj");
+    db.setProjectOverride(priorId, "/Users/dev/enterprise-proj");
+    db.setProjectOverride(legacyId, "/Users/dev/legacy-proj");
+    db.setProjectOverride(unpricedId, "/Users/dev/internal-proj");
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-plan-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    const getText = (res: Awaited<ReturnType<typeof client.callTool>>): string =>
+      (res.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+
+    try {
+      // 1. Default PAYG mode preserves USD estimates, Estimated Cost, Driven Spend, Unpriced, and cost delta
+      const paygListRes = await client.callTool({
+        name: "list_projects",
+        arguments: { timeRange: "5h" }
+      });
+      const paygListText = getText(paygListRes);
+      assert.match(paygListText, /\$\d/);
+      assert.match(paygListText, /Unpriced \(internal-enterprise-model\)/);
+      assert.equal(
+        (paygListRes.structuredContent as { billingPlan?: string })?.billingPlan,
+        "payg"
+      );
+
+      const paygProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/enterprise-proj", timeRange: "5h" }
+      });
+      const paygProjText = getText(paygProjRes);
+      assert.match(paygProjText, /\*\*Estimated Cost\*\*:/);
+      assert.match(paygProjText, /\*\*Period Trend\*\*:.*cost/);
+      assert.equal(
+        (paygProjRes.structuredContent as { billingPlan?: string })?.billingPlan,
+        "payg"
+      );
+
+      const paygSkillRes = await client.callTool({
+        name: "get_skill_optimization",
+        arguments: { projectPath: "/Users/dev/enterprise-proj" }
+      });
+      const paygSkillText = getText(paygSkillRes);
+      assert.match(paygSkillText, /\*\*Driven Spend\*\*:/);
+      assert.ok(
+        paygSkillText.indexOf("Superpowers") < paygSkillText.indexOf("Cloudflare"),
+        `Expected PAYG skill optimization to rank priced Superpowers ahead of cheaper Cloudflare:\n${paygSkillText}`
+      );
+
+      // 2. Enterprise mode hides USD & Unpriced across all MCP tools and reports exact Fresh + Output & shares
+      db.saveBillingPlan("enterprise");
+
+      const entOpenRes = await client.callTool({
+        name: "open_flight_recorder",
+        arguments: { timeRange: "5h" }
+      });
+      const entOpenText = getText(entOpenRes);
+      assert.match(entOpenText, /Business \/ Gemini Enterprise/);
+      assert.match(entOpenText, /fresh\+out/);
+      assert.doesNotMatch(entOpenText, /\$\d|\bcost\b/);
+
+      const entListRes = await client.callTool({
+        name: "list_projects",
+        arguments: { timeRange: "5h" }
+      });
+      const entListText = getText(entListRes);
+      assert.match(
+        entListText,
+        /Billing Plan: Business \/ Gemini Enterprise \(exact token shares & Fresh \+ Output; USD hidden\)/
+      );
+      assert.match(entListText, /window share/);
+      assert.match(entListText, /fresh\+out/);
+      assert.match(entListText, /context share/);
+      assert.doesNotMatch(entListText, /\$\d|Unpriced|unpriced|spend|\bcost\b/);
+      assert.equal(
+        (entListRes.structuredContent as { billingPlan?: string })?.billingPlan,
+        "enterprise"
+      );
+
+      const entProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/enterprise-proj", timeRange: "5h" }
+      });
+      const entProjText = getText(entProjRes);
+      assert.match(entProjText, /\*\*Billing Plan\*\*: Business \/ Gemini Enterprise \(USD hidden\)/);
+      assert.match(entProjText, /\*\*Fresh \+ Output\*\*:/);
+      assert.match(entProjText, /\*\*Period Trend\*\*:.*fresh\+out/);
+      assert.match(entProjText, /project share/);
+      assert.match(entProjText, /context share/);
+      assert.match(entProjText, /fresh\+out/);
+      assert.doesNotMatch(entProjText, /\$\d|Unpriced|unpriced|Estimated Cost|spend|\bcost\b/);
+      assert.equal(
+        (entProjRes.structuredContent as { billingPlan?: string })?.billingPlan,
+        "enterprise"
+      );
+
+      const entUnpricedProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/internal-proj", timeRange: "5h" }
+      });
+      const entUnpricedProjText = getText(entUnpricedProjRes);
+      assert.match(entUnpricedProjText, /\*\*Fresh \+ Output\*\*: 30\.0k/);
+      assert.doesNotMatch(entUnpricedProjText, /\$\d|Unpriced|unpriced|Estimated Cost/);
+
+      const entChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: coordId }
+      });
+      const entChatText = getText(entChatRes);
+      assert.match(entChatText, /\*\*Billing Plan\*\*: Business \/ Gemini Enterprise \(USD hidden\)/);
+      assert.match(entChatText, /\*\*Fresh \+ Output\*\*:/);
+      assert.match(entChatText, /Combined Swarm Totals[\s\S]*fresh\+out/);
+      assert.doesNotMatch(entChatText, /\$\d|Unpriced|unpriced|Estimated Cost|spend/);
+      assert.equal(
+        (entChatRes.structuredContent as { billingPlan?: string })?.billingPlan,
+        "enterprise"
+      );
+
+      const entSkillRes = await client.callTool({
+        name: "get_skill_optimization",
+        arguments: { projectPath: "/Users/dev/enterprise-proj" }
+      });
+      const entSkillText = getText(entSkillRes);
+      assert.match(entSkillText, /Business \/ Gemini Enterprise/);
+      assert.match(entSkillText, /\*\*Context Share\*\*:/);
+      assert.match(entSkillText, /share/);
+      assert.doesNotMatch(entSkillText, /\$\d|Unpriced|unpriced|Driven Spend|spend/);
+      assert.ok(
+        entSkillText.indexOf("Cloudflare") < entSkillText.indexOf("Superpowers"),
+        `Expected Enterprise skill optimization to rank higher-token Cloudflare ahead of Superpowers:\n${entSkillText}`
+      );
+      const entSkillSc = entSkillRes.structuredContent as {
+        billingPlan?: string;
+        totalEstimatedCostUsd?: number | null;
+      };
+      assert.equal(entSkillSc.billingPlan, "enterprise");
+      assert.equal(entSkillSc.totalEstimatedCostUsd, null);
+
+      // 3. Google AI Plans mode with legacy zero-token transcript renders N/A (legacy) cleanly (no NaN / Infinity / $)
+      db.saveBillingPlan("google_ai");
+
+      const legacyListRes = await client.callTool({
+        name: "list_projects",
+        arguments: { timeRange: "5h" }
+      });
+      const legacyListText = getText(legacyListRes);
+      assert.match(legacyListText, /Individual \/ Google AI Plans/);
+      assert.match(legacyListText, /N\/A \(legacy\)/);
+      assert.doesNotMatch(legacyListText, /NaN|Infinity|\$\d|Unpriced|unpriced/);
+
+      const legacyProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/legacy-proj", timeRange: "5h" }
+      });
+      const legacyProjText = getText(legacyProjRes);
+      assert.match(legacyProjText, /\*\*Billing Plan\*\*: Individual \/ Google AI Plans \(USD hidden\)/);
+      assert.match(legacyProjText, /\*\*Fresh \+ Output\*\*: N\/A \(legacy\)/);
+      assert.doesNotMatch(legacyProjText, /NaN|Infinity|\$\d|Unpriced|Estimated Cost/);
+
+      const legacyChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: legacyId }
+      });
+      const legacyChatText = getText(legacyChatRes);
+      assert.match(legacyChatText, /\*\*Billing Plan\*\*: Individual \/ Google AI Plans \(USD hidden\)/);
+      assert.match(legacyChatText, /\*\*Fresh \+ Output\*\*: N\/A \(legacy\)/);
+      assert.doesNotMatch(legacyChatText, /NaN|Infinity|\$\d|Unpriced|Estimated Cost/);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

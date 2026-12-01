@@ -2,6 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { pathBaseName, sameLocalPath, unwrapFileUri } from "../shared/paths.js";
 import {
+  formatTokenSharePct,
+  getBillingPlanOption,
+  isQuotaBillingPlan
+} from "../shared/pricing.js";
+import {
   isStandaloneConversationsProject,
   isUnassignedProject,
   isVirtualProjectPath
@@ -73,6 +78,22 @@ function fmtCost(usd: number | null, unpriced: string[]): string {
   return unpriced.length > 0 ? `${base} (+ ${unpriced.length} unpriced model)` : base;
 }
 
+function fmtFreshOutput(
+  tokens: {
+    inputTokens: number;
+    outputTokens: number;
+    hasTokenTelemetry: boolean;
+  },
+  detailed = false
+): string {
+  if (!tokens.hasTokenTelemetry) return "N/A (legacy)";
+  const freshOut = tokens.inputTokens + tokens.outputTokens;
+  if (detailed) {
+    return `${fmtK(freshOut)} (${fmtK(tokens.inputTokens)} uncached input + ${fmtK(tokens.outputTokens)} output)`;
+  }
+  return `${fmtK(freshOut)} fresh+out`;
+}
+
 function fmtContextHealth(ch: ContextHealthSummary): string | null {
   if (ch.measuredChatCount === 0) return null;
   const under80Ratio = ch.under80PctRatio ?? 0;
@@ -99,7 +120,10 @@ function fmtSignedPct(ratio: number | null): string | null {
   return pct > 0 ? `+${pct}%` : `${pct}%`;
 }
 
-function fmtPeriodComparison(cmp: PeriodComparison | null): string | null {
+function fmtPeriodComparison(
+  cmp: PeriodComparison | null,
+  quotaMode = false
+): string | null {
   if (!cmp || !cmp.hasPriorActivity) return null;
   const parts: string[] = [];
   const chats = fmtSignedPct(cmp.chatsDeltaPct);
@@ -112,8 +136,13 @@ function fmtPeriodComparison(cmp: PeriodComparison | null): string | null {
   }
   const active = fmtSignedPct(cmp.activeMsDeltaPct);
   if (active) parts.push(`${active} active`);
-  const cost = fmtSignedPct(cmp.costDeltaPct);
-  if (cost) parts.push(`${cost} cost`);
+  if (quotaMode) {
+    const freshOut = fmtSignedPct(cmp.freshOutputDeltaPct ?? null);
+    if (freshOut) parts.push(`${freshOut} fresh+out`);
+  } else {
+    const cost = fmtSignedPct(cmp.costDeltaPct);
+    if (cost) parts.push(`${cost} cost`);
+  }
   const avgPeak = fmtSignedPct(cmp.avgPeakContextDeltaPct);
   if (avgPeak) parts.push(`${avgPeak} avg peak`);
   return parts.length > 0 ? `${cmp.label}: ${parts.join(", ")}` : null;
@@ -137,7 +166,8 @@ function fmtModelMix(breakdown: ModelUsageMetric[], maxItems = 4): string {
 
 function fmtModelBreakdownLines(
   breakdown: ModelUsageMetric[],
-  includeChats: boolean
+  includeChats: boolean,
+  quotaMode = false
 ): string[] {
   if (breakdown.length === 0) return ["  - unknown"];
   const hasAnyTokens = breakdown.some((m) => m.totalTokens > 0);
@@ -150,8 +180,11 @@ function fmtModelBreakdownLines(
       m.hasThinkingTelemetry && m.outputTokens > 0
         ? ` · ${Math.round((m.thinkingShare ?? 0) * 100)}% thinking (${fmtK(m.thinkingTokens ?? 0)} think / ${fmtK(m.responseTokens ?? 0)} reply)`
         : "";
-    const costSegment =
-      m.estimatedCostUsd === null
+    const costSegment = quotaMode
+      ? m.totalTokens > 0 || hasAnyTokens
+        ? `${fmtK(m.inputTokens + m.outputTokens)} fresh+out (${fmtK(m.inputTokens)} in / ${fmtK(m.outputTokens)} out)`
+        : "N/A (legacy)"
+      : m.estimatedCostUsd === null
         ? "Unpriced"
         : `$${m.estimatedCostUsd.toFixed(m.estimatedCostUsd < 0.1 ? 4 : 2)} est.`;
     const chatSegment = includeChats ? ` · ${m.chatCount} chats` : "";
@@ -161,15 +194,25 @@ function fmtModelBreakdownLines(
 
 function fmtPluginSkillLines(
   metrics: PluginSkillMetric[],
-  includeProjects: boolean
+  includeProjects: boolean,
+  quotaMode = false
 ): string[] {
-  return metrics.slice(0, 12).map((m) => {
+  const ordered = quotaMode
+    ? [...metrics].sort(
+        (a, b) =>
+          b.totalTokens - a.totalTokens ||
+          b.drivenActiveMs - a.drivenActiveMs ||
+          a.name.localeCompare(b.name)
+      )
+    : metrics;
+  return ordered.slice(0, 12).map((m) => {
     const scopePart =
       includeProjects && m.projectCount
         ? ` · ${m.projectCount} projects`
         : ` · ${m.chatCount} chats`;
-    const spendPart =
-      m.drivenCostUsd !== null
+    const leadPart = quotaMode
+      ? `${Math.round(m.tokenShare * 100)}% context share · `
+      : m.drivenCostUsd !== null
         ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.) · `.replace("$$", "$")
         : "";
     const timePart = `${Math.round(m.timeShare * 100)}% active time (${fmtDur(m.drivenActiveMs)})`;
@@ -178,7 +221,7 @@ function fmtPluginSkillLines(
     const errPart = m.errors > 0 ? ` · ${m.errors} err` : "";
     const warnPart =
       m.warnings.length > 0 ? ` [${m.warnings.join(", ")}]` : "";
-    return `  - [${m.kind}] **${m.name}**: ${spendPart}${timePart} · +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
+    return `  - [${m.kind}] **${m.name}**: ${leadPart}${timePart} · +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
   });
 }
 
@@ -232,7 +275,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     {
       title: "Flight Recorder",
       description:
-        "Scan latest telemetry and return a summary plus a sidecar:// link to open the interactive Flight Recorder dashboard (projects, chats, skills, tools, token/cache attribution, estimated USD costs, and timing waterfalls). All arguments are optional.",
+        "Scan latest telemetry and return a summary plus a sidecar:// link to open the interactive Flight Recorder dashboard (projects, chats, skills, tools, token/cache attribution, timing waterfalls, and estimated USD on Pay-as-you-go or exact Fresh + Output & token shares on Google AI Plans and Business / Gemini Enterprise). All arguments are optional.",
       inputSchema: {
         projectPath: z
           .string()
@@ -301,18 +344,24 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         }
       };
 
+      const billingPlan = dashboard.billingPlan ?? ctx.db.getBillingPlan();
+      const quotaMode = isQuotaBillingPlan(billingPlan);
+      const activePlan = getBillingPlanOption(billingPlan);
       const globalMix =
         dashboard.totals.modelBreakdown.length > 0
           ? `, model mix: ${fmtModelMix(dashboard.totals.modelBreakdown, 4)}`
           : "";
       const ctxSummary = fmtContextHealth(dashboard.totals.contextHealth);
-      const cmpSummary = fmtPeriodComparison(dashboard.periodComparison);
+      const cmpSummary = fmtPeriodComparison(dashboard.periodComparison, quotaMode);
       const swarmCount = dashboard.totals.swarmCount ?? 0;
       const swarmPart =
         swarmCount > 0
           ? `, ${swarmCount} swarm${swarmCount === 1 ? "" : "s"}`
           : "";
-      const summaryText = `Flight Recorder loaded: ${dashboard.totals.projectCount} projects, ${dashboard.totals.chatCount} chats (+${dashboard.totals.subagentCount} subagents${swarmPart}), ${fmtK(dashboard.totals.tokens.inputTokens + dashboard.totals.tokens.cacheReadTokens + dashboard.totals.tokens.outputTokens)} total tokens (${Math.round(dashboard.totals.tokens.cacheHitRatio * 100)}% cache hit), ${fmtDur(dashboard.totals.time.activeMs)} active agent time${ctxSummary ? `, context health: ${ctxSummary}` : ""}${cmpSummary ? ` (${cmpSummary})` : ""}${globalMix}.\n\nOpen dashboard in side panel: [Flight Recorder](${sidecarLink})`;
+      const planPart = quotaMode
+        ? `, plan: ${activePlan.label} (${fmtFreshOutput(dashboard.totals.tokens)})`
+        : "";
+      const summaryText = `Flight Recorder loaded: ${dashboard.totals.projectCount} projects, ${dashboard.totals.chatCount} chats (+${dashboard.totals.subagentCount} subagents${swarmPart}), ${fmtK(dashboard.totals.tokens.inputTokens + dashboard.totals.tokens.cacheReadTokens + dashboard.totals.tokens.outputTokens)} total tokens (${Math.round(dashboard.totals.tokens.cacheHitRatio * 100)}% cache hit), ${fmtDur(dashboard.totals.time.activeMs)} active agent time${planPart}${ctxSummary ? `, context health: ${ctxSummary}` : ""}${cmpSummary ? ` (${cmpSummary})` : ""}${globalMix}.\n\nOpen dashboard in side panel: [Flight Recorder](${sidecarLink})`;
 
       return {
         content: [{ type: "text", text: summaryText }],
@@ -327,7 +376,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     {
       title: "List Tracked Projects",
       description:
-        "List all Antigravity projects discovered from transcripts and live hooks with chat counts, per-model usage percentages, token usage, cache hit ratio, active time, and estimated USD cost.",
+        "List all Antigravity projects discovered from transcripts and live hooks with chat counts, per-model usage percentages, token usage, cache hit ratio, active time, and estimated USD cost (Pay-as-you-go) or exact window share & Fresh + Output (Google AI Plans / Business / Gemini Enterprise).",
       inputSchema: {
         limit: z.number().int().min(1).max(100).optional(),
         timeRange: timeRangeSchema
@@ -336,6 +385,13 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     async ({ limit, timeRange }) => {
       await scanNow();
       const dash = buildDashboardData(ctx.db, { preset: timeRange });
+      const billingPlan = dash.billingPlan ?? ctx.db.getBillingPlan();
+      const quotaMode = isQuotaBillingPlan(billingPlan);
+      const activePlan = getBillingPlanOption(billingPlan);
+      const grandTokens =
+        dash.totals.tokens.inputTokens +
+        dash.totals.tokens.cacheReadTokens +
+        dash.totals.tokens.outputTokens;
       const list = dash.projects.slice(0, limit ?? 30);
 
       const runningByProject = new Map<string, number>();
@@ -365,16 +421,29 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             : runningCount > 1
               ? ` [Running] (${runningCount})`
               : "";
-        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        const pTok =
+          p.tokens.inputTokens + p.tokens.cacheReadTokens + p.tokens.outputTokens;
+        const pFreshOut = p.tokens.inputTokens + p.tokens.outputTokens;
+        const costOrShare = quotaMode
+          ? p.tokens.hasTokenTelemetry
+            ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)`
+            : "N/A (legacy)"
+          : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
+        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       });
 
       const pluginSection =
         dash.pluginSkillMetrics.length > 0
-          ? `\n\nMost Token-Hungry Plugins & Skills (All Projects):\n${fmtPluginSkillLines(dash.pluginSkillMetrics, true).join("\n")}`
+          ? `\n\nMost Token-Hungry Plugins & Skills (All Projects):\n${fmtPluginSkillLines(dash.pluginSkillMetrics, true, quotaMode).join("\n")}`
           : "";
       const ctxSummary = fmtContextHealth(dash.totals.contextHealth);
-      const cmpSummary = fmtPeriodComparison(dash.periodComparison);
+      const cmpSummary = fmtPeriodComparison(dash.periodComparison, quotaMode);
       const metaSummary = [
+        ...(quotaMode
+          ? [
+              `Billing Plan: ${activePlan.label} (exact token shares & Fresh + Output; USD hidden)`
+            ]
+          : []),
         ...(ctxSummary ? [`Context Health: ${ctxSummary}`] : []),
         ...(cmpSummary ? [`Period Trend: ${cmpSummary}`] : [])
       ];
@@ -391,6 +460,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           }
         ],
         structuredContent: {
+          billingPlan,
           totals: dash.totals,
           periodComparison: dash.periodComparison,
           projects: list,
@@ -406,7 +476,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     {
       title: "Get Project Summary",
       description:
-        "Get a full breakdown of what tasks, skills, tools, MCP servers, subagents, per-model usage breakdown, files, tokens, cache hits, estimated cost, and time built a project.",
+        "Get a full breakdown of what tasks, skills, tools, MCP servers, subagents, per-model usage breakdown, files, tokens, cache hits, time, and estimated cost (Pay-as-you-go) or Fresh + Output & exact token shares (Google AI Plans / Business / Gemini Enterprise) built a project.",
       inputSchema: {
         projectPath: z.string().optional(),
         projectName: z.string().optional(),
@@ -430,6 +500,9 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         };
       }
 
+      const billingPlan = ctx.db.getBillingPlan();
+      const quotaMode = isQuotaBillingPlan(billingPlan);
+      const activePlan = getBillingPlanOption(billingPlan);
       const s = detail.summary;
       const totalTok =
         s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens;
@@ -450,11 +523,17 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             : c.swarmRole === "worker" || c.subagentType === "swarm"
               ? `[Swarm Worker: ${c.subagentRole || "worker"}] `
               : "";
-        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+        const cTok =
+          c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens;
+        const sharePart =
+          quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0
+            ? `, ${formatTokenSharePct(cTok, totalTok)} project share`
+            : "";
+        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
       });
 
       const ctxSummary = fmtContextHealth(s.contextHealth);
-      const cmpSummary = fmtPeriodComparison(detail.periodComparison);
+      const cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode);
       const projSwarmCount = s.swarmCount ?? 0;
       const projThinkingPart =
         s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0
@@ -463,6 +542,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const projectHeading = isStandaloneConversationsProject(s.projectPath)
         ? `# ${s.projectName} (outside of project)`
         : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
+      const billingLines = quotaMode
+        ? [
+            `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
+            `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, true)}`
+          ]
+        : [
+            `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
+          ];
       const text = [
         projectHeading,
         `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
@@ -471,16 +558,16 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           : []),
         `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
         `- **Model Breakdown**:`,
-        ...fmtModelBreakdownLines(s.modelBreakdown, true),
+        ...fmtModelBreakdownLines(s.modelBreakdown, true, quotaMode),
         `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total (${fmtK(s.tokens.inputTokens)} new input, ${fmtK(s.tokens.cacheReadTokens)} cache read [${Math.round(s.tokens.cacheHitRatio * 100)}% hit], ${fmtK(s.tokens.outputTokens)} output${projThinkingPart}), peak context ${fmtK(s.tokens.peakContextTokens)}` : "N/A (legacy transcripts without token counters)"}`,
         ...(ctxSummary ? [`- **Context Health**: ${ctxSummary}`] : []),
         ...(cmpSummary ? [`- **Period Trend**: ${cmpSummary}`] : []),
-        `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
+        ...billingLines,
         `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tools @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents), ${fmtDur(s.time.userIdleMs)} user idle excluded`,
         ...(detail.pluginSkillMetrics.length > 0
           ? [
               `- **Most Token-Hungry Plugins & Skills**:`,
-              ...fmtPluginSkillLines(detail.pluginSkillMetrics, false)
+              ...fmtPluginSkillLines(detail.pluginSkillMetrics, false, quotaMode)
             ]
           : []),
         `- **MCP Servers**: ${s.mcpServers.join(", ") || "none"}`,
@@ -493,6 +580,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       return {
         content: [{ type: "text", text }],
         structuredContent: {
+          billingPlan,
           summary: detail.summary,
           periodComparison: detail.periodComparison,
           chats: detail.chats.slice(0, 25),
@@ -543,6 +631,9 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         };
       }
 
+      const billingPlan = ctx.db.getBillingPlan();
+      const quotaMode = isQuotaBillingPlan(billingPlan);
+      const activePlan = getBillingPlanOption(billingPlan);
       const s = detail.summary;
       const totalTok =
         s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens;
@@ -606,8 +697,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           detail.combinedTokens.inputTokens +
           detail.combinedTokens.cacheReadTokens +
           detail.combinedTokens.outputTokens;
+        const combinedCostOrWorkload = quotaMode
+          ? fmtFreshOutput(detail.combinedTokens)
+          : fmtCost(
+              detail.combinedTokens.estimatedCostUsd,
+              detail.combinedTokens.unpricedModels
+            );
         combinedSwarmLines.push(
-          `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} · ${fmtCost(detail.combinedTokens.estimatedCostUsd, detail.combinedTokens.unpricedModels)} · ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
+          `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} · ${combinedCostOrWorkload} · ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
         );
       }
 
@@ -644,6 +741,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0
           ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
           : "";
+      const chatBillingLines = quotaMode
+        ? [
+            `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
+            `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, true)}`
+          ]
+        : [
+            `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
+          ];
       const textParts = [
         `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
         scopeLine,
@@ -652,14 +757,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         ...combinedSwarmLines,
         `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
         `- **Model Breakdown**:`,
-        ...fmtModelBreakdownLines(s.modelBreakdown, false),
+        ...fmtModelBreakdownLines(s.modelBreakdown, false, quotaMode),
         ...(detail.subagents.length > 0
           ? [
               `- **Combined Model Mix (${isSwarmParent ? "Coordinator" : "Parent"} + ${detail.subagents.length} ${isSwarmParent ? "workers" : "subagents"})**: ${fmtModelMix(detail.combinedModelBreakdown ?? s.modelBreakdown, 6)}`,
               ...((detail.subagentModelBreakdown?.length ?? 0) > 0
                 ? [
                     `- **${isSwarmParent ? "Swarm Worker" : "Subagent"} Model Breakdown**:`,
-                    ...fmtModelBreakdownLines(detail.subagentModelBreakdown!, true)
+                    ...fmtModelBreakdownLines(
+                      detail.subagentModelBreakdown!,
+                      true,
+                      quotaMode
+                    )
                   ]
                 : []),
               `- **${isSwarmParent ? "Swarm Workers" : "Spawned Subagents"} (${detail.subagents.length})**:`,
@@ -669,14 +778,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         ...(detail.pluginSkillMetrics.length > 0
           ? [
               `- **Most Token-Hungry Plugins & Skills**:`,
-              ...fmtPluginSkillLines(detail.pluginSkillMetrics, false)
+              ...fmtPluginSkillLines(detail.pluginSkillMetrics, false, quotaMode)
             ]
           : []),
         ...(detail.modelSwitches.length > 0
           ? [`- **Model Switches (${detail.modelSwitches.length})**:`, ...switchLines]
           : []),
         `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total, peak context ${fmtK(s.tokens.peakContextTokens)}${ceilingPart}, ${Math.round(s.tokens.cacheHitRatio * 100)}% cache hit${chatThinkingPart}` : "N/A (legacy transcript without token counters)"}`,
-        `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
+        ...chatBillingLines,
         `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tool wall @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents) · ${fmtDur(s.time.userIdleMs)} user idle`,
         `- **Turns (${detail.turns.length})**:`,
         ...turnLines,
@@ -687,6 +796,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       return {
         content: [{ type: "text", text: textParts.join("\n") }],
         structuredContent: {
+          billingPlan,
           summary: detail.summary,
           turns: detail.turns,
           plannerSteps: detail.plannerSteps.slice(0, 60),
@@ -803,7 +913,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     {
       title: "Get Skill & Plugin Optimization Analysis",
       description:
-        "Inspect parent plugins and skills (or drill down into a specific plugin/skill) across a chat, project, or all projects—showing share of total spend, share of active time, instruction markdown carry vs. tool execution tokens, child sub-skills/tools, file paths, and optimization prescriptions.",
+        "Inspect parent plugins and skills (or drill down into a specific plugin/skill) across a chat, project, or all projects—showing share of total spend (Pay-as-you-go) or exact context token share (Google AI Plans / Business / Gemini Enterprise), share of active time, instruction markdown carry vs. tool execution tokens, child sub-skills/tools, file paths, and optimization prescriptions.",
       inputSchema: {
         pluginOrSkill: z
           .string()
@@ -821,6 +931,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
     },
     async ({ pluginOrSkill, projectPath, conversationId }) => {
       await scanNow();
+
+      const billingPlan = ctx.db.getBillingPlan();
+      const quotaMode = isQuotaBillingPlan(billingPlan);
+      const activePlan = getBillingPlanOption(billingPlan);
 
       let scopeLabel = "All Projects";
       let totalActiveMs = 0;
@@ -877,7 +991,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       }
 
       const needle = (pluginOrSkill || "").trim().toLowerCase();
-      const matched = needle
+      const filteredMatched = needle
         ? metrics.filter(
             (m) =>
               m.name.toLowerCase().includes(needle) ||
@@ -885,6 +999,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
               m.children.some((ch) => ch.name.toLowerCase().includes(needle))
           )
         : metrics;
+      const matched = quotaMode
+        ? [...filteredMatched].sort(
+            (a, b) =>
+              b.totalTokens - a.totalTokens ||
+              b.drivenActiveMs - a.drivenActiveMs ||
+              a.name.localeCompare(b.name)
+          )
+        : filteredMatched;
 
       const relatedDiagnostics = diagnostics.filter(
         (d) =>
@@ -907,9 +1029,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             }
           ],
           structuredContent: {
+            billingPlan,
             scope: scopeLabel,
             totalActiveMs,
-            totalEstimatedCostUsd,
+            totalEstimatedCostUsd: quotaMode ? null : totalEstimatedCostUsd,
             items: [],
             relatedDiagnostics
           }
@@ -921,9 +1044,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           m.drivenCostUsd !== null
             ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% of spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.)`.replace("$$", "$")
             : "Unpriced";
-        const childLines = m.children.slice(0, 12).map((ch) => {
-          const chCost =
-            ch.drivenCostUsd !== null
+        const orderedChildren = quotaMode
+          ? [...m.children].sort(
+              (a, b) =>
+                b.totalTokens - a.totalTokens ||
+                b.drivenActiveMs - a.drivenActiveMs ||
+                a.name.localeCompare(b.name)
+            )
+          : m.children;
+        const childLines = orderedChildren.slice(0, 12).map((ch) => {
+          const chMetric = quotaMode
+            ? ` · ${formatTokenSharePct(ch.totalTokens, m.totalTokens)} share`
+            : ch.drivenCostUsd !== null
               ? ` · $$${ch.drivenCostUsd.toFixed(ch.drivenCostUsd < 0.1 ? 4 : 2)}`.replace("$$", "$")
               : "";
           const flags = [
@@ -933,7 +1065,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           ]
             .filter(Boolean)
             .join(", ");
-          return `    - [${ch.kind}] \`${ch.name}\`: ${fmtDur(ch.drivenActiveMs)}${chCost} · +${fmtK(ch.instructionTokens)} instr / +${fmtK(ch.executionTokens)} exec · ${ch.calls} calls${flags ? ` [${flags}]` : ""}`;
+          return `    - [${ch.kind}] \`${ch.name}\`: ${fmtDur(ch.drivenActiveMs)}${chMetric} · +${fmtK(ch.instructionTokens)} instr / +${fmtK(ch.executionTokens)} exec · ${ch.calls} calls${flags ? ` [${flags}]` : ""}`;
         });
 
         const errSamplesNote =
@@ -949,9 +1081,16 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
 
         return [
           `## ${idx + 1}. [${m.kind}] ${m.name}`,
-          `- **Driven Spend**: ${spendStr}`,
-          `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`,
-          `- **Context Footprint**: +${fmtK(m.totalTokens)} tokens (${Math.round(m.tokenShare * 100)}% of context reads — +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`,
+          ...(quotaMode
+            ? [
+                `- **Context Share**: ${Math.round(m.tokenShare * 100)}% of scope (+${fmtK(m.totalTokens)} tokens — +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`,
+                `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`
+              ]
+            : [
+                `- **Driven Spend**: ${spendStr}`,
+                `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`,
+                `- **Context Footprint**: +${fmtK(m.totalTokens)} tokens (${Math.round(m.tokenShare * 100)}% of context reads — +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`
+              ]),
           ...(m.targetPaths.length > 0
             ? [`- **Skill / Target Paths**: ${m.targetPaths.map((p) => `\`${p}\``).join(", ")}`]
             : []),
@@ -962,17 +1101,21 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         ].join("\n");
       });
 
+      const planNote = quotaMode
+        ? `\nBilling Plan: ${activePlan.label} (USD hidden — ranked by exact context tokens & active time)`
+        : "";
       return {
         content: [
           {
             type: "text",
-            text: `# Skill & Plugin Optimization (${scopeLabel})\n\n${blocks.join("\n\n")}`
+            text: `# Skill & Plugin Optimization (${scopeLabel})${planNote}\n\n${blocks.join("\n\n")}`
           }
         ],
         structuredContent: {
+          billingPlan,
           scope: scopeLabel,
           totalActiveMs,
-          totalEstimatedCostUsd,
+          totalEstimatedCostUsd: quotaMode ? null : totalEstimatedCostUsd,
           items: matched,
           relatedDiagnostics
         }
