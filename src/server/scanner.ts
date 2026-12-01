@@ -25,12 +25,25 @@ import type {
   SurfaceType,
   SwarmRole
 } from "../shared/types.js";
-import { analyzeConversation } from "./analytics.js";
+import { analyzeConversation, analyzeDbOnlyConversation } from "./analytics.js";
+import {
+  getCompanionDbSignature,
+  readConversationGenMetadata,
+  readConversationSummaries,
+  readTrajectoryMetadataBlob,
+  type AntigravitySummaryRecord,
+  type CompanionDbSignature
+} from "./antigravityDb.js";
 import {
   fetchSidebarConversationTitles,
   type SidebarConversationTitle
 } from "./conversationTitles.js";
-import type { HookEventRow, TrackerDatabase } from "./db.js";
+import {
+  ENRICHMENT_SCHEMA_VERSION,
+  type HookEventRow,
+  type StoredConversationRow,
+  type TrackerDatabase
+} from "./db.js";
 import { ingestHookEvents } from "./hookIngestor.js";
 import { parseTranscriptFile, type ParsedTranscript } from "./transcriptParser.js";
 
@@ -73,6 +86,27 @@ interface SwarmDirMetadata {
   rosterLinks: ChildConversationLink[];
   latestMtimeMs: number;
 }
+
+interface AntigravityRootState {
+  surface: SurfaceType;
+  rootDir: string;
+  summaries: Map<string, AntigravitySummaryRecord>;
+}
+
+interface DiscoveredDbOnly {
+  conversationId: string;
+  dbPath: string;
+  surface: SurfaceType;
+  companionSig: CompanionDbSignature;
+}
+
+const EMPTY_COMPANION_DB_SIG: CompanionDbSignature = {
+  dbPath: "",
+  exists: false,
+  dbMtimeMs: 0,
+  walSize: 0,
+  walMtimeMs: 0
+};
 
 const IGNORED_PATH_PREFIXES = [
   "/tmp/",
@@ -599,6 +633,274 @@ function discoverTranscripts(
   return Array.from(byConv.values());
 }
 
+/**
+ * Derives unique Antigravity root directories (`<root>/brain` -> `<root>`) from configured `brainRoots`
+ * and loads `conversation_summaries.db` once per root.
+ */
+function deriveAntigravityRoots(brainRoots: BrainRootConfig[]): AntigravityRootState[] {
+  const roots: AntigravityRootState[] = [];
+  const seenKeys = new Set<string>();
+  const normalizeWorkspacePath = (p: string) => resolveWorktreeMainRoot(p);
+
+  for (const root of brainRoots) {
+    const cleanDir = root.dir.replace(/[\\/]+$/, "");
+    if (path.basename(cleanDir) !== "brain") continue;
+    const rootDir = path.dirname(cleanDir);
+    const dedupKey = path.resolve(rootDir);
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    roots.push({
+      surface: root.surface,
+      rootDir,
+      summaries: readConversationSummaries(rootDir, normalizeWorkspacePath)
+    });
+  }
+
+  return roots;
+}
+
+function findInRoots<T>(
+  roots: AntigravityRootState[],
+  preferredSurface: SurfaceType | undefined,
+  lookup: (root: AntigravityRootState) => T | null
+): T | null {
+  if (preferredSurface && preferredSurface !== "unknown") {
+    for (const root of roots) {
+      if (root.surface !== preferredSurface) continue;
+      const hit = lookup(root);
+      if (hit !== null) return hit;
+    }
+  }
+  for (const root of roots) {
+    const hit = lookup(root);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+
+function findSummaryRecord(
+  roots: AntigravityRootState[],
+  conversationId: string,
+  preferredSurface?: SurfaceType
+): AntigravitySummaryRecord | null {
+  return findInRoots(
+    roots,
+    preferredSurface,
+    (root) => root.summaries.get(conversationId) ?? null
+  );
+}
+
+function getCompanionDbSigForConversation(
+  roots: AntigravityRootState[],
+  conversationId: string,
+  preferredSurface?: SurfaceType
+): CompanionDbSignature {
+  return (
+    findInRoots(roots, preferredSurface, (root) => {
+      const candidate = path.join(root.rootDir, "conversations", `${conversationId}.db`);
+      return fs.existsSync(candidate) ? getCompanionDbSignature(candidate) : null;
+    }) ?? EMPTY_COMPANION_DB_SIG
+  );
+}
+
+function isCompanionDbUnchanged(
+  sig: CompanionDbSignature,
+  existingConv: StoredConversationRow | null
+): boolean {
+  if (!sig.exists) return true;
+  if (!existingConv) return false;
+  return (
+    Math.abs(existingConv.dbMtimeMs - sig.dbMtimeMs) < 1 &&
+    existingConv.dbWalSize === sig.walSize
+  );
+}
+
+/**
+ * Checks whether companion DB, hook events, project overrides, and schema version are unchanged
+ * for an already-indexed conversation so incremental scans can skip re-parsing.
+ */
+function canSkipByCommonSignals(
+  db: TrackerDatabase,
+  conversationId: string,
+  existingConv: StoredConversationRow | null,
+  companionSig: CompanionDbSignature,
+  touchedByHooks: Set<string>,
+  needsEnrichmentBackfill: boolean
+): existingConv is StoredConversationRow {
+  if (!existingConv || needsEnrichmentBackfill) return false;
+  if (!isCompanionDbUnchanged(companionSig, existingConv)) return false;
+
+  const latestHookTs = db.getLatestHookTsForConversation(conversationId);
+  const hookUnchanged =
+    !touchedByHooks.has(conversationId) && latestHookTs <= existingConv.indexedAtMs;
+  if (!hookUnchanged) return false;
+
+  const override = db.getProjectOverride(conversationId);
+  return !override || override.updatedAtMs <= existingConv.indexedAtMs;
+}
+
+function maybeSyncSkippedRunStatus(
+  db: TrackerDatabase,
+  conversationId: string,
+  existingConv: StoredConversationRow,
+  summaryRecord: AntigravitySummaryRecord | null
+): void {
+  if (summaryRecord && existingConv.runStatus !== summaryRecord.runStatus) {
+    db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
+  }
+}
+
+function mergeSummarySubagentLinks(
+  roots: AntigravityRootState[],
+  subagentLinks: Map<
+    string,
+    { parentConversationId: string; role: string | null; typeName: string | null }
+  >
+): void {
+  for (const root of roots) {
+    for (const summary of root.summaries.values()) {
+      if (
+        !summary.parentConversationId ||
+        summary.parentConversationId === summary.conversationId
+      ) {
+        continue;
+      }
+
+      const existing = subagentLinks.get(summary.conversationId);
+      const summaryRole = summary.subagentRole || summary.agentName || null;
+      const summaryType =
+        summary.agentName && summary.agentName !== summaryRole
+          ? summary.agentName
+          : null;
+
+      if (!existing) {
+        subagentLinks.set(summary.conversationId, {
+          parentConversationId: summary.parentConversationId,
+          role: summaryRole,
+          typeName: summaryType
+        });
+      } else {
+        const nextRole = existing.role || summaryRole;
+        const nextType =
+          existing.typeName === "swarm"
+            ? "swarm"
+            : existing.typeName ||
+              (summary.agentName && summary.agentName !== nextRole
+                ? summary.agentName
+                : null);
+        subagentLinks.set(summary.conversationId, {
+          parentConversationId: existing.parentConversationId || summary.parentConversationId,
+          role: nextRole,
+          typeName: nextType
+        });
+      }
+    }
+  }
+}
+
+function updateProjectIdSiblingMap(
+  projectIdToPath: Map<string, string>,
+  conversationId: string,
+  projectPath: string,
+  projectSource: ProjectSource,
+  sidebarTitles: Map<string, SidebarConversationTitle>
+): void {
+  const itemSidebarProjectId =
+    sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
+  if (
+    itemSidebarProjectId &&
+    !isStandaloneProjectId(itemSidebarProjectId) &&
+    !isVirtualProjectPath(projectPath) &&
+    (projectSource === "hook" ||
+      projectSource === "manual" ||
+      projectSource === "summary_db" ||
+      !projectIdToPath.has(itemSidebarProjectId))
+  ) {
+    projectIdToPath.set(itemSidebarProjectId, projectPath);
+  }
+}
+
+function resolveConversationTitles(
+  conversationId: string,
+  isSubagent: boolean,
+  sidebarTitles: Map<string, SidebarConversationTitle>,
+  summaryRecord: AntigravitySummaryRecord | null
+): {
+  customTitle: string | null;
+  summaryTitle: string | null;
+  subagentSummaryRole: string | null;
+  nonCustomSidebarTitle: string | null;
+} {
+  const sidebarEntry = sidebarTitles.get(conversationId);
+  const customTitle =
+    sidebarEntry?.isCustomTitle && sidebarEntry.title.trim()
+      ? sidebarEntry.title.trim()
+      : null;
+  const summaryTitle = summaryRecord?.title?.trim()
+    ? sanitizePreviewText(summaryRecord.title.trim(), 120)
+    : null;
+  const subagentSummaryRole =
+    isSubagent && !summaryTitle && summaryRecord?.subagentRole?.trim()
+      ? sanitizePreviewText(summaryRecord.subagentRole.trim(), 120)
+      : null;
+  const nonCustomSidebarTitle =
+    !isSubagent && !sidebarEntry?.isCustomTitle && sidebarEntry?.title.trim()
+      ? sidebarEntry.title.trim()
+      : null;
+
+  return {
+    customTitle,
+    summaryTitle,
+    subagentSummaryRole,
+    nonCustomSidebarTitle
+  };
+}
+
+function buildEffectiveSyncTitles(
+  sidebarTitles: Map<string, SidebarConversationTitle>,
+  roots: AntigravityRootState[],
+  subagentLinks: Map<
+    string,
+    { parentConversationId: string; role: string | null; typeName: string | null }
+  >
+): Map<string, SidebarConversationTitle> {
+  const merged = new Map<string, SidebarConversationTitle>();
+
+  for (const [convId, entry] of sidebarTitles.entries()) {
+    if (entry.isCustomTitle && entry.title) {
+      merged.set(convId, entry);
+      continue;
+    }
+    const summaryTitle = findSummaryRecord(roots, convId)?.title?.trim();
+    if (summaryTitle) {
+      merged.set(convId, {
+        ...entry,
+        title: sanitizePreviewText(summaryTitle, 120)
+      });
+    } else {
+      merged.set(convId, entry);
+    }
+  }
+
+  for (const root of roots) {
+    for (const summary of root.summaries.values()) {
+      if (summary.parentConversationId || subagentLinks.has(summary.conversationId)) {
+        continue;
+      }
+      const cleanSummaryTitle = summary.title.trim();
+      if (!cleanSummaryTitle || merged.has(summary.conversationId)) {
+        continue;
+      }
+      merged.set(summary.conversationId, {
+        title: sanitizePreviewText(cleanSummaryTitle, 120),
+        isCustomTitle: false
+      });
+    }
+  }
+
+  return merged;
+}
+
 function resolveProject(
   conversationId: string,
   parsed: ParsedTranscript | null,
@@ -609,7 +911,8 @@ function resolveProject(
     { parentConversationId: string; role: string | null; typeName: string | null }
   >,
   sidebarTitles: Map<string, SidebarConversationTitle>,
-  projectIdToPath: Map<string, string>
+  projectIdToPath: Map<string, string>,
+  summaryWorkspacePaths: string[] = []
 ): {
   projectPath: string;
   projectSource: ProjectSource;
@@ -692,7 +995,23 @@ function resolveProject(
     }
   }
 
-  // 4. Sidebar ConversationService metadata.projectId
+  // 4. Authoritative Antigravity SQLite workspace_uris (conversation_summaries.db or trajectory_metadata_blob)
+  for (const wp of summaryWorkspacePaths) {
+    if (wp) {
+      const normalizedWp = resolveWorktreeMainRoot(wp);
+      if (!isIgnoredSystemPath(normalizedWp)) {
+        return {
+          projectPath: normalizedWp,
+          projectSource: "summary_db",
+          parentConversationId,
+          subagentRole,
+          subagentType
+        };
+      }
+    }
+  }
+
+  // 5. Sidebar ConversationService metadata.projectId
   const sidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
   if (isOutsideOfProjectId(sidebarProjectId)) {
     return {
@@ -716,7 +1035,7 @@ function resolveProject(
     }
   }
 
-  // 5. Heuristic inference from file & command paths referenced in transcript
+  // 6. Heuristic inference from file & command paths referenced in transcript
   if (parsed) {
     const inferred = inferProjectFromPaths(parsed.candidatePaths);
     if (inferred) {
@@ -730,7 +1049,7 @@ function resolveProject(
     }
   }
 
-  // 6. CLI standalone conversation without an active workspace/repo
+  // 7. CLI standalone conversation without an active workspace/repo
   if (isDefaultCliProjectId(sidebarProjectId)) {
     return {
       projectPath: CONVERSATIONS_PROJECT_PATH,
@@ -778,18 +1097,27 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     () => new Map<string, SidebarConversationTitle>()
   );
 
+  const antigravityRoots = deriveAntigravityRoots(brainRoots);
+  const needsEnrichmentBackfill =
+    db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION;
+
   const hookResult = ingestHookEvents(db, eventsPath);
   const touchedByHooks = new Set(hookResult.touchedConversationIds);
 
   const discovered = discoverTranscripts(brainRoots, db);
   const toProcess: DiscoveredTranscript[] = [];
+  const companionSigByConvId = new Map<string, CompanionDbSignature>();
   let skipped = 0;
 
   for (const item of discovered) {
     const indexed = db.getIndexedFile(item.transcriptPath);
     const existingConv = db.getConversationRecord(item.conversationId);
-    const latestHookTs = db.getLatestHookTsForConversation(item.conversationId);
-    const override = db.getProjectOverride(item.conversationId);
+    const companionSig = getCompanionDbSigForConversation(
+      antigravityRoots,
+      item.conversationId,
+      item.surface
+    );
+    companionSigByConvId.set(item.conversationId, companionSig);
 
     const fileUnchanged =
       indexed !== null &&
@@ -797,18 +1125,87 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
       Math.abs(indexed.mtimeMs - item.mtimeMs) < 1 &&
       (!existingConv || item.swarmMetaMtimeMs <= existingConv.indexedAtMs);
 
-    const hookUnchanged =
-      !touchedByHooks.has(item.conversationId) &&
-      (!existingConv || latestHookTs <= existingConv.indexedAtMs);
-
-    const overrideUnchanged =
-      !override || !existingConv || override.updatedAtMs <= existingConv.indexedAtMs;
-
-    if (fileUnchanged && hookUnchanged && overrideUnchanged && existingConv) {
+    if (
+      fileUnchanged &&
+      canSkipByCommonSignals(
+        db,
+        item.conversationId,
+        existingConv,
+        companionSig,
+        touchedByHooks,
+        needsEnrichmentBackfill
+      )
+    ) {
+      maybeSyncSkippedRunStatus(
+        db,
+        item.conversationId,
+        existingConv,
+        findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+      );
       skipped += 1;
       continue;
     }
     toProcess.push(item);
+  }
+
+  // Discover .db-only conversations under <rootDir>/conversations/*.db with no matching transcript.
+  const transcriptConvIds = new Set(discovered.map((d) => d.conversationId));
+  const seenDbOnlyIds = new Set<string>();
+  const dbOnlyToProcess: DiscoveredDbOnly[] = [];
+  let dbOnlyDiscoveredCount = 0;
+
+  for (const root of antigravityRoots) {
+    const convDbDir = path.join(root.rootDir, "conversations");
+    if (!fs.existsSync(convDbDir)) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(convDbDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isFile() || entry.name.startsWith(".")) continue;
+      if (!entry.name.toLowerCase().endsWith(".db")) continue;
+      const convId = entry.name.slice(0, -3);
+      if (!convId || transcriptConvIds.has(convId) || seenDbOnlyIds.has(convId)) {
+        continue;
+      }
+      seenDbOnlyIds.add(convId);
+
+      const dbPath = path.join(convDbDir, entry.name);
+      const companionSig = getCompanionDbSignature(dbPath);
+      if (!companionSig.exists) continue;
+
+      const existingConv = db.getConversationRecord(convId);
+      if (
+        canSkipByCommonSignals(
+          db,
+          convId,
+          existingConv,
+          companionSig,
+          touchedByHooks,
+          needsEnrichmentBackfill
+        )
+      ) {
+        maybeSyncSkippedRunStatus(
+          db,
+          convId,
+          existingConv,
+          findSummaryRecord(antigravityRoots, convId, root.surface)
+        );
+        dbOnlyDiscoveredCount += 1;
+        skipped += 1;
+        continue;
+      }
+
+      dbOnlyToProcess.push({
+        conversationId: convId,
+        dbPath,
+        surface: root.surface,
+        companionSig
+      });
+    }
   }
 
   // Read .system_generated/swarm metadata for discovered transcripts when present.
@@ -836,7 +1233,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
-  // Merge newly discovered subagent & swarm links with already-stored links in DB.
+  // Merge newly discovered subagent, swarm, and conversation_summaries.db links with stored DB links.
   const subagentLinks = db.getSubagentLinkMap();
   for (const [convId, parsed] of parsedMap.entries()) {
     for (const tc of parsed.toolCalls) {
@@ -882,6 +1279,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
+  mergeSummarySubagentLinks(antigravityRoots, subagentLinks);
+
   const swarmParentsSet = new Set<string>();
   for (const link of subagentLinks.values()) {
     if (link.typeName === "swarm") {
@@ -889,12 +1288,30 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
-  // Sort toProcess so parents are analyzed and persisted before their subagents/workers.
-  toProcess.sort((a, b) => {
-    const aIsChild = subagentLinks.has(a.conversationId) ? 1 : 0;
-    const bIsChild = subagentLinks.has(b.conversationId) ? 1 : 0;
-    return aIsChild - bIsChild;
-  });
+  const sortByParentFirst = <T extends { conversationId: string; surface: SurfaceType }>(
+    items: T[]
+  ) => {
+    items.sort((a, b) => {
+      const aSummary = findSummaryRecord(antigravityRoots, a.conversationId, a.surface);
+      const bSummary = findSummaryRecord(antigravityRoots, b.conversationId, b.surface);
+      const aDepth =
+        aSummary && aSummary.nestingDepth > 0
+          ? aSummary.nestingDepth
+          : subagentLinks.has(a.conversationId)
+            ? 1
+            : 0;
+      const bDepth =
+        bSummary && bSummary.nestingDepth > 0
+          ? bSummary.nestingDepth
+          : subagentLinks.has(b.conversationId)
+            ? 1
+            : 0;
+      return aDepth - bDepth;
+    });
+  };
+
+  sortByParentFirst(toProcess);
+  sortByParentFirst(dbOnlyToProcess);
 
   const projectIdToPath = db.buildProjectIdPathMap(sidebarTitles);
 
@@ -903,6 +1320,17 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     const parsed = parsedMap.get(item.conversationId);
     if (!parsed) continue;
     try {
+      const summaryRecord = findSummaryRecord(
+        antigravityRoots,
+        item.conversationId,
+        item.surface
+      );
+      const companionSig =
+        companionSigByConvId.get(item.conversationId) ?? EMPTY_COMPANION_DB_SIG;
+      const genMetadata = companionSig.exists
+        ? readConversationGenMetadata(companionSig.dbPath)
+        : undefined;
+
       const hookEvents = db.getHookEventsForConversation(item.conversationId);
       const meta = resolveProject(
         item.conversationId,
@@ -911,20 +1339,17 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         db,
         subagentLinks,
         sidebarTitles,
-        projectIdToPath
+        projectIdToPath,
+        summaryRecord?.workspacePaths ?? []
       );
-      const itemSidebarProjectId =
-        sidebarTitles.get(item.conversationId)?.projectId?.trim() ?? "";
-      if (
-        itemSidebarProjectId &&
-        !isStandaloneProjectId(itemSidebarProjectId) &&
-        !isVirtualProjectPath(meta.projectPath) &&
-        (meta.projectSource === "hook" ||
-          meta.projectSource === "manual" ||
-          !projectIdToPath.has(itemSidebarProjectId))
-      ) {
-        projectIdToPath.set(itemSidebarProjectId, meta.projectPath);
-      }
+      updateProjectIdSiblingMap(
+        projectIdToPath,
+        item.conversationId,
+        meta.projectPath,
+        meta.projectSource,
+        sidebarTitles
+      );
+
       const swarmMeta = swarmMetaMap.get(item.conversationId);
       const isSwarmChild = meta.subagentType === "swarm";
       const swarmRole: SwarmRole | null = isSwarmChild
@@ -942,18 +1367,48 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
           ? swarmMeta.tasks
           : undefined;
 
-      const sidebarTitle = !meta.parentConversationId
-        ? (sidebarTitles.get(item.conversationId)?.title || null)
+      const isSubagent = Boolean(meta.parentConversationId);
+      const titleChoice = resolveConversationTitles(
+        item.conversationId,
+        isSubagent,
+        sidebarTitles,
+        summaryRecord
+      );
+      const sidebarTitleForAnalyze = !isSubagent
+        ? (titleChoice.customTitle ??
+          titleChoice.summaryTitle ??
+          titleChoice.nonCustomSidebarTitle ??
+          null)
         : null;
 
       const analyzed = analyzeConversation(parsed, hookEvents, {
         surface: item.surface,
         ...meta,
-        sidebarTitle,
+        sidebarTitle: sidebarTitleForAnalyze,
         swarmRole,
         swarmTitle,
-        swarmTasks
+        swarmTasks,
+        genMetadata,
+        telemetrySource: "transcript",
+        runStatus: summaryRecord?.runStatus ?? "idle",
+        dbMtimeMs: companionSig.dbMtimeMs,
+        dbWalSize: companionSig.walSize,
+        autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
       });
+
+      if (isSubagent) {
+        const subagentTitleOverride =
+          titleChoice.customTitle ??
+          titleChoice.summaryTitle ??
+          titleChoice.subagentSummaryRole;
+        if (subagentTitleOverride) {
+          analyzed.title = subagentTitleOverride;
+          if (titleChoice.customTitle || titleChoice.summaryTitle) {
+            analyzed.titleSource = "sidebar";
+          }
+        }
+      }
+
       db.upsertConversation(analyzed);
       db.upsertIndexedFile({
         path: item.transcriptPath,
@@ -970,6 +1425,94 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
+  for (const item of dbOnlyToProcess) {
+    try {
+      const genMetadata = readConversationGenMetadata(item.dbPath);
+      if (genMetadata.length === 0) {
+        continue;
+      }
+      dbOnlyDiscoveredCount += 1;
+
+      const summaryRecord = findSummaryRecord(
+        antigravityRoots,
+        item.conversationId,
+        item.surface
+      );
+      const trajectoryMeta = readTrajectoryMetadataBlob(item.dbPath);
+      const hookEvents = db.getHookEventsForConversation(item.conversationId);
+
+      const summaryWorkspaceCandidates =
+        summaryRecord && summaryRecord.workspacePaths.length > 0
+          ? [...summaryRecord.workspacePaths, ...(trajectoryMeta?.workspacePaths ?? [])]
+          : (trajectoryMeta?.workspacePaths ?? []);
+
+      const meta = resolveProject(
+        item.conversationId,
+        null,
+        hookEvents,
+        db,
+        subagentLinks,
+        sidebarTitles,
+        projectIdToPath,
+        summaryWorkspaceCandidates
+      );
+      updateProjectIdSiblingMap(
+        projectIdToPath,
+        item.conversationId,
+        meta.projectPath,
+        meta.projectSource,
+        sidebarTitles
+      );
+
+      const isSubagent = Boolean(meta.parentConversationId);
+      const titleChoice = resolveConversationTitles(
+        item.conversationId,
+        isSubagent,
+        sidebarTitles,
+        summaryRecord
+      );
+      const resolvedTitle =
+        titleChoice.customTitle ??
+        titleChoice.summaryTitle ??
+        titleChoice.subagentSummaryRole ??
+        (isSubagent && meta.subagentRole ? sanitizePreviewText(meta.subagentRole, 120) : null) ??
+        titleChoice.nonCustomSidebarTitle ??
+        "";
+
+      const startedAtMs = trajectoryMeta?.startedAtMs ?? 0;
+      const endedAtMs = Math.max(
+        summaryRecord?.lastModifiedMs ?? 0,
+        item.companionSig.walMtimeMs,
+        item.companionSig.dbMtimeMs
+      );
+
+      const analyzed = analyzeDbOnlyConversation({
+        conversationId: item.conversationId,
+        surface: item.surface,
+        projectPath: meta.projectPath,
+        projectSource: meta.projectSource,
+        title: resolvedTitle,
+        parentConversationId: meta.parentConversationId,
+        subagentRole: meta.subagentRole,
+        subagentType: meta.subagentType,
+        runStatus: summaryRecord?.runStatus ?? "idle",
+        startedAtMs,
+        endedAtMs,
+        dbPath: item.dbPath,
+        dbMtimeMs: item.companionSig.dbMtimeMs,
+        dbWalSize: item.companionSig.walSize,
+        genMetadata,
+        autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+      });
+      db.upsertConversation(analyzed);
+      indexedCount += 1;
+    } catch (err) {
+      process.stderr.write(
+        `[flight-recorder] skip db-only conversation ${item.conversationId}: ${err instanceof Error ? err.message : String(err)}\n`
+      );
+    }
+  }
+
   // Pass 2: If any existing child subagent/worker in DB now has a newly discovered parent link
   // or its parent gained a project path, propagate parent linkage cleanly.
   for (const [childId, link] of subagentLinks.entries()) {
@@ -979,8 +1522,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
 
     const needsLinkUpdate =
       childRow.parentConversationId !== link.parentConversationId ||
-      childRow.subagentRole !== link.role ||
-      childRow.subagentType !== link.typeName;
+      (link.role !== null && childRow.subagentRole !== link.role) ||
+      (link.typeName !== null && childRow.subagentType !== link.typeName);
 
     const needsProjectInherit =
       childRow.projectSource !== "manual" &&
@@ -1029,14 +1572,23 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
+  const effectiveTitlesForSync = buildEffectiveSyncTitles(
+    sidebarTitles,
+    antigravityRoots,
+    subagentLinks
+  );
   const titlesUpdated =
-    sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0;
+    effectiveTitlesForSync.size > 0 ? db.syncSidebarTitles(effectiveTitlesForSync) : 0;
   const projectsUpdated =
     sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
 
+  if (needsEnrichmentBackfill) {
+    db.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION);
+  }
+
   return {
     hookEventsIngested: hookResult.ingestedCount,
-    transcriptsDiscovered: discovered.length,
+    transcriptsDiscovered: discovered.length + dbOnlyDiscoveredCount,
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
     titlesUpdated,
