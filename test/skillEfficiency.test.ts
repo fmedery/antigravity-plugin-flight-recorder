@@ -742,7 +742,9 @@ test("TTL cache miss preserves guiding workflow, compaction reset clears it, and
           totalContextTokens: 3_000,
           cacheHitRatio: 0,
           isCacheMiss: true,
-          cacheMissCause: "Context compaction or prefix reset",
+          cacheMissCause: "Context compaction (-5.0k)",
+          isCompaction: true,
+          compactedTokens: 5_000,
           thinkingChars: 100,
           contentChars: 100,
           toolCallCount: 0,
@@ -1630,6 +1632,217 @@ test("computeScopeSkillEfficiency and mergePluginSkillMetrics capture, deduplica
     const mergedCli = merged[0].children.find((c) => c.name === "task-start");
     assert.equal(mergedCli?.errorSamples?.[0]?.count, 4);
     assert.equal(mergedCli?.errorSamples?.length, 3);
+  } finally {
+    clearInstalledPluginsCache();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("guiding skill survives Prefix change or cache eviction and resets only on true compaction; calibrated compaction_cliff and thinking citation diagnostics", () => {
+  const t0 = Date.parse("2026-11-30T14:00:00Z");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-calib-eff-"));
+  try {
+    const spBrain = path.join(tmp, "superpowers", "skills", "brainstorming");
+    fs.mkdirSync(spBrain, { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "superpowers", "plugin.json"),
+      JSON.stringify({ name: "superpowers", displayName: "Superpowers" })
+    );
+    fs.writeFileSync(
+      path.join(spBrain, "SKILL.md"),
+      "---\nname: brainstorming\n---\n# Brainstorming\n"
+    );
+    const reg = discoverInstalledPlugins([tmp]);
+
+    const makeStep = (
+      stepIndex: number,
+      overrides: Partial<ConversationEfficiencyInput["plannerSteps"][number]>
+    ): ConversationEfficiencyInput["plannerSteps"][number] => {
+      const createdAtMs = overrides.createdAtMs ?? t0 + stepIndex * 20_000;
+      const modelDurationMs = overrides.modelDurationMs ?? 2_000;
+      return {
+        stepIndex,
+        turnIndex: 0,
+        model: "gemini-4-neon-high",
+        createdAtMs,
+        completedAtMs: overrides.completedAtMs ?? createdAtMs + modelDurationMs,
+        modelDurationMs,
+        inputTokens: 10_000,
+        cacheReadTokens: 90_000,
+        outputTokens: 500,
+        totalContextTokens: 100_000,
+        cacheHitRatio: 0.9,
+        isCacheMiss: false,
+        cacheMissCause: null,
+        thinkingChars: 100,
+        contentChars: 100,
+        toolCallCount: 0,
+        status: "DONE",
+        attributedSummary: "",
+        ...overrides
+      };
+    };
+
+    // 1. Guiding skill survives "Prefix change or cache eviction", resets only on isCompaction === true
+    const guideRes = computeScopeSkillEfficiency(
+      [
+        {
+          conversationId: "conv-guide-compaction",
+          parentConversationId: null,
+          activeMs: 51_000,
+          hasTokenTelemetry: true,
+          filesTouched: [],
+          plannerSteps: [
+            makeStep(1, { modelDurationMs: 10_000 }),
+            makeStep(2, {
+              modelDurationMs: 10_000,
+              isCacheMiss: true,
+              cacheMissCause: "Prefix change or cache eviction",
+              isCompaction: false
+            }),
+            makeStep(3, { modelDurationMs: 10_000 }),
+            makeStep(4, {
+              modelDurationMs: 10_000,
+              totalContextTokens: 40_000,
+              isCacheMiss: true,
+              cacheMissCause: "Context compaction (-464.0k)",
+              isCompaction: true,
+              compactedTokens: 464_000
+            }),
+            makeStep(5, { modelDurationMs: 10_000, totalContextTokens: 45_000 })
+          ],
+          toolCalls: [
+            {
+              id: 1,
+              stepIndex: 2,
+              plannerStepIndex: 1,
+              turnIndex: 0,
+              toolCallId: "sp-g1",
+              toolName: "read_file",
+              category: "skill",
+              mcpServer: null,
+              skillName: "brainstorming",
+              skillPlugin: "superpowers",
+              targetPath: path.join(spBrain, "SKILL.md"),
+              childConversationId: null,
+              startedAtMs: t0 + 30_000,
+              completedAtMs: t0 + 31_000,
+              durationMs: 1_000,
+              argsPreview: "",
+              resultBytes: 1_000,
+              estResultTokens: 250,
+              attributedInputTokens: 1_000,
+              compoundedCacheTokens: 0,
+              isError: false,
+              errorPreview: null
+            }
+          ]
+        }
+      ],
+      DEFAULT_PRICING_RULES,
+      { registry: reg }
+    );
+    // Step 1 (10s) + tool (1s) + Step 2 prefix miss (10s) + Step 3 post-prefix (10s) = 31s;
+    // Step 4 true compaction (10s) & Step 5 (10s) cleared!
+    assert.equal(guideRes.pluginSkillMetrics[0].drivenActiveMs, 31_000);
+
+    // 2. Healthy 260k Gemini 4 (512k ceiling = 51%) must NOT emit compaction_cliff,
+    //    and slow step cites (2.1k thinking · 823 reply)
+    const healthyG4 = computeScopeSkillEfficiency(
+      [
+        {
+          conversationId: "conv-g4-healthy",
+          parentConversationId: null,
+          activeMs: 12_000,
+          hasTokenTelemetry: true,
+          filesTouched: [],
+          plannerSteps: [
+            makeStep(1, {
+              model: "gemini-4-neon-high",
+              modelDurationMs: 12_000,
+              totalContextTokens: 260_000,
+              liveContextTokens: 260_000,
+              contextLimitTokens: 512_000,
+              outputTokens: 2_963,
+              thinkingTokens: 2_140,
+              responseTokens: 823
+            })
+          ],
+          toolCalls: []
+        }
+      ],
+      DEFAULT_PRICING_RULES,
+      { registry: reg }
+    );
+    const healthyDiags = healthyG4.diagnosticsByConv.get("conv-g4-healthy") ?? [];
+    assert.equal(
+      healthyDiags.some((d) => d.category === "compaction_cliff"),
+      false
+    );
+    const slow = healthyDiags.find((d) => d.category === "slow_step");
+    assert.ok(slow);
+    assert.match(slow.detail, /\(2\.1k thinking · 823 reply\)/);
+
+    // 3. Warning at >=80% (410k/512k) and Critical at >=95% or true compaction (-464.0k on 512k ceiling)
+    const warnG4 = computeScopeSkillEfficiency(
+      [
+        {
+          conversationId: "conv-g4-warn",
+          parentConversationId: null,
+          activeMs: 4_000,
+          hasTokenTelemetry: true,
+          filesTouched: [],
+          plannerSteps: [
+            makeStep(1, {
+              totalContextTokens: 410_000,
+              liveContextTokens: 410_000,
+              contextLimitTokens: 512_000
+            })
+          ],
+          toolCalls: []
+        },
+        {
+          conversationId: "conv-g4-crit",
+          parentConversationId: null,
+          activeMs: 6_000,
+          hasTokenTelemetry: true,
+          filesTouched: [],
+          plannerSteps: [
+            makeStep(1, {
+              totalContextTokens: 490_000,
+              liveContextTokens: 490_000,
+              contextLimitTokens: 512_000
+            }),
+            makeStep(2, {
+              totalContextTokens: 40_000,
+              liveContextTokens: 40_000,
+              contextLimitTokens: 512_000,
+              isCacheMiss: true,
+              cacheMissCause: "Context compaction (-464.0k)",
+              isCompaction: true,
+              compactedTokens: 464_000
+            })
+          ],
+          toolCalls: []
+        }
+      ],
+      DEFAULT_PRICING_RULES,
+      { registry: reg }
+    );
+    const warnCliffs = (warnG4.diagnosticsByConv.get("conv-g4-warn") ?? []).filter(
+      (d) => d.category === "compaction_cliff"
+    );
+    assert.equal(warnCliffs.length, 1);
+    assert.equal(warnCliffs[0].severity, "warning");
+    assert.match(warnCliffs[0].title + " " + warnCliffs[0].detail, /512k/);
+
+    const critCliffs = (warnG4.diagnosticsByConv.get("conv-g4-crit") ?? []).filter(
+      (d) => d.category === "compaction_cliff"
+    );
+    assert.ok(critCliffs.some((d) => d.severity === "critical"));
+    const crit = critCliffs.find((d) => d.severity === "critical")!;
+    assert.match(crit.title + " " + crit.detail, /-464\.0k/);
+    assert.match(crit.title + " " + crit.detail, /512k/);
   } finally {
     clearInstalledPluginsCache();
     fs.rmSync(tmp, { recursive: true, force: true });

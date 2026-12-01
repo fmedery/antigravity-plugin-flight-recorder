@@ -11,6 +11,7 @@ import type {
   PluginSkillChildKind,
   ToolCallRecord
 } from "../shared/types.js";
+import { resolveStepContextLimit } from "./antigravityDb.js";
 
 export interface InstalledSkillMeta {
   name: string;
@@ -627,6 +628,14 @@ function fmtShortTok(n: number): string {
   return String(Math.round(n));
 }
 
+function fmtCeilingTok(n: number): string {
+  if (n >= 1_000_000 && n % 1_000_000 === 0) return `${n / 1_000_000}M`;
+  if (n >= 1_000) {
+    return n % 1_000 === 0 ? `${n / 1_000}k` : `${(n / 1_000).toFixed(1)}k`;
+  }
+  return String(Math.round(n));
+}
+
 function fmtShortDur(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0s";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -1066,11 +1075,8 @@ export function computeScopeSkillEfficiency(
       const step = c.plannerSteps[i];
       const prevStep = i > 0 ? c.plannerSteps[i - 1] : null;
 
-      // Context compaction clears un-reread guiding skill; TTL & model-switch misses do NOT!
-      if (
-        step.isCacheMiss &&
-        step.cacheMissCause === "Context compaction or prefix reset"
-      ) {
+      // True context compaction clears un-reread guiding skill; prefix/TTL/model-switch misses do NOT!
+      if (step.isCompaction === true) {
         guidingHit = null;
       }
 
@@ -1555,39 +1561,84 @@ function buildConversationLiveDiagnostics(
     }
   }
 
-  // 4. Compaction cliff (200k warning, 256k critical)
+  // 4. Calibrated compaction cliff (>=80% warning, >=95% or true compaction critical)
   if (c.hasTokenTelemetry) {
-    const first200k = plannerSteps.find(
-      (s) => s.totalContextTokens >= 200_000 && s.totalContextTokens < 256_000
-    );
-    const first256k = plannerSteps.find((s) => s.totalContextTokens >= 256_000);
+    const getEffectiveCtx = (s: (typeof plannerSteps)[number]) =>
+      s.liveContextTokens !== null &&
+      s.liveContextTokens !== undefined &&
+      s.liveContextTokens > 0
+        ? s.liveContextTokens
+        : s.totalContextTokens;
+    const getCeiling = (s: (typeof plannerSteps)[number]) =>
+      s.contextLimitTokens && s.contextLimitTokens > 0
+        ? s.contextLimitTokens
+        : resolveStepContextLimit(s.model, null, "antigravity");
 
-    if (first256k) {
+    const criticalCompaction = plannerSteps.find((s) => s.isCompaction === true);
+    const criticalZone = plannerSteps.find((s) => {
+      const limit = getCeiling(s);
+      return limit > 0 && getEffectiveCtx(s) / limit >= 0.95;
+    });
+    const warningZone = plannerSteps.find((s) => {
+      const limit = getCeiling(s);
+      const ratio = limit > 0 ? getEffectiveCtx(s) / limit : 0;
+      return ratio >= 0.8 && ratio < 0.95;
+    });
+
+    if (criticalCompaction) {
+      const limit = getCeiling(criticalCompaction);
+      const reclaimed = criticalCompaction.compactedTokens ?? 0;
+      const peakNote = criticalZone
+        ? ` (context peaked at ${fmtShortTok(getEffectiveCtx(criticalZone))} / ${Math.round(
+            (getEffectiveCtx(criticalZone) / getCeiling(criticalZone)) * 100
+          )}%)`
+        : "";
       findings.push({
-        id: `cliff-256k-${first256k.stepIndex}`,
+        id: `cliff-compact-${criticalCompaction.stepIndex}`,
         severity: "critical",
         category: "compaction_cliff",
-        title: `Exceeded 256k soft compaction ceiling at Step ${first256k.stepIndex}`,
-        detail: `Context reached ${fmtShortTok(first256k.totalContextTokens)} tokens (${first256k.attributedSummary || "context growth"}), risking forced compaction and cache resets.`,
-        stepIndex: first256k.stepIndex,
-        turnIndex: first256k.turnIndex,
-        impactTokens: first256k.totalContextTokens,
-        impactMs: first256k.modelDurationMs,
-        citation: `Planner Step ${first256k.stepIndex}`
+        title: `Context compacted (-${fmtShortTok(reclaimed)}) against ${fmtCeilingTok(limit)} ceiling at Step ${criticalCompaction.stepIndex}`,
+        detail: `Compaction reclaimed -${fmtShortTok(reclaimed)} tokens on ${fmtCeilingTok(limit)} ceiling${peakNote} — risking cache resets and lost detail.`,
+        stepIndex: criticalCompaction.stepIndex,
+        turnIndex: criticalCompaction.turnIndex,
+        impactTokens: reclaimed > 0 ? reclaimed : getEffectiveCtx(criticalCompaction),
+        impactMs: criticalCompaction.modelDurationMs,
+        citation: `Planner Step ${criticalCompaction.stepIndex}`
+      });
+    } else if (criticalZone) {
+      const eff = getEffectiveCtx(criticalZone);
+      const limit = getCeiling(criticalZone);
+      const pct = Math.round((eff / limit) * 100);
+      findings.push({
+        id: `cliff-95-${criticalZone.stepIndex}`,
+        severity: "critical",
+        category: "compaction_cliff",
+        title: `Reached ${pct}% of ${fmtCeilingTok(limit)} context ceiling at Step ${criticalZone.stepIndex}`,
+        detail: `Context reached ${fmtShortTok(eff)} / ${fmtCeilingTok(limit)} tokens (${pct}% — ${criticalZone.attributedSummary || "context growth"}), risking forced compaction and cache resets.`,
+        stepIndex: criticalZone.stepIndex,
+        turnIndex: criticalZone.turnIndex,
+        impactTokens: eff,
+        impactMs: criticalZone.modelDurationMs,
+        citation: `Planner Step ${criticalZone.stepIndex}`
       });
     }
-    if (first200k && (!first256k || first200k.stepIndex !== first256k.stepIndex)) {
+
+    const criticalStepIdx = (criticalCompaction ?? criticalZone)?.stepIndex;
+    if (warningZone && warningZone.stepIndex !== criticalStepIdx) {
+      const eff = getEffectiveCtx(warningZone);
+      const limit = getCeiling(warningZone);
+      const pct = Math.round((eff / limit) * 100);
       findings.push({
-        id: `cliff-200k-${first200k.stepIndex}`,
+        id: `cliff-80-${warningZone.stepIndex}`,
         severity: "warning",
         category: "compaction_cliff",
-        title: `Crossed 200k context cliff at Step ${first200k.stepIndex}`,
-        detail: `Context crossed 200k (${fmtShortTok(first200k.totalContextTokens)} tokens — ${first200k.attributedSummary || "context growth"}). Pipe noisy outputs or delegate broad reads to subagents.`,
-        stepIndex: first200k.stepIndex,
-        turnIndex: first200k.turnIndex,
-        impactTokens: first200k.totalContextTokens,
-        impactMs: first200k.modelDurationMs,
-        citation: `Planner Step ${first200k.stepIndex}`
+        title: `Crossed 80% context warning (${pct}% of ${fmtCeilingTok(limit)}) at Step ${warningZone.stepIndex}`,
+        detail: `Context reached ${fmtShortTok(eff)} / ${fmtCeilingTok(limit)} tokens (${pct}% — ${warningZone.attributedSummary || "context growth"}). Pipe noisy outputs or delegate broad reads to subagents.`,
+        stepIndex: warningZone.stepIndex,
+        turnIndex: warningZone.turnIndex,
+        impactTokens: eff,
+        impactMs: warningZone.modelDurationMs,
+        citation: `Planner Step ${warningZone.stepIndex}`
       });
     }
   }
@@ -1768,10 +1819,16 @@ function buildConversationLiveDiagnostics(
   }
   for (const ps of plannerSteps) {
     if (ps.modelDurationMs >= 3000) {
+      const outputNote =
+        ps.thinkingTokens !== null && ps.thinkingTokens !== undefined
+          ? `(${fmtShortTok(ps.thinkingTokens)} thinking · ${fmtShortTok(
+              ps.responseTokens ?? Math.max(0, ps.outputTokens - ps.thinkingTokens)
+            )} reply)`
+          : `(${fmtShortTok(ps.outputTokens)} output tokens)`;
       slowestCandidates.push({
         id: `slow-ps-${ps.stepIndex}`,
         title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
-        detail: `Model thinking/generation took ${fmtShortDur(ps.modelDurationMs)} (${fmtShortTok(ps.outputTokens)} output tokens).`,
+        detail: `Model thinking/generation took ${fmtShortDur(ps.modelDurationMs)} ${outputNote}.`,
         stepIndex: ps.stepIndex,
         turnIndex: ps.turnIndex,
         ms: ps.modelDurationMs
