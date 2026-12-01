@@ -15,6 +15,7 @@ import {
   readTrajectoryMetadataBlob,
   resolveStepContextLimit
 } from "../src/server/antigravityDb.js";
+import { ENRICHMENT_SCHEMA_VERSION, TrackerDatabase } from "../src/server/db.js";
 
 function loadDatabaseSync(): typeof DatabaseSyncType {
   const req = createRequire(import.meta.url);
@@ -570,5 +571,296 @@ test("getCompanionDbSignature tracks missing files and .db / .db-wal mtime and s
     assert.ok(sig3.walSize > sig2.walSize);
     assert.ok(sig3.walMtimeMs > sig2.walMtimeMs);
     assert.ok(sig3.dbMtimeMs > sig2.dbMtimeMs);
+  });
+});
+
+test("TrackerDatabase migrates legacy v0.8.4 schema cleanly with all enrichment columns", () => {
+  withTempDir((dir) => {
+    const sqlitePath = path.join(dir, "tracker.sqlite");
+    const legacyDb = new DatabaseSync(sqlitePath);
+    legacyDb.exec(`
+      CREATE TABLE indexed_files (
+        path TEXT PRIMARY KEY,
+        file_size INTEGER NOT NULL,
+        mtime_ms REAL NOT NULL,
+        last_offset INTEGER NOT NULL DEFAULT 0,
+        updated_at_ms INTEGER NOT NULL
+      );
+
+      CREATE TABLE conversations (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        title_source TEXT NOT NULL DEFAULT 'prompt',
+        first_prompt_preview TEXT,
+        surface TEXT NOT NULL,
+        transcript_path TEXT NOT NULL,
+        project_path TEXT NOT NULL,
+        project_source TEXT NOT NULL,
+        parent_conversation_id TEXT,
+        subagent_role TEXT,
+        subagent_type TEXT,
+        swarm_role TEXT,
+        swarm_title TEXT,
+        swarm_tasks_json TEXT NOT NULL DEFAULT '{}',
+        started_at_ms INTEGER NOT NULL,
+        ended_at_ms INTEGER NOT NULL,
+        termination_reason TEXT,
+        models_json TEXT NOT NULL,
+        slash_commands_json TEXT NOT NULL,
+        skills_used_json TEXT NOT NULL,
+        has_live_hooks INTEGER NOT NULL DEFAULT 0,
+        has_token_telemetry INTEGER NOT NULL DEFAULT 1,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        peak_context_tokens INTEGER NOT NULL DEFAULT 0,
+        active_ms INTEGER NOT NULL DEFAULT 0,
+        model_ms INTEGER NOT NULL DEFAULT 0,
+        tool_wall_ms INTEGER NOT NULL DEFAULT 0,
+        tool_sum_ms INTEGER NOT NULL DEFAULT 0,
+        user_idle_ms INTEGER NOT NULL DEFAULT 0,
+        wall_clock_ms INTEGER NOT NULL DEFAULT 0,
+        error_count INTEGER NOT NULL DEFAULT 0,
+        diagnostics_json TEXT NOT NULL DEFAULT '[]',
+        files_touched_json TEXT NOT NULL DEFAULT '[]',
+        indexed_at_ms INTEGER NOT NULL
+      );
+
+      CREATE TABLE planner_steps (
+        conversation_id TEXT NOT NULL,
+        seq_index INTEGER NOT NULL,
+        step_index INTEGER NOT NULL,
+        turn_index INTEGER NOT NULL,
+        model TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        completed_at_ms INTEGER,
+        model_duration_ms INTEGER NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        cache_read_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        total_context_tokens INTEGER NOT NULL,
+        is_cache_miss INTEGER NOT NULL DEFAULT 0,
+        cache_miss_cause TEXT,
+        thinking_chars INTEGER NOT NULL DEFAULT 0,
+        content_chars INTEGER NOT NULL DEFAULT 0,
+        tool_call_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        attributed_summary TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (conversation_id, seq_index)
+      );
+    `);
+    legacyDb.close();
+
+    const trackerDb = new TrackerDatabase(dir);
+    try {
+      const convCols = (
+        trackerDb.db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>
+      ).map((c) => c.name);
+      for (const expectedCol of [
+        "telemetry_source",
+        "context_limit_tokens",
+        "peak_live_context_tokens",
+        "peak_fill_ratio",
+        "thinking_tokens",
+        "response_tokens",
+        "compaction_count",
+        "run_status",
+        "db_mtime_ms",
+        "db_wal_size"
+      ]) {
+        assert.ok(convCols.includes(expectedCol), `missing conversations column: ${expectedCol}`);
+      }
+
+      const stepCols = (
+        trackerDb.db.prepare("PRAGMA table_info(planner_steps)").all() as Array<{ name: string }>
+      ).map((c) => c.name);
+      for (const expectedCol of [
+        "live_context_tokens",
+        "context_limit_tokens",
+        "thinking_tokens",
+        "response_tokens",
+        "is_compaction",
+        "compacted_tokens"
+      ]) {
+        assert.ok(stepCols.includes(expectedCol), `missing planner_steps column: ${expectedCol}`);
+      }
+    } finally {
+      trackerDb.close();
+    }
+  });
+});
+
+test("TrackerDatabase persists and reads enriched conversation and planner_steps fields", () => {
+  withTempDir((dir) => {
+    const trackerDb = new TrackerDatabase(dir);
+    try {
+      trackerDb.upsertConversation({
+        conversationId: "conv-enriched-1",
+        title: "Enriched chat",
+        surface: "antigravity",
+        transcriptPath: "/tmp/conv-enriched-1.pb",
+        projectPath: "/Users/dev/repo",
+        projectSource: "summary_db",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null,
+        startedAtMs: 1000,
+        endedAtMs: 5000,
+        terminationReason: null,
+        models: ["gemini-4-neon-high"],
+        slashCommands: [],
+        skillsUsed: [],
+        hasLiveHooks: false,
+        hasTokenTelemetry: true,
+        inputTokens: 22663,
+        cacheReadTokens: 37731,
+        outputTokens: 2963,
+        peakContextTokens: 105414,
+        telemetrySource: "db_only",
+        contextLimitTokens: 512000,
+        peakLiveContextTokens: 105414,
+        peakFillRatio: 0.2059,
+        thinkingTokens: 2140,
+        responseTokens: 823,
+        compactionCount: 1,
+        runStatus: "running",
+        dbMtimeMs: 1234,
+        dbWalSize: 4096,
+        activeMs: 4000,
+        modelMs: 2500,
+        toolWallMs: 500,
+        toolSumMs: 500,
+        userIdleMs: 0,
+        wallClockMs: 4000,
+        errorCount: 0,
+        turns: [],
+        plannerSteps: [
+          {
+            stepIndex: 0,
+            turnIndex: 0,
+            model: "gemini-4-neon-high",
+            createdAtMs: 1000,
+            completedAtMs: 3500,
+            modelDurationMs: 2500,
+            inputTokens: 22663,
+            cacheReadTokens: 37731,
+            outputTokens: 2963,
+            totalContextTokens: 60394,
+            cacheHitRatio: 37731 / (22663 + 37731),
+            isCacheMiss: false,
+            cacheMissCause: null,
+            thinkingChars: 0,
+            contentChars: 0,
+            toolCallCount: 0,
+            status: "DONE",
+            attributedSummary: "",
+            liveContextTokens: 105414,
+            contextLimitTokens: 512000,
+            thinkingTokens: 2140,
+            responseTokens: 823,
+            isCompaction: true,
+            compactedTokens: 464515
+          }
+        ],
+        toolCalls: [],
+        diagnostics: [],
+        filesTouched: [],
+        indexedAtMs: 9000
+      });
+
+      const rec = trackerDb.getConversationRecord("conv-enriched-1");
+      assert.ok(rec);
+      assert.equal(rec.projectSource, "summary_db");
+      assert.equal(rec.telemetrySource, "db_only");
+      assert.equal(rec.contextLimitTokens, 512000);
+      assert.equal(rec.peakLiveContextTokens, 105414);
+      assert.equal(rec.peakFillRatio, 0.2059);
+      assert.equal(rec.thinkingTokens, 2140);
+      assert.equal(rec.responseTokens, 823);
+      assert.equal(rec.compactionCount, 1);
+      assert.equal(rec.runStatus, "running");
+      assert.equal(rec.dbMtimeMs, 1234);
+      assert.equal(rec.dbWalSize, 4096);
+
+      const steps = trackerDb.getPlannerStepsForConversation("conv-enriched-1");
+      assert.equal(steps.length, 1);
+      assert.equal(steps[0].liveContextTokens, 105414);
+      assert.equal(steps[0].contextLimitTokens, 512000);
+      assert.equal(steps[0].thinkingTokens, 2140);
+      assert.equal(steps[0].responseTokens, 823);
+      assert.equal(steps[0].isCompaction, true);
+      assert.equal(steps[0].compactedTokens, 464515);
+    } finally {
+      trackerDb.close();
+    }
+  });
+});
+
+test("TrackerDatabase.updateConversationRunStatus updates run_status without altering indexedAtMs", () => {
+  withTempDir((dir) => {
+    const trackerDb = new TrackerDatabase(dir);
+    try {
+      trackerDb.upsertConversation({
+        conversationId: "conv-status-1",
+        title: "Status chat",
+        surface: "antigravity",
+        transcriptPath: "/tmp/conv-status-1.jsonl",
+        projectPath: "/Users/dev/repo",
+        projectSource: "hook",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null,
+        startedAtMs: 1000,
+        endedAtMs: 2000,
+        terminationReason: null,
+        models: ["gemini-4-neon"],
+        slashCommands: [],
+        skillsUsed: [],
+        hasLiveHooks: true,
+        hasTokenTelemetry: true,
+        inputTokens: 100,
+        cacheReadTokens: 0,
+        outputTokens: 50,
+        peakContextTokens: 100,
+        runStatus: "running",
+        activeMs: 1000,
+        modelMs: 500,
+        toolWallMs: 0,
+        toolSumMs: 0,
+        userIdleMs: 0,
+        wallClockMs: 1000,
+        errorCount: 0,
+        turns: [],
+        plannerSteps: [],
+        toolCalls: [],
+        diagnostics: [],
+        filesTouched: [],
+        indexedAtMs: 424242
+      });
+
+      trackerDb.updateConversationRunStatus("conv-status-1", "killed");
+      const rec = trackerDb.getConversationRecord("conv-status-1");
+      assert.ok(rec);
+      assert.equal(rec.runStatus, "killed");
+      assert.equal(rec.indexedAtMs, 424242);
+    } finally {
+      trackerDb.close();
+    }
+  });
+});
+
+test("TrackerDatabase getAppMeta and setAppMeta round-trip enrichment_version cleanly", () => {
+  withTempDir((dir) => {
+    const trackerDb = new TrackerDatabase(dir);
+    try {
+      assert.equal(ENRICHMENT_SCHEMA_VERSION, "2");
+      assert.equal(trackerDb.getAppMeta("enrichment_version"), null);
+      trackerDb.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION);
+      assert.equal(trackerDb.getAppMeta("enrichment_version"), "2");
+      trackerDb.setAppMeta("enrichment_version", "3");
+      assert.equal(trackerDb.getAppMeta("enrichment_version"), "3");
+    } finally {
+      trackerDb.close();
+    }
   });
 });

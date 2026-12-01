@@ -53,15 +53,19 @@ import type {
   ModelPricingRule,
   PlannerStepRecord,
   ProjectSource,
+  RunStatus,
   SkillToolMetric,
   SurfaceType,
   SwarmRole,
+  TelemetrySource,
   ToolCallRecord,
   ToolCategory,
   TurnRecord
 } from "../shared/types.js";
 import type { SidebarConversationTitle } from "./conversationTitles.js";
 import { extractUnavailableModelError } from "./transcriptParser.js";
+
+export const ENRICHMENT_SCHEMA_VERSION = "2";
 
 export interface HookEventRow {
   id: number;
@@ -117,6 +121,16 @@ export interface PersistConversationInput {
   cacheReadTokens: number;
   outputTokens: number;
   peakContextTokens: number;
+  telemetrySource?: TelemetrySource;
+  contextLimitTokens?: number | null;
+  peakLiveContextTokens?: number;
+  peakFillRatio?: number;
+  thinkingTokens?: number | null;
+  responseTokens?: number | null;
+  compactionCount?: number;
+  runStatus?: RunStatus;
+  dbMtimeMs?: number;
+  dbWalSize?: number;
   activeMs: number;
   modelMs: number;
   toolWallMs: number;
@@ -205,6 +219,16 @@ export class TrackerDatabase {
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
         output_tokens INTEGER NOT NULL DEFAULT 0,
         peak_context_tokens INTEGER NOT NULL DEFAULT 0,
+        telemetry_source TEXT NOT NULL DEFAULT 'transcript',
+        context_limit_tokens INTEGER,
+        peak_live_context_tokens INTEGER NOT NULL DEFAULT 0,
+        peak_fill_ratio REAL NOT NULL DEFAULT 0,
+        thinking_tokens INTEGER,
+        response_tokens INTEGER,
+        compaction_count INTEGER NOT NULL DEFAULT 0,
+        run_status TEXT NOT NULL DEFAULT 'idle',
+        db_mtime_ms REAL NOT NULL DEFAULT 0,
+        db_wal_size INTEGER NOT NULL DEFAULT 0,
         active_ms INTEGER NOT NULL DEFAULT 0,
         model_ms INTEGER NOT NULL DEFAULT 0,
         tool_wall_ms INTEGER NOT NULL DEFAULT 0,
@@ -259,6 +283,12 @@ export class TrackerDatabase {
         tool_call_count INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL,
         attributed_summary TEXT NOT NULL DEFAULT '',
+        live_context_tokens INTEGER,
+        context_limit_tokens INTEGER,
+        thinking_tokens INTEGER,
+        response_tokens INTEGER,
+        is_compaction INTEGER NOT NULL DEFAULT 0,
+        compacted_tokens INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (conversation_id, seq_index),
         FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
       );
@@ -375,6 +405,12 @@ export class TrackerDatabase {
           tool_call_count INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL,
           attributed_summary TEXT NOT NULL DEFAULT '',
+          live_context_tokens INTEGER,
+          context_limit_tokens INTEGER,
+          thinking_tokens INTEGER,
+          response_tokens INTEGER,
+          is_compaction INTEGER NOT NULL DEFAULT 0,
+          compacted_tokens INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (conversation_id, seq_index),
           FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
         );
@@ -382,34 +418,49 @@ export class TrackerDatabase {
       `);
     }
 
+    const psCols = new Set(
+      (
+        this.db.prepare("PRAGMA table_info(planner_steps)").all() as Array<{ name: string }>
+      ).map((c) => c.name)
+    );
+    for (const [colName, colDef] of [
+      ["live_context_tokens", "INTEGER"],
+      ["context_limit_tokens", "INTEGER"],
+      ["thinking_tokens", "INTEGER"],
+      ["response_tokens", "INTEGER"],
+      ["is_compaction", "INTEGER NOT NULL DEFAULT 0"],
+      ["compacted_tokens", "INTEGER NOT NULL DEFAULT 0"]
+    ] as const) {
+      if (!psCols.has(colName)) {
+        this.db.exec(`ALTER TABLE planner_steps ADD COLUMN ${colName} ${colDef};`);
+      }
+    }
+
     const convCols = this.db
       .prepare("PRAGMA table_info(conversations)")
       .all() as Array<{ name: string }>;
-    if (!convCols.some((c) => c.name === "has_token_telemetry")) {
-      this.db.exec(
-        "ALTER TABLE conversations ADD COLUMN has_token_telemetry INTEGER NOT NULL DEFAULT 1;"
-      );
-    }
-    if (!convCols.some((c) => c.name === "swarm_role")) {
-      this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_role TEXT;");
-    }
-    if (!convCols.some((c) => c.name === "swarm_title")) {
-      this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_title TEXT;");
-    }
-    if (!convCols.some((c) => c.name === "swarm_tasks_json")) {
-      this.db.exec(
-        "ALTER TABLE conversations ADD COLUMN swarm_tasks_json TEXT NOT NULL DEFAULT '{}';"
-      );
-    }
-    if (!convCols.some((c) => c.name === "title_source")) {
-      this.db.exec(
-        "ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt';"
-      );
-    }
-    if (!convCols.some((c) => c.name === "first_prompt_preview")) {
-      this.db.exec(
-        "ALTER TABLE conversations ADD COLUMN first_prompt_preview TEXT;"
-      );
+    const convColSet = new Set(convCols.map((c) => c.name));
+    for (const [colName, colDef] of [
+      ["has_token_telemetry", "INTEGER NOT NULL DEFAULT 1"],
+      ["swarm_role", "TEXT"],
+      ["swarm_title", "TEXT"],
+      ["swarm_tasks_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["title_source", "TEXT NOT NULL DEFAULT 'prompt'"],
+      ["first_prompt_preview", "TEXT"],
+      ["telemetry_source", "TEXT NOT NULL DEFAULT 'transcript'"],
+      ["context_limit_tokens", "INTEGER"],
+      ["peak_live_context_tokens", "INTEGER NOT NULL DEFAULT 0"],
+      ["peak_fill_ratio", "REAL NOT NULL DEFAULT 0"],
+      ["thinking_tokens", "INTEGER"],
+      ["response_tokens", "INTEGER"],
+      ["compaction_count", "INTEGER NOT NULL DEFAULT 0"],
+      ["run_status", "TEXT NOT NULL DEFAULT 'idle'"],
+      ["db_mtime_ms", "REAL NOT NULL DEFAULT 0"],
+      ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
+    ] as const) {
+      if (!convColSet.has(colName)) {
+        this.db.exec(`ALTER TABLE conversations ADD COLUMN ${colName} ${colDef};`);
+      }
     }
 
     const tcCols = this.db
@@ -836,15 +887,14 @@ export class TrackerDatabase {
     }
   }
 
-  getBillingPlan(): BillingPlanId {
+  getAppMeta(key: string): string | null {
     const row = this.db
       .prepare("SELECT value FROM app_meta WHERE key = ?")
-      .get("billing_plan_id") as { value?: string } | undefined;
-    return isValidBillingPlanId(row?.value) ? row.value : "payg";
+      .get(key) as { value?: string } | undefined;
+    return typeof row?.value === "string" ? row.value : null;
   }
 
-  saveBillingPlan(plan: BillingPlanId): void {
-    const safePlan: BillingPlanId = isValidBillingPlanId(plan) ? plan : "payg";
+  setAppMeta(key: string, value: string): void {
     this.db
       .prepare(
         `
@@ -852,7 +902,23 @@ export class TrackerDatabase {
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
       `
       )
-      .run("billing_plan_id", safePlan);
+      .run(key, value);
+  }
+
+  getBillingPlan(): BillingPlanId {
+    const val = this.getAppMeta("billing_plan_id");
+    return isValidBillingPlanId(val) ? val : "payg";
+  }
+
+  saveBillingPlan(plan: BillingPlanId): void {
+    const safePlan: BillingPlanId = isValidBillingPlanId(plan) ? plan : "payg";
+    this.setAppMeta("billing_plan_id", safePlan);
+  }
+
+  updateConversationRunStatus(conversationId: string, runStatus: RunStatus): void {
+    this.db
+      .prepare("UPDATE conversations SET run_status = ? WHERE conversation_id = ?")
+      .run(runStatus, conversationId);
   }
 
   upsertConversation(input: PersistConversationInput): void {
@@ -867,9 +933,11 @@ export class TrackerDatabase {
             started_at_ms, ended_at_ms, termination_reason,
             models_json, slash_commands_json, skills_used_json, has_live_hooks, has_token_telemetry,
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
+            telemetry_source, context_limit_tokens, peak_live_context_tokens, peak_fill_ratio,
+            thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             title = excluded.title,
             title_source = excluded.title_source,
@@ -896,6 +964,16 @@ export class TrackerDatabase {
             cache_read_tokens = excluded.cache_read_tokens,
             output_tokens = excluded.output_tokens,
             peak_context_tokens = excluded.peak_context_tokens,
+            telemetry_source = excluded.telemetry_source,
+            context_limit_tokens = excluded.context_limit_tokens,
+            peak_live_context_tokens = excluded.peak_live_context_tokens,
+            peak_fill_ratio = excluded.peak_fill_ratio,
+            thinking_tokens = excluded.thinking_tokens,
+            response_tokens = excluded.response_tokens,
+            compaction_count = excluded.compaction_count,
+            run_status = excluded.run_status,
+            db_mtime_ms = excluded.db_mtime_ms,
+            db_wal_size = excluded.db_wal_size,
             active_ms = excluded.active_ms,
             model_ms = excluded.model_ms,
             tool_wall_ms = excluded.tool_wall_ms,
@@ -934,6 +1012,16 @@ export class TrackerDatabase {
           input.cacheReadTokens,
           input.outputTokens,
           input.peakContextTokens,
+          input.telemetrySource ?? "transcript",
+          input.contextLimitTokens ?? null,
+          input.peakLiveContextTokens ?? 0,
+          input.peakFillRatio ?? 0,
+          input.thinkingTokens ?? null,
+          input.responseTokens ?? null,
+          input.compactionCount ?? 0,
+          input.runStatus ?? "idle",
+          input.dbMtimeMs ?? 0,
+          input.dbWalSize ?? 0,
           input.activeMs,
           input.modelMs,
           input.toolWallMs,
@@ -1007,8 +1095,10 @@ export class TrackerDatabase {
           conversation_id, seq_index, step_index, turn_index, model, created_at_ms, completed_at_ms,
           model_duration_ms, input_tokens, cache_read_tokens, output_tokens, total_context_tokens,
           is_cache_miss, cache_miss_cause, thinking_chars, content_chars, tool_call_count,
-          status, attributed_summary
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, attributed_summary,
+          live_context_tokens, context_limit_tokens, thinking_tokens, response_tokens,
+          is_compaction, compacted_tokens
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       input.plannerSteps.forEach((s, seqIdx) => {
         insertPlanner.run(
@@ -1030,7 +1120,13 @@ export class TrackerDatabase {
           s.contentChars,
           s.toolCallCount,
           s.status,
-          s.attributedSummary
+          s.attributedSummary,
+          s.liveContextTokens ?? null,
+          s.contextLimitTokens ?? null,
+          s.thinkingTokens ?? null,
+          s.responseTokens ?? null,
+          s.isCompaction ? 1 : 0,
+          s.compactedTokens ?? 0
         );
       });
 
@@ -1155,7 +1251,25 @@ export class TrackerDatabase {
         contentChars: Number(r.content_chars),
         toolCallCount: Number(r.tool_call_count),
         status: String(r.status),
-        attributedSummary: String(r.attributed_summary ?? "")
+        attributedSummary: String(r.attributed_summary ?? ""),
+        liveContextTokens:
+          r.live_context_tokens !== null && r.live_context_tokens !== undefined
+            ? Number(r.live_context_tokens)
+            : null,
+        contextLimitTokens:
+          r.context_limit_tokens !== null && r.context_limit_tokens !== undefined
+            ? Number(r.context_limit_tokens)
+            : null,
+        thinkingTokens:
+          r.thinking_tokens !== null && r.thinking_tokens !== undefined
+            ? Number(r.thinking_tokens)
+            : null,
+        responseTokens:
+          r.response_tokens !== null && r.response_tokens !== undefined
+            ? Number(r.response_tokens)
+            : null,
+        isCompaction: Number(r.is_compaction ?? 0) === 1,
+        compactedTokens: Number(r.compacted_tokens ?? 0)
       };
     });
   }
@@ -1437,11 +1551,13 @@ export class TrackerDatabase {
       const weight =
         projectSource === "hook" || projectSource === "manual"
           ? 10
-          : projectSource === "parent"
-            ? 5
-            : projectSource === "inferred"
-              ? 2
-              : 1;
+          : projectSource === "summary_db"
+            ? 8
+            : projectSource === "parent"
+              ? 5
+              : projectSource === "inferred"
+                ? 2
+                : 1;
 
       let bucket = votes.get(projectId);
       if (!bucket) {
@@ -1518,7 +1634,7 @@ export class TrackerDatabase {
       let nextSource: ProjectSource | null = null;
 
       if (isOutsideOfProjectId(projectId)) {
-        if (cur.projectSource !== "hook") {
+        if (cur.projectSource !== "hook" && cur.projectSource !== "summary_db") {
           nextPath = CONVERSATIONS_PROJECT_PATH;
           nextSource = "standalone";
         }
@@ -1622,6 +1738,16 @@ export interface StoredConversationRow {
   cacheReadTokens: number;
   outputTokens: number;
   peakContextTokens: number;
+  telemetrySource: TelemetrySource;
+  contextLimitTokens: number | null;
+  peakLiveContextTokens: number;
+  peakFillRatio: number;
+  thinkingTokens: number | null;
+  responseTokens: number | null;
+  compactionCount: number;
+  runStatus: RunStatus;
+  dbMtimeMs: number;
+  dbWalSize: number;
   activeMs: number;
   modelMs: number;
   toolWallMs: number;
@@ -1671,6 +1797,26 @@ function mapStoredConversationRow(r: Record<string, unknown>): StoredConversatio
     cacheReadTokens: Number(r.cache_read_tokens),
     outputTokens: Number(r.output_tokens),
     peakContextTokens: Number(r.peak_context_tokens),
+    telemetrySource: r.telemetry_source === "db_only" ? "db_only" : "transcript",
+    contextLimitTokens:
+      r.context_limit_tokens !== null && r.context_limit_tokens !== undefined
+        ? Number(r.context_limit_tokens)
+        : null,
+    peakLiveContextTokens: Number(r.peak_live_context_tokens ?? 0),
+    peakFillRatio: Number(r.peak_fill_ratio ?? 0),
+    thinkingTokens:
+      r.thinking_tokens !== null && r.thinking_tokens !== undefined
+        ? Number(r.thinking_tokens)
+        : null,
+    responseTokens:
+      r.response_tokens !== null && r.response_tokens !== undefined
+        ? Number(r.response_tokens)
+        : null,
+    compactionCount: Number(r.compaction_count ?? 0),
+    runStatus:
+      r.run_status === "running" || r.run_status === "killed" ? r.run_status : "idle",
+    dbMtimeMs: Number(r.db_mtime_ms ?? 0),
+    dbWalSize: Number(r.db_wal_size ?? 0),
     activeMs: Number(r.active_ms),
     modelMs: Number(r.model_ms),
     toolWallMs: Number(r.tool_wall_ms),
