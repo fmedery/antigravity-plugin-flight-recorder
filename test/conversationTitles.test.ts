@@ -562,10 +562,11 @@ test("UI components render Open chat controls, First prompt subtitle, and zero e
               measuredChatCount: 1,
               avgPeakContextTokens: 12_000,
               maxPeakContextTokens: 12_000,
-              under200kCount: 1,
-              under200kRatio: 1,
-              cliff200kChats: 0,
-              compaction256kChats: 0,
+              avgPeakFillRatio: 12_000 / 512_000,
+              under80PctCount: 1,
+              under80PctRatio: 1,
+              warning80PctChats: 0,
+              critical95PctChats: 0,
               compactionEventCount: 0
             },
             errorCount: 0
@@ -1104,10 +1105,11 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
       measuredChatCount: 1,
       avgPeakContextTokens: 8000,
       maxPeakContextTokens: 8000,
-      under200kCount: 1,
-      under200kRatio: 1,
-      cliff200kChats: 0,
-      compaction256kChats: 0,
+      avgPeakFillRatio: 8000 / 512_000,
+      under80PctCount: 1,
+      under80PctRatio: 1,
+      warning80PctChats: 0,
+      critical95PctChats: 0,
       compactionEventCount: 0
     };
     const convProjectSummary = {

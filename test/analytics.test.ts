@@ -11,7 +11,9 @@ import {
   aggregateModelUsage,
   aggregatePluginSkillMetrics,
   aggregateSkillToolMetrics,
+  alignGenMetadataToSteps,
   analyzeConversation,
+  analyzeDbOnlyConversation,
   buildConversationDetail,
   buildConversationSummary,
   buildDashboardData,
@@ -19,6 +21,7 @@ import {
   clearInstalledPluginsCache,
   clearProjectNameCache,
   computeContextHealth,
+  detectTrueCompactions,
   discoverInstalledPlugins,
   extractModelSwitches,
   formatDurationShort,
@@ -26,6 +29,7 @@ import {
   mergePluginSkillMetrics,
   projectDisplayName
 } from "../src/server/analytics.js";
+import type { GenMetadataStep } from "../src/server/antigravityDb.js";
 import { createTrackerAppService } from "../src/server/appService.js";
 import { TrackerDatabase, type HookEventRow } from "../src/server/db.js";
 import { findProjectRootForPath, inferProjectFromPaths } from "../src/server/scanner.js";
@@ -310,33 +314,43 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
 });
 
 test("project inference finds .git roots and ignores ~/.gemini and /tmp paths", () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-proj-infer-"));
-  const repoDir = path.join(tmpRoot, "my-git-project");
-  const nestedFile = path.join(repoDir, "src", "index.ts");
-  fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
-  fs.mkdirSync(path.dirname(nestedFile), { recursive: true });
-  fs.writeFileSync(nestedFile, "export {};\n", "utf8");
+  assert.equal(
+    findProjectRootForPath(path.join(os.homedir(), ".gemini", "antigravity", "SKILL.md")),
+    null
+  );
+  assert.equal(findProjectRootForPath("/tmp/scratch.txt"), null);
+  assert.equal(inferProjectFromPaths(["/tmp/a.txt", "/var/log/b.log"]), null);
 
-  try {
-    // Note: /tmp is normally ignored as system temp, so test findProjectRootForPath
-    // on non-/tmp paths OR test a repo inside os.homedir if needed?
-    // Wait: os.tmpdir() on macOS is /var/folders/... which is in IGNORED_PATH_PREFIXES!
-    // Let's verify /var/folders/... and ~/.gemini are ignored as expected:
-    assert.equal(
-      findProjectRootForPath(path.join(os.homedir(), ".gemini", "antigravity", "SKILL.md")),
-      null
-    );
-    assert.equal(findProjectRootForPath("/tmp/scratch.txt"), null);
-    assert.equal(inferProjectFromPaths(["/tmp/a.txt", "/var/log/b.log"]), null);
-    assert.equal(
-      findProjectRootForPath(
-        path.resolve(import.meta.dirname, "..", "..", "src", "server", "db.ts")
-      ),
-      path.resolve(import.meta.dirname, "..", "..")
-    );
-  } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  // Standard .git directory inference (independent of os.tmpdir() ignore prefixes)
+  assert.equal(
+    findProjectRootForPath("/Users/test-home/projects/my-git-project/src/index.ts", {
+      homeDir: "/Users/test-home",
+      existsFn: (p) => p === "/Users/test-home/projects/my-git-project/.git",
+      isFileFn: () => false
+    }),
+    "/Users/test-home/projects/my-git-project"
+  );
+
+  // Real checkout check (handles both standard .git dirs and git worktrees)
+  const repoCheckoutRoot = path.resolve(import.meta.dirname, "..", "..");
+  const dotGitPath = path.join(repoCheckoutRoot, ".git");
+  let expectedRoot = repoCheckoutRoot;
+  if (fs.existsSync(dotGitPath) && fs.statSync(dotGitPath).isFile()) {
+    const gitdirMatch = fs.readFileSync(dotGitPath, "utf8").match(/^gitdir:\s*(.+)$/im);
+    if (gitdirMatch?.[1]) {
+      const resolvedGitDir = path.resolve(repoCheckoutRoot, gitdirMatch[1].trim());
+      const wtMatch = resolvedGitDir
+        .replace(/[\\/]+$/, "")
+        .match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
+      if (wtMatch?.[1]) {
+        expectedRoot = wtMatch[1];
+      }
+    }
   }
+  assert.equal(
+    findProjectRootForPath(path.join(repoCheckoutRoot, "src", "server", "db.ts")),
+    expectedRoot
+  );
 });
 
 test("TrackerDatabase persists conversations containing duplicate planner step_index values", () => {
@@ -1813,7 +1827,7 @@ test("time-range helpers and dashboard/project filtering slice conversations acc
   }
 });
 
-test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k compactions, resets, and legacy chats", () => {
+test("computeContextHealth and ContextHealthSummary aggregate calibrated <80%/≥80%/≥95% ceilings, compactions, and legacy chats", () => {
   const unitHealth = computeContextHealth(
     [
       { hasTokenTelemetry: true, peakContextTokens: 80_000 },
@@ -1827,10 +1841,16 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
   assert.equal(unitHealth.measuredChatCount, 3);
   assert.equal(unitHealth.avgPeakContextTokens, Math.round((80_000 + 210_000 + 270_000) / 3));
   assert.equal(unitHealth.maxPeakContextTokens, 270_000);
-  assert.equal(unitHealth.under200kCount, 1);
-  assert.ok(Math.abs(unitHealth.under200kRatio - 1 / 3) < 1e-9);
-  assert.equal(unitHealth.cliff200kChats, 2);
-  assert.equal(unitHealth.compaction256kChats, 1);
+  assert.equal(unitHealth.under80PctCount, 1);
+  assert.ok(Math.abs(unitHealth.under80PctRatio - 1 / 3) < 1e-9);
+  assert.equal(unitHealth.warning80PctChats, 2);
+  assert.equal(unitHealth.critical95PctChats, 1);
+  assert.ok(
+    Math.abs(
+      unitHealth.avgPeakFillRatio -
+        (80_000 + 210_000 + 270_000) / (3 * 256_000)
+    ) < 1e-9
+  );
   assert.equal(unitHealth.compactionEventCount, 2);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-ctx-health-"));
@@ -1865,6 +1885,8 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
         attributedSummary: string;
         isCacheMiss: boolean;
         cacheMissCause: string | null;
+        isCompaction?: boolean;
+        compactedTokens?: number;
       }>;
       let stepIdx = 1;
       for (let i = 0; i < (opts.compactionResets ?? 0); i++) {
@@ -1886,7 +1908,9 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
           status: "DONE",
           attributedSummary: "Compaction",
           isCacheMiss: true,
-          cacheMissCause: "Context compaction or prefix reset"
+          cacheMissCause: "Context compaction (-100.0k)",
+          isCompaction: true,
+          compactedTokens: 100_000
         });
       }
       for (let i = 0; i < (opts.ttlMisses ?? 0); i++) {
@@ -2009,10 +2033,10 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
     assert.equal(projA.summary.contextHealth.measuredChatCount, 2);
     assert.equal(projA.summary.contextHealth.avgPeakContextTokens, 160_000);
     assert.equal(projA.summary.contextHealth.maxPeakContextTokens, 220_000);
-    assert.equal(projA.summary.contextHealth.under200kCount, 1);
-    assert.equal(projA.summary.contextHealth.under200kRatio, 0.5);
-    assert.equal(projA.summary.contextHealth.cliff200kChats, 1);
-    assert.equal(projA.summary.contextHealth.compaction256kChats, 0);
+    assert.equal(projA.summary.contextHealth.under80PctCount, 1);
+    assert.equal(projA.summary.contextHealth.under80PctRatio, 0.5);
+    assert.equal(projA.summary.contextHealth.warning80PctChats, 1);
+    assert.equal(projA.summary.contextHealth.critical95PctChats, 0);
     assert.equal(projA.summary.contextHealth.compactionEventCount, 1);
 
     // Global totals should average across all 3 measured chats directly: (100k + 220k + 280k) / 3 = 200k
@@ -2020,9 +2044,9 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
     assert.equal(dash.totals.contextHealth.measuredChatCount, 3);
     assert.equal(dash.totals.contextHealth.avgPeakContextTokens, 200_000);
     assert.equal(dash.totals.contextHealth.maxPeakContextTokens, 280_000);
-    assert.equal(dash.totals.contextHealth.under200kCount, 1);
-    assert.equal(dash.totals.contextHealth.cliff200kChats, 2);
-    assert.equal(dash.totals.contextHealth.compaction256kChats, 1);
+    assert.equal(dash.totals.contextHealth.under80PctCount, 1);
+    assert.equal(dash.totals.contextHealth.warning80PctChats, 2);
+    assert.equal(dash.totals.contextHealth.critical95PctChats, 1);
     assert.equal(dash.totals.contextHealth.compactionEventCount, 3);
 
     db.close();
@@ -3540,10 +3564,11 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         measuredChatCount: 3,
         avgPeakContextTokens: 50_000,
         maxPeakContextTokens: 80_000,
-        under200kCount: 3,
-        under200kRatio: 1,
-        cliff200kChats: 0,
-        compaction256kChats: 0,
+        avgPeakFillRatio: 0.2,
+        under80PctCount: 3,
+        under80PctRatio: 1,
+        warning80PctChats: 0,
+        critical95PctChats: 0,
         compactionEventCount: 0
       },
       errorCount: 0
@@ -3588,10 +3613,11 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           measuredChatCount: 3,
           avgPeakContextTokens: 50_000,
           maxPeakContextTokens: 80_000,
-          under200kCount: 3,
-          under200kRatio: 1,
-          cliff200kChats: 0,
-          compaction256kChats: 0,
+          avgPeakFillRatio: 0.2,
+          under80PctCount: 3,
+          under80PctRatio: 1,
+          warning80PctChats: 0,
+          critical95PctChats: 0,
           compactionEventCount: 0
         },
         errorCount: 0,
@@ -3914,6 +3940,1211 @@ test("billing plan helpers, TrackerDatabase billingPlan persistence, and appServ
     assert.equal(res.dashboard.timeRange.preset, "5h");
     assert.equal(db2.getBillingPlan(), "ultra_5x");
     db2.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("alignGenMetadataToSteps handles partial WAL, ±2 offset matching, and preserves authoritative transcript models", () => {
+  const t0 = Date.parse("2026-11-30T10:00:00Z");
+  const parsed: ParsedTranscript = {
+    conversationId: "conv-wal-align",
+    transcriptPath: "/tmp/wal.jsonl",
+    title: "WAL alignment",
+    startedAtMs: t0,
+    endedAtMs: t0 + 40_000,
+    models: ["gemini-4-neon-high"],
+    slashCommands: [],
+    candidatePaths: [],
+    turns: [
+      {
+        turnIndex: 0,
+        stepIndex: 0,
+        createdAtMs: t0,
+        promptText: "Run",
+        promptPreview: "Run",
+        promptBytes: 3,
+        slashCommand: null
+      }
+    ],
+    plannerSteps: [
+      {
+        stepIndex: 1,
+        turnIndex: 0,
+        model: "gemini-4-neon-high",
+        modelSource: "transcript",
+        createdAtMs: t0 + 1_000,
+        thinkingChars: 100,
+        contentChars: 50,
+        inputTokens: 20_000,
+        cacheReadTokens: 30_000,
+        outputTokens: 2_963,
+        totalContextTokens: 50_000,
+        toolCallCount: 0,
+        status: "DONE"
+      },
+      {
+        stepIndex: 2,
+        turnIndex: 0,
+        model: "unknown",
+        modelSource: "unknown",
+        createdAtMs: t0 + 10_000,
+        thinkingChars: 80,
+        contentChars: 40,
+        inputTokens: 10_000,
+        cacheReadTokens: 50_000,
+        outputTokens: 1_500,
+        totalContextTokens: 60_000,
+        toolCallCount: 0,
+        status: "DONE"
+      },
+      {
+        stepIndex: 3,
+        turnIndex: 0,
+        model: "gemini-4-neon-high",
+        modelSource: "transcript",
+        createdAtMs: t0 + 20_000,
+        thinkingChars: 60,
+        contentChars: 40,
+        inputTokens: 12_000,
+        cacheReadTokens: 58_000,
+        outputTokens: 900,
+        totalContextTokens: 70_000,
+        toolCallCount: 0,
+        status: "DONE"
+      },
+      {
+        stepIndex: 4,
+        turnIndex: 0,
+        model: "gemini-4-neon-high",
+        modelSource: "transcript",
+        createdAtMs: t0 + 30_000,
+        thinkingChars: 40,
+        contentChars: 40,
+        inputTokens: 15_000,
+        cacheReadTokens: 65_000,
+        outputTokens: 600,
+        totalContextTokens: 80_000,
+        toolCallCount: 0,
+        status: "DONE"
+      }
+    ],
+    toolCalls: []
+  };
+
+  const genRows: GenMetadataStep[] = [
+    {
+      idx: 0,
+      modelSlug: "gemini-4-carbon",
+      modelLabel: "Gemini 4 Carbon (Medium)",
+      resolvedModel: "gemini-4-carbon-medium",
+      nonCachedTokens: 20_000,
+      cachedTokens: 30_000,
+      outputTokens: 2_963,
+      thinkingTokens: 2_140,
+      responseTokens: 823,
+      liveContextTokens: 54_200,
+      contextLimitTokens: 512_000,
+      modelDurationMs: 4_200
+    },
+    {
+      idx: 1,
+      modelSlug: "gemini-4-hydrogen",
+      modelLabel: "Gemini 4 Hydrogen (High)",
+      resolvedModel: "gemini-4-hydrogen-high",
+      nonCachedTokens: 10_000,
+      cachedTokens: 50_000,
+      outputTokens: 1_500,
+      thinkingTokens: 900,
+      responseTokens: 600,
+      liveContextTokens: 66_000,
+      contextLimitTokens: 512_000,
+      modelDurationMs: 2_500
+    }
+  ];
+
+  const aligned = alignGenMetadataToSteps(parsed.plannerSteps, genRows);
+  assert.equal(aligned.size, 2);
+  assert.equal(aligned.get(0)?.idx, 0);
+  assert.equal(aligned.get(1)?.idx, 1);
+
+  const analyzed = analyzeConversation(parsed, [], {
+    surface: "antigravity",
+    projectPath: "/proj/wal",
+    projectSource: "hook",
+    parentConversationId: null,
+    subagentRole: null,
+    subagentType: null,
+    genMetadata: genRows
+  });
+
+  // Step 0 keeps explicit transcript model despite gen_metadata resolvedModel differing
+  assert.equal(analyzed.plannerSteps[0].model, "gemini-4-neon-high");
+  assert.equal(analyzed.plannerSteps[0].liveContextTokens, 54_200);
+  assert.equal(analyzed.plannerSteps[0].contextLimitTokens, 512_000);
+  assert.equal(analyzed.plannerSteps[0].thinkingTokens, 2_140);
+  assert.equal(analyzed.plannerSteps[0].responseTokens, 823);
+
+  // Step 1 had "unknown" model, so gen_metadata fills resolvedModel
+  assert.equal(analyzed.plannerSteps[1].model, "gemini-4-hydrogen-high");
+  assert.equal(analyzed.plannerSteps[1].liveContextTokens, 66_000);
+  assert.equal(analyzed.plannerSteps[1].contextLimitTokens, 512_000);
+  assert.equal(analyzed.plannerSteps[1].thinkingTokens, 900);
+  assert.equal(analyzed.plannerSteps[1].responseTokens, 600);
+
+  // Trailing steps 2 and 3 fall back to resolveStepContextLimit (512_000 for Gemini 4) & null thinking
+  assert.equal(analyzed.plannerSteps[2].liveContextTokens, null);
+  assert.equal(analyzed.plannerSteps[2].contextLimitTokens, 512_000);
+  assert.equal(analyzed.plannerSteps[2].thinkingTokens, null);
+  assert.equal(analyzed.plannerSteps[2].responseTokens, null);
+  assert.equal(analyzed.plannerSteps[3].liveContextTokens, null);
+  assert.equal(analyzed.plannerSteps[3].contextLimitTokens, 512_000);
+  assert.equal(analyzed.plannerSteps[3].thinkingTokens, null);
+
+  // Offset ±2 alignment: gen_metadata includes an extra transient row at idx 1,
+  // plus slightly within-tolerance token count, and rejects completely mismatched rows.
+  const offsetAligned = alignGenMetadataToSteps(parsed.plannerSteps.slice(0, 2), [
+    { ...genRows[0], idx: 0, nonCachedTokens: 20_020 }, // within 64 tokens
+    {
+      idx: 1,
+      modelSlug: "transient",
+      modelLabel: null,
+      resolvedModel: "transient",
+      nonCachedTokens: 999_000,
+      cachedTokens: 0,
+      outputTokens: 99_000,
+      thinkingTokens: 0,
+      responseTokens: 0,
+      liveContextTokens: 999_000,
+      contextLimitTokens: 256_000,
+      modelDurationMs: 100
+    },
+    { ...genRows[1], idx: 2 }
+  ]);
+  assert.equal(offsetAligned.get(0)?.idx, 0);
+  assert.equal(offsetAligned.get(1)?.idx, 2);
+});
+
+test("alignGenMetadataToSteps keeps cumulative drift >= 3 aligned for trailing steps while blocking distant unrelated rows", () => {
+  const t0 = Date.parse("2026-11-30T10:30:00Z");
+  const makeStep = (stepIndex: number, inputTokens: number, cacheReadTokens: number, outputTokens: number) => ({
+    stepIndex,
+    turnIndex: 0,
+    model: "gemini-4-neon-high",
+    modelSource: "transcript" as const,
+    createdAtMs: t0 + stepIndex * 5_000,
+    thinkingChars: 50,
+    contentChars: 50,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    totalContextTokens: inputTokens + cacheReadTokens,
+    toolCallCount: 0,
+    status: "DONE"
+  });
+  const makeGen = (
+    idx: number,
+    nonCachedTokens: number,
+    cachedTokens: number,
+    outputTokens: number,
+    liveContextTokens: number
+  ): GenMetadataStep => ({
+    idx,
+    modelSlug: "gemini-4-neon",
+    modelLabel: "Gemini 4 Neon (High)",
+    resolvedModel: "gemini-4-neon-high",
+    nonCachedTokens,
+    cachedTokens,
+    outputTokens,
+    thinkingTokens: Math.round(outputTokens * 0.7),
+    responseTokens: outputTokens - Math.round(outputTokens * 0.7),
+    liveContextTokens,
+    contextLimitTokens: 512_000,
+    modelDurationMs: 1_500
+  });
+
+  // 5 transcript steps, with 3 extra unmatched transient gen_metadata rows interleaved
+  // mid-session (indices 1, 3, 5) before the 2 trailing matching steps (steps 3 & 4 -> idx 6 & 7).
+  const steps = [
+    makeStep(1, 10_000, 0, 100),
+    makeStep(2, 10_000, 10_000, 200),
+    makeStep(3, 10_000, 20_000, 300),
+    makeStep(4, 10_000, 30_000, 400),
+    makeStep(5, 10_000, 40_000, 500)
+  ];
+  const genRows: GenMetadataStep[] = [
+    makeGen(0, 10_000, 0, 100, 12_000),
+    makeGen(1, 901_000, 0, 9_001, 901_000), // unmatched transient #1
+    makeGen(2, 10_000, 10_000, 200, 24_000),
+    makeGen(3, 902_000, 0, 9_002, 902_000), // unmatched transient #2
+    makeGen(4, 10_000, 20_000, 300, 36_000),
+    makeGen(5, 903_000, 0, 9_003, 903_000), // unmatched transient #3 (cumulative drift = +3)
+    makeGen(6, 10_000, 30_000, 400, 48_000), // trailing step 3
+    makeGen(7, 10_000, 40_000, 500, 60_000)  // trailing step 4
+  ];
+
+  const aligned = alignGenMetadataToSteps(steps, genRows);
+  assert.equal(aligned.size, 5);
+  assert.equal(aligned.get(0)?.idx, 0);
+  assert.equal(aligned.get(1)?.idx, 2);
+  assert.equal(aligned.get(2)?.idx, 4);
+  assert.equal(aligned.get(3)?.idx, 6);
+  assert.equal(aligned.get(4)?.idx, 7);
+
+  const analyzed = analyzeConversation(
+    {
+      conversationId: "conv-drift-3",
+      transcriptPath: "/tmp/drift.jsonl",
+      title: "Cumulative drift alignment",
+      startedAtMs: t0,
+      endedAtMs: t0 + 30_000,
+      models: ["gemini-4-neon-high"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [],
+      plannerSteps: steps,
+      toolCalls: []
+    },
+    [],
+    {
+      surface: "antigravity",
+      projectPath: "/proj/drift",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      genMetadata: genRows
+    }
+  );
+  assert.equal(analyzed.plannerSteps[3].liveContextTokens, 48_000);
+  assert.equal(analyzed.plannerSteps[3].thinkingTokens, 280);
+  assert.equal(analyzed.plannerSteps[4].liveContextTokens, 60_000);
+  assert.equal(analyzed.plannerSteps[4].thinkingTokens, 350);
+
+  // Distant unrelated row (> ±2 away from i + drift) must still be blocked
+  const distantBlocked = alignGenMetadataToSteps(
+    [makeStep(1, 10_000, 0, 100), makeStep(2, 10_000, 10_000, 200)],
+    [
+      makeGen(0, 10_000, 0, 100, 12_000),
+      makeGen(1, 901_000, 0, 9_001, 901_000),
+      makeGen(2, 902_000, 0, 9_002, 902_000),
+      makeGen(3, 903_000, 0, 9_003, 903_000),
+      makeGen(4, 10_000, 10_000, 200, 24_000)
+    ]
+  );
+  assert.equal(distantBlocked.get(0)?.idx, 0);
+  assert.equal(distantBlocked.get(1), undefined);
+});
+
+test("detectTrueCompactions, cacheMissCause, peakFillRatio, and computeContextHealth separate V-dips and prefix misses from true compactions", () => {
+  // Multi-model sequence:
+  // Gemini 3 (256k): [100k, 230k, 180k (V-dip rebounds to 220k >= 230k*0.85), 220k]
+  // Gemini 4 (512k): [240k, 504k, 40k (true compaction -464k), 42k, 45k]
+  const seq = [100_000, 230_000, 180_000, 220_000, 240_000, 504_000, 40_000, 42_000, 45_000];
+  const compactions = detectTrueCompactions(seq);
+  assert.equal(compactions.length, seq.length);
+  assert.equal(compactions[2].isCompaction, false);
+  assert.equal(compactions[2].compactedTokens, 0);
+  assert.equal(compactions[6].isCompaction, true);
+  assert.equal(compactions[6].compactedTokens, 464_000);
+  assert.equal(compactions.filter((c) => c.isCompaction).length, 1);
+
+  // Aborted/empty trailing step (curr === 0) must never be misclassified as a compaction
+  const abortedZeroSeq = detectTrueCompactions([50_000, 100_000, 0]);
+  assert.deepEqual(abortedZeroSeq[2], { isCompaction: false, compactedTokens: 0 });
+  assert.equal(abortedZeroSeq.filter((c) => c.isCompaction).length, 0);
+
+  const t0 = Date.parse("2026-11-30T11:00:00Z");
+  const multiSteps = seq.map((ctx, i) => {
+    const isG4 = i >= 4;
+    const isDropMiss = i === 6;
+    return {
+      stepIndex: i + 1,
+      turnIndex: 0,
+      model: isG4 ? "gemini-4-neon-high" : "gemini-3.1-pro-high",
+      modelSource: "transcript" as const,
+      createdAtMs: t0 + i * 5_000,
+      thinkingChars: 50,
+      contentChars: 50,
+      inputTokens: isDropMiss ? 30_000 : 10_000,
+      cacheReadTokens: isDropMiss ? 10_000 : ctx - 10_000,
+      outputTokens: 500,
+      totalContextTokens: ctx,
+      toolCallCount: 0,
+      status: "DONE"
+    };
+  });
+
+  const multiAnalyzed = analyzeConversation(
+    {
+      conversationId: "conv-multi-compaction",
+      transcriptPath: "/tmp/multi.jsonl",
+      title: "Multi model compaction",
+      startedAtMs: t0,
+      endedAtMs: t0 + 60_000,
+      models: ["gemini-3.1-pro-high", "gemini-4-neon-high"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [
+        {
+          turnIndex: 0,
+          stepIndex: 0,
+          createdAtMs: t0,
+          promptText: "Work",
+          promptPreview: "Work",
+          promptBytes: 4,
+          slashCommand: null
+        }
+      ],
+      plannerSteps: multiSteps,
+      toolCalls: []
+    },
+    [],
+    {
+      surface: "antigravity",
+      projectPath: "/proj/multi",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null
+    }
+  );
+
+  assert.equal(multiAnalyzed.plannerSteps[2].isCompaction, false);
+  assert.equal(multiAnalyzed.plannerSteps[6].isCompaction, true);
+  assert.equal(multiAnalyzed.plannerSteps[6].compactedTokens, 464_000);
+  assert.equal(multiAnalyzed.plannerSteps[6].cacheMissCause, "Context compaction (-464.0k)");
+  assert.equal(multiAnalyzed.compactionCount, 1);
+  assert.equal(multiAnalyzed.contextLimitTokens, 512_000);
+  assert.ok(Math.abs((multiAnalyzed.peakFillRatio ?? 0) - 504_000 / 512_000) < 1e-6);
+
+  // Non-drop cache miss (100k -> 105k, cacheRead = 10k, gap 10s, same model)
+  const prefixAnalyzed = analyzeConversation(
+    {
+      conversationId: "conv-prefix-miss",
+      transcriptPath: "/tmp/prefix.jsonl",
+      title: "Prefix miss",
+      startedAtMs: t0,
+      endedAtMs: t0 + 20_000,
+      models: ["gemini-4-neon-high"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [
+        {
+          turnIndex: 0,
+          stepIndex: 0,
+          createdAtMs: t0,
+          promptText: "Work",
+          promptPreview: "Work",
+          promptBytes: 4,
+          slashCommand: null
+        }
+      ],
+      plannerSteps: [
+        {
+          stepIndex: 1,
+          turnIndex: 0,
+          model: "gemini-4-neon-high",
+          modelSource: "transcript",
+          createdAtMs: t0,
+          thinkingChars: 10,
+          contentChars: 10,
+          inputTokens: 10_000,
+          cacheReadTokens: 90_000,
+          outputTokens: 300,
+          totalContextTokens: 100_000,
+          toolCallCount: 0,
+          status: "DONE"
+        },
+        {
+          stepIndex: 2,
+          turnIndex: 0,
+          model: "gemini-4-neon-high",
+          modelSource: "transcript",
+          createdAtMs: t0 + 10_000,
+          thinkingChars: 10,
+          contentChars: 10,
+          inputTokens: 95_000,
+          cacheReadTokens: 10_000,
+          outputTokens: 300,
+          totalContextTokens: 105_000,
+          toolCallCount: 0,
+          status: "DONE"
+        }
+      ],
+      toolCalls: []
+    },
+    [],
+    {
+      surface: "antigravity",
+      projectPath: "/proj/multi",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null
+    }
+  );
+  assert.equal(prefixAnalyzed.plannerSteps[1].isCacheMiss, true);
+  assert.equal(prefixAnalyzed.plannerSteps[1].isCompaction, false);
+  assert.equal(
+    prefixAnalyzed.plannerSteps[1].cacheMissCause,
+    "Prefix change or cache eviction"
+  );
+  assert.equal(prefixAnalyzed.compactionCount, 0);
+
+  // V-dip-only chat: 230k/256k then switches to Gemini 4 (512k) at 240k
+  const vdipOnly = analyzeConversation(
+    {
+      conversationId: "conv-vdip-only",
+      transcriptPath: "/tmp/vdip.jsonl",
+      title: "V-dip multi model",
+      startedAtMs: t0,
+      endedAtMs: t0 + 30_000,
+      models: ["gemini-3.1-pro-high", "gemini-4-neon-high"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [],
+      plannerSteps: [
+        {
+          stepIndex: 1,
+          turnIndex: 0,
+          model: "gemini-3.1-pro-high",
+          modelSource: "transcript",
+          createdAtMs: t0,
+          thinkingChars: 0,
+          contentChars: 0,
+          inputTokens: 10_000,
+          cacheReadTokens: 220_000,
+          outputTokens: 200,
+          totalContextTokens: 230_000,
+          toolCallCount: 0,
+          status: "DONE"
+        },
+        {
+          stepIndex: 2,
+          turnIndex: 0,
+          model: "gemini-3.1-pro-high",
+          modelSource: "transcript",
+          createdAtMs: t0 + 5_000,
+          thinkingChars: 0,
+          contentChars: 0,
+          inputTokens: 10_000,
+          cacheReadTokens: 170_000,
+          outputTokens: 200,
+          totalContextTokens: 180_000,
+          toolCallCount: 0,
+          status: "DONE"
+        },
+        {
+          stepIndex: 3,
+          turnIndex: 0,
+          model: "gemini-3.1-pro-high",
+          modelSource: "transcript",
+          createdAtMs: t0 + 10_000,
+          thinkingChars: 0,
+          contentChars: 0,
+          inputTokens: 10_000,
+          cacheReadTokens: 210_000,
+          outputTokens: 200,
+          totalContextTokens: 220_000,
+          toolCallCount: 0,
+          status: "DONE"
+        },
+        {
+          stepIndex: 4,
+          turnIndex: 0,
+          model: "gemini-4-neon-high",
+          modelSource: "transcript",
+          createdAtMs: t0 + 15_000,
+          thinkingChars: 0,
+          contentChars: 0,
+          inputTokens: 10_000,
+          cacheReadTokens: 230_000,
+          outputTokens: 200,
+          totalContextTokens: 240_000,
+          toolCallCount: 0,
+          status: "DONE"
+        }
+      ],
+      toolCalls: []
+    },
+    [],
+    {
+      surface: "antigravity",
+      projectPath: "/proj/vdip",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null
+    }
+  );
+  assert.ok((vdipOnly.peakFillRatio ?? 0) >= 0.89);
+  assert.equal(vdipOnly.contextLimitTokens, 512_000);
+  assert.equal(vdipOnly.compactionCount, 0);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-vdip-health-"));
+  try {
+    const db = new TrackerDatabase(tmpDir);
+    db.upsertConversation(vdipOnly);
+    const detail = buildProjectDetail(db, "/proj/vdip");
+    assert.ok(detail);
+    assert.equal(detail.summary.contextHealth.warning80PctChats, 1);
+    assert.equal(detail.summary.contextHealth.critical95PctChats, 0);
+    assert.equal(detail.summary.contextHealth.under80PctCount, 0);
+    assert.equal(detail.summary.contextHealth.compactionEventCount, 0);
+    assert.ok((detail.summary.contextHealth.avgPeakFillRatio ?? 0) >= 0.89);
+    db.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("consistent live Peak, pure billed cost/cache, and thinking token rollups across TokenSummary and ModelUsageMetric", () => {
+  const t0 = Date.parse("2026-11-30T12:00:00Z");
+  const parsed: ParsedTranscript = {
+    conversationId: "conv-live-peak",
+    transcriptPath: "/tmp/live-peak.jsonl",
+    title: "Live peak & thinking",
+    startedAtMs: t0,
+    endedAtMs: t0 + 20_000,
+    models: ["gemini-4-neon-high"],
+    slashCommands: [],
+    candidatePaths: [],
+    turns: [
+      {
+        turnIndex: 0,
+        stepIndex: 0,
+        createdAtMs: t0,
+        promptText: "Analyze",
+        promptPreview: "Analyze",
+        promptBytes: 7,
+        slashCommand: null
+      }
+    ],
+    plannerSteps: [
+      {
+        stepIndex: 1,
+        turnIndex: 0,
+        model: "gemini-4-neon-high",
+        modelSource: "transcript",
+        createdAtMs: t0,
+        thinkingChars: 500,
+        contentChars: 200,
+        inputTokens: 28_480,
+        cacheReadTokens: 70_000,
+        outputTokens: 2_963,
+        totalContextTokens: 98_480,
+        toolCallCount: 0,
+        status: "DONE"
+      }
+    ],
+    toolCalls: []
+  };
+  const genRows: GenMetadataStep[] = [
+    {
+      idx: 0,
+      modelSlug: "gemini-4-neon",
+      modelLabel: "Gemini 4 Neon (High)",
+      resolvedModel: "gemini-4-neon-high",
+      nonCachedTokens: 28_480,
+      cachedTokens: 70_000,
+      outputTokens: 2_963,
+      thinkingTokens: 2_140,
+      responseTokens: 823,
+      liveContextTokens: 105_414,
+      contextLimitTokens: 512_000,
+      modelDurationMs: 12_000
+    }
+  ];
+
+  const analyzed = analyzeConversation(parsed, [], {
+    surface: "antigravity",
+    projectPath: "/proj/live-peak",
+    projectSource: "hook",
+    parentConversationId: null,
+    subagentRole: null,
+    subagentType: null,
+    genMetadata: genRows
+  });
+
+  assert.equal(analyzed.peakLiveContextTokens, 105_414);
+  assert.equal(analyzed.peakContextTokens, 98_480);
+  assert.equal(analyzed.thinkingTokens, 2_140);
+  assert.equal(analyzed.responseTokens, 823);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-live-peak-"));
+  try {
+    const db = new TrackerDatabase(tmpDir);
+    db.upsertConversation(analyzed);
+    const detail = buildConversationDetail(db, "conv-live-peak");
+    assert.ok(detail);
+    assert.equal(detail.summary.tokens.peakContextTokens, 105_414);
+    assert.equal(detail.summary.tokens.inputTokens, 28_480);
+    assert.equal(detail.summary.tokens.cacheReadTokens, 70_000);
+    assert.ok(Math.abs(detail.summary.tokens.cacheHitRatio - 70_000 / 98_480) < 1e-6);
+    assert.equal(detail.summary.tokens.thinkingTokens, 2_140);
+    assert.equal(detail.summary.tokens.responseTokens, 823);
+    assert.equal(detail.summary.tokens.hasThinkingTelemetry, true);
+    assert.equal(detail.summary.tokens.contextLimitTokens, 512_000);
+
+    const expectedCost = aggregateCosts(
+      [
+        {
+          model: "gemini-4-neon-high",
+          inputTokens: 28_480,
+          cacheReadTokens: 70_000,
+          outputTokens: 2_963
+        }
+      ],
+      DEFAULT_PRICING_RULES
+    ).estimatedCostUsd;
+    assert.equal(detail.summary.tokens.estimatedCostUsd, expectedCost);
+
+    const modelMetric = detail.summary.modelBreakdown[0];
+    assert.equal(modelMetric.thinkingTokens, 2_140);
+    assert.equal(modelMetric.responseTokens, 823);
+    assert.equal(modelMetric.hasThinkingTelemetry, true);
+    assert.ok(Math.abs((modelMetric.thinkingShare ?? 0) - 2_140 / 2_963) < 1e-6);
+
+    const projDetail = buildProjectDetail(db, "/proj/live-peak");
+    assert.ok(projDetail);
+    assert.equal(projDetail.summary.tokens.peakContextTokens, 105_414);
+    assert.equal(projDetail.summary.tokens.thinkingTokens, 2_140);
+    assert.equal(projDetail.summary.tokens.responseTokens, 823);
+    assert.equal(projDetail.summary.tokens.hasThinkingTelemetry, true);
+    assert.equal(projDetail.summary.contextHealth.avgPeakContextTokens, 105_414);
+    assert.equal(projDetail.summary.contextHealth.maxPeakContextTokens, 105_414);
+    assert.equal(projDetail.summary.contextHealth.under80PctCount, 1);
+
+    const mergedModels = mergeModelBreakdowns([
+      detail.summary.modelBreakdown,
+      [
+        {
+          model: "gemini-4-neon-high",
+          steps: 1,
+          stepShare: 1,
+          inputTokens: 1_000,
+          cacheReadTokens: 0,
+          outputTokens: 1_000,
+          totalTokens: 2_000,
+          tokenShare: 1,
+          cacheHitRatio: 0,
+          modelDurationMs: 1_000,
+          timeShare: 1,
+          estimatedCostUsd: 0.01,
+          chatCount: 1,
+          thinkingTokens: 0,
+          responseTokens: 0,
+          hasThinkingTelemetry: false,
+          thinkingShare: null
+        }
+      ]
+    ]);
+    assert.equal(mergedModels[0].hasThinkingTelemetry, true);
+    assert.equal(mergedModels[0].thinkingTokens, 2_140);
+    assert.ok(Math.abs((mergedModels[0].thinkingShare ?? 0) - 2_140 / 3_963) < 1e-6);
+    db.close();
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("analyzeDbOnlyConversation synthesizes PersistConversationInput with real Tag 12 duration, calibrated ceilings, compactions, and thinking tokens", () => {
+  const t0 = Date.parse("2026-11-30T13:00:00Z");
+  const persisted = analyzeDbOnlyConversation({
+    conversationId: "conv-db-only-1",
+    surface: "antigravity",
+    projectPath: "/proj/db-only",
+    projectSource: "summary_db",
+    title: "Native IDE DB-only session",
+    parentConversationId: null,
+    subagentRole: null,
+    subagentType: null,
+    runStatus: "running",
+    startedAtMs: t0,
+    endedAtMs: t0 + 30_000,
+    dbPath: "/Users/dev/.gemini/antigravity/conversations/conv-db-only-1.db",
+    dbMtimeMs: t0 + 30_000,
+    dbWalSize: 4096,
+    genMetadata: [
+      {
+        idx: 0,
+        modelSlug: "gemini-4-neon",
+        modelLabel: "Gemini 4 Neon (High)",
+        resolvedModel: "gemini-4-neon-high",
+        nonCachedTokens: 20_000,
+        cachedTokens: 484_000,
+        outputTokens: 2_963,
+        thinkingTokens: 2_140,
+        responseTokens: 823,
+        liveContextTokens: 504_000,
+        contextLimitTokens: 512_000,
+        modelDurationMs: 12_000
+      },
+      {
+        idx: 1,
+        modelSlug: "gemini-4-neon",
+        modelLabel: "Gemini 4 Neon (High)",
+        resolvedModel: "gemini-4-neon-high",
+        nonCachedTokens: 30_000,
+        cachedTokens: 10_000,
+        outputTokens: 1_000,
+        thinkingTokens: 600,
+        responseTokens: 400,
+        liveContextTokens: 40_000,
+        contextLimitTokens: 512_000,
+        modelDurationMs: 3_500
+      }
+    ]
+  });
+
+  assert.equal(persisted.telemetrySource, "db_only");
+  assert.equal(persisted.runStatus, "running");
+  assert.deepEqual(persisted.turns, []);
+  assert.deepEqual(persisted.toolCalls, []);
+  assert.deepEqual(persisted.filesTouched, []);
+  assert.equal(persisted.modelMs, 15_500);
+  assert.equal(persisted.activeMs, 15_500);
+  assert.equal(persisted.toolWallMs, 0);
+  assert.equal(persisted.contextLimitTokens, 512_000);
+  assert.equal(persisted.peakLiveContextTokens, 504_000);
+  assert.ok(Math.abs((persisted.peakFillRatio ?? 0) - 504_000 / 512_000) < 1e-6);
+  assert.equal(persisted.thinkingTokens, 2_740);
+  assert.equal(persisted.responseTokens, 1_223);
+  assert.equal(persisted.compactionCount, 1);
+  assert.equal(persisted.plannerSteps[1].isCompaction, true);
+  assert.equal(persisted.plannerSteps[1].compactedTokens, 464_000);
+  assert.equal(persisted.plannerSteps[1].cacheMissCause, "Context compaction (-464.0k)");
+
+  const slowDiag = persisted.diagnostics.find((d) => d.category === "slow_step");
+  assert.ok(slowDiag);
+  assert.match(slowDiag.detail, /\(2\.1k thinking · 823 reply\)/);
+
+  // When trajectory_metadata has no start time (startedAtMs: 0), wallClockMs must fall back to activeMs
+  const noStart = analyzeDbOnlyConversation({
+    conversationId: "conv-db-only-no-start",
+    surface: "antigravity",
+    projectPath: "/proj/db-only",
+    projectSource: "summary_db",
+    title: "No start timestamp DB-only session",
+    parentConversationId: null,
+    subagentRole: null,
+    subagentType: null,
+    runStatus: "idle",
+    startedAtMs: 0,
+    endedAtMs: 1_796_056_846_000,
+    dbPath: "/Users/dev/.gemini/antigravity/conversations/conv-db-only-no-start.db",
+    dbMtimeMs: 1_796_056_846_000,
+    dbWalSize: 0,
+    genMetadata: [
+      {
+        idx: 0,
+        modelSlug: "gemini-4-neon",
+        modelLabel: "Gemini 4 Neon (High)",
+        resolvedModel: "gemini-4-neon-high",
+        nonCachedTokens: 10_000,
+        cachedTokens: 20_000,
+        outputTokens: 500,
+        thinkingTokens: 300,
+        responseTokens: 200,
+        liveContextTokens: 32_000,
+        contextLimitTokens: 512_000,
+        modelDurationMs: 4_500
+      }
+    ]
+  });
+  assert.equal(noStart.activeMs, 4_500);
+  assert.equal(noStart.wallClockMs, noStart.activeMs);
+});
+
+test("ProjectOverview, ModelBreakdownPanel, and ChatDetailView SSR render calibrated ceilings, thinking share, .db-only notice, and quiet live status", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const rootReq = createRequire(path.join(repoRoot, "package.json"));
+  let esbuild: typeof import("esbuild");
+  try {
+    esbuild = rootReq("esbuild");
+  } catch {
+    const vitePkgPath = rootReq.resolve("vite/package.json");
+    const viteReq = createRequire(vitePkgPath);
+    esbuild = viteReq("esbuild");
+  }
+
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(tmpBase, "fr-ui-task6-ssr-"));
+  try {
+    const outFile = path.join(tmpDir, "ui-task6.mjs");
+    await esbuild.build({
+      stdin: {
+        contents: [
+          'export { AllProjectsView, ProjectDetailView } from "./src/ui/components/ProjectOverview.tsx";',
+          'export { ModelBreakdownPanel } from "./src/ui/components/ModelBreakdown.tsx";',
+          'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";'
+        ].join("\n"),
+        resolveDir: repoRoot,
+        loader: "tsx"
+      },
+      outfile: outFile,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      external: ["react", "react-dom", "react-dom/*"]
+    });
+
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { AllProjectsView, ProjectDetailView, ModelBreakdownPanel, ChatDetailView } =
+      (await import(pathToFileURL(outFile).href)) as {
+        AllProjectsView: React.ComponentType<Record<string, unknown>>;
+        ProjectDetailView: React.ComponentType<Record<string, unknown>>;
+        ModelBreakdownPanel: React.ComponentType<Record<string, unknown>>;
+        ChatDetailView: React.ComponentType<Record<string, unknown>>;
+      };
+
+    const noop = () => {};
+    const noopAsync = async () => {};
+    const baseTime = {
+      activeMs: 45_000,
+      modelMs: 30_000,
+      toolWallMs: 15_000,
+      toolSumMs: 15_000,
+      parallelismFactor: 1,
+      subagentMs: 0,
+      userIdleMs: 5_000,
+      wallClockMs: 50_000
+    };
+    const makeChat = (
+      id: string,
+      title: string,
+      overrides: Record<string, unknown> = {}
+    ) => ({
+      conversationId: id,
+      title,
+      surface: "antigravity",
+      projectPath: "/proj/ui-test",
+      projectName: "ui-test",
+      projectSource: "summary_db",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      startedAtMs: 1_795_000_000_000,
+      endedAtMs: 1_795_000_050_000,
+      terminationReason: null,
+      models: ["gemini-4-neon-high"],
+      modelBreakdown: [],
+      slashCommands: [],
+      turnCount: 2,
+      stepCount: 3,
+      toolCallCount: 1,
+      errorCount: 0,
+      skillsUsed: [],
+      topPluginsSkills: [],
+      tokens: {
+        inputTokens: 28_480,
+        cacheReadTokens: 70_000,
+        outputTokens: 2_963,
+        peakContextTokens: 105_414,
+        cacheHitRatio: 70_000 / 98_480,
+        hasTokenTelemetry: true,
+        estimatedCostUsd: 0.15,
+        cacheSavingsUsd: 0.35,
+        unpricedModels: [],
+        contextLimitTokens: 512_000,
+        peakFillRatio: 105_414 / 512_000,
+        thinkingTokens: 2_140,
+        responseTokens: 823,
+        hasThinkingTelemetry: true
+      },
+      time: baseTime,
+      hasLiveHooks: false,
+      telemetrySource: "transcript",
+      runStatus: "idle",
+      compactionCount: 0,
+      ...overrides
+    });
+
+    // 1. AllProjectsView Context Health renders % <80% pill, concise sub-line, and zero emoji
+    const ctxHealth = {
+      measuredChatCount: 10,
+      avgPeakContextTokens: 142_000,
+      maxPeakContextTokens: 490_000,
+      avgPeakFillRatio: 0.45,
+      under80PctCount: 8,
+      under80PctRatio: 0.8,
+      warning80PctChats: 2,
+      critical95PctChats: 1,
+      compactionEventCount: 1
+    };
+    const allHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_050_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: makeChat("c1", "A").tokens,
+            time: baseTime,
+            contextHealth: ctxHealth,
+            errorCount: 0,
+            modelBreakdown: []
+          },
+          projects: [],
+          pluginSkillMetrics: [],
+          recentChats: [],
+          pricingRules: DEFAULT_PRICING_RULES,
+          billingPlan: "payg"
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(allHtml, /80% &lt;80%/);
+    assert.doesNotMatch(allHtml, /&lt;200k/);
+    assert.match(allHtml, /2 ≥80% · 1 ≥95% · 1 compaction/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(allHtml), false);
+
+    // 1b. AllProjectsView Recent Chats tab renders Running & Killed pills only on non-idle chats
+    const runningChat = makeChat("c-run", "Active Build Chat", { runStatus: "running" });
+    const killedChat = makeChat("c-kill", "Aborted Worker", { runStatus: "killed" });
+    const idleChat = makeChat("c-idle", "Normal Finished Chat", { runStatus: "idle" });
+    const allRecentChatsHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        initialTab: "chats",
+        dashboard: {
+          generatedAtMs: 1_795_000_050_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: makeChat("c1", "A").tokens,
+            time: baseTime,
+            contextHealth: ctxHealth,
+            errorCount: 0,
+            modelBreakdown: []
+          },
+          projects: [],
+          pluginSkillMetrics: [],
+          recentChats: [runningChat, killedChat, idleChat],
+          pricingRules: DEFAULT_PRICING_RULES,
+          billingPlan: "payg"
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(allRecentChatsHtml, /class="badge status-pill-running"/);
+    assert.match(allRecentChatsHtml, /class="running-dot"/);
+    assert.match(allRecentChatsHtml, />Running</);
+    assert.match(allRecentChatsHtml, /class="badge status-pill-killed"[^>]*>Killed</);
+    assert.doesNotMatch(allRecentChatsHtml, />Idle</);
+    assert.doesNotMatch(allRecentChatsHtml, />Completed</);
+
+    // 2. ProjectDetailView Recent Chats renders quiet Running & Killed pills only on non-idle chats
+    const projHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: {
+            projectPath: "/proj/ui-test",
+            projectName: "ui-test",
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            firstActivityMs: 1_795_000_000_000,
+            lastActivityMs: 1_795_000_050_000,
+            models: ["gemini-4-neon-high"],
+            modelBreakdown: [],
+            topSkills: [],
+            topPluginsSkills: [],
+            topTools: [],
+            mcpServers: [],
+            slashCommands: [],
+            tokens: runningChat.tokens,
+            time: baseTime,
+            contextHealth: {
+              measuredChatCount: 3,
+              avgPeakContextTokens: 105_414,
+              maxPeakContextTokens: 105_414,
+              avgPeakFillRatio: 105_414 / 512_000,
+              under80PctCount: 3,
+              under80PctRatio: 1,
+              warning80PctChats: 0,
+              critical95PctChats: 0,
+              compactionEventCount: 0
+            },
+            errorCount: 0
+          },
+          chats: [runningChat, killedChat, idleChat],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          periodComparison: null
+        },
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(projHtml, /100% &lt;80%/);
+    assert.match(projHtml, /Max 105\.4k/);
+    assert.match(projHtml, /class="badge status-pill-running"/);
+    assert.match(projHtml, /class="running-dot"/);
+    assert.match(projHtml, />Running</);
+    assert.match(projHtml, /class="badge status-pill-killed"[^>]*>Killed</);
+    assert.doesNotMatch(projHtml, />Idle</);
+    assert.doesNotMatch(projHtml, />Completed</);
+    assert.equal(/\p{Extended_Pictographic}/u.test(projHtml), false);
+
+    // 3. ModelBreakdownPanel shows Think % only when thinking telemetry exists
+    const modelWithThinkHtml = renderToStaticMarkup(
+      React.createElement(ModelBreakdownPanel, {
+        breakdown: [
+          {
+            model: "gemini-4-neon-high",
+            steps: 3,
+            stepShare: 0.75,
+            inputTokens: 28_480,
+            cacheReadTokens: 70_000,
+            outputTokens: 2_963,
+            totalTokens: 101_443,
+            tokenShare: 0.8,
+            cacheHitRatio: 70_000 / 98_480,
+            modelDurationMs: 12_000,
+            timeShare: 0.8,
+            estimatedCostUsd: 0.12,
+            chatCount: 1,
+            thinkingTokens: 2_140,
+            responseTokens: 823,
+            hasThinkingTelemetry: true,
+            thinkingShare: 2_140 / 2_963
+          },
+          {
+            model: "gemini-3.1-pro-high",
+            steps: 1,
+            stepShare: 0.25,
+            inputTokens: 5_000,
+            cacheReadTokens: 20_000,
+            outputTokens: 400,
+            totalTokens: 25_400,
+            tokenShare: 0.2,
+            cacheHitRatio: 0.8,
+            modelDurationMs: 3_000,
+            timeShare: 0.2,
+            estimatedCostUsd: 0.03,
+            chatCount: 1,
+            hasThinkingTelemetry: false,
+            thinkingShare: null
+          }
+        ],
+        pricingRules: DEFAULT_PRICING_RULES,
+        billingPlan: "payg",
+        onOpenSettings: noop
+      })
+    );
+    assert.match(modelWithThinkHtml, /<th scope="col" class="text-right">Think %<\/th>/);
+    assert.match(modelWithThinkHtml, />72%</);
+    assert.match(modelWithThinkHtml, />—</);
+    assert.doesNotMatch(modelWithThinkHtml, />N\/A</);
+
+    const modelNoThinkHtml = renderToStaticMarkup(
+      React.createElement(ModelBreakdownPanel, {
+        breakdown: [
+          {
+            model: "gemini-3.1-pro-high",
+            steps: 2,
+            stepShare: 1,
+            inputTokens: 5_000,
+            cacheReadTokens: 20_000,
+            outputTokens: 400,
+            totalTokens: 25_400,
+            tokenShare: 1,
+            cacheHitRatio: 0.8,
+            modelDurationMs: 3_000,
+            timeShare: 1,
+            estimatedCostUsd: 0.03,
+            chatCount: 1
+          }
+        ],
+        pricingRules: DEFAULT_PRICING_RULES,
+        billingPlan: "payg",
+        onOpenSettings: noop
+      })
+    );
+    assert.doesNotMatch(modelNoThinkHtml, /Think %/);
+    assert.doesNotMatch(modelNoThinkHtml, /N\/A/);
+
+    // 4. ChatDetailView renders (72% thinking), quiet Running pill, and calm .db-only notice only for db_only
+    const dbOnlyChatHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: makeChat("c-db-only", "DB Only Running Session", {
+            telemetrySource: "db_only",
+            runStatus: "running"
+          }),
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          subagents: []
+        },
+        knownProjects: ["/proj/ui-test"],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(dbOnlyChatHtml, /class="badge status-pill-running"/);
+    assert.match(dbOnlyChatHtml, /Peak 105\.4k \(72% thinking\)/);
+    assert.match(
+      dbOnlyChatHtml,
+      /db-only-notice[^>]*>Token &amp; context telemetry only — no transcript log available for step-level tool\/plugin attribution\.</
+    );
+    assert.equal(/\p{Extended_Pictographic}/u.test(dbOnlyChatHtml), false);
+
+    const transcriptIdleChatHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: makeChat("c-transcript-idle", "Normal Transcript Chat", {
+            telemetrySource: "transcript",
+            runStatus: "idle",
+            tokens: {
+              ...makeChat("c-t", "T").tokens,
+              thinkingTokens: 0,
+              responseTokens: 0,
+              hasThinkingTelemetry: false
+            }
+          }),
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          subagents: []
+        },
+        knownProjects: ["/proj/ui-test"],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.doesNotMatch(transcriptIdleChatHtml, /db-only-notice/);
+    assert.doesNotMatch(transcriptIdleChatHtml, /status-pill-running|status-pill-killed/);
+    assert.doesNotMatch(transcriptIdleChatHtml, />Idle</);
+    assert.doesNotMatch(transcriptIdleChatHtml, /% thinking/);
+    assert.doesNotMatch(transcriptIdleChatHtml, /N\/A/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

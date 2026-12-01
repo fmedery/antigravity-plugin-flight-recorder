@@ -10,9 +10,14 @@ export interface ChildConversationLink {
   typeName: string | null;
 }
 
+export type TelemetrySource = "transcript" | "db_only";
+
+export type RunStatus = "running" | "killed" | "idle";
+
 export type ProjectSource =
   | "manual"
   | "hook"
+  | "summary_db"
   | "parent"
   | "sidebar"
   | "standalone"
@@ -85,6 +90,10 @@ export interface ModelUsageMetric {
   timeShare: number;
   estimatedCostUsd: number | null;
   chatCount: number;
+  thinkingTokens?: number;
+  responseTokens?: number;
+  hasThinkingTelemetry?: boolean;
+  thinkingShare?: number | null;
 }
 
 export interface ModelSwitchEvent {
@@ -108,6 +117,11 @@ export interface TokenSummary {
   estimatedCostUsd: number | null;
   cacheSavingsUsd: number | null;
   unpricedModels: string[];
+  contextLimitTokens?: number | null;
+  peakFillRatio?: number;
+  thinkingTokens?: number;
+  responseTokens?: number;
+  hasThinkingTelemetry?: boolean;
 }
 
 export interface TimeSummary {
@@ -168,6 +182,12 @@ export interface PlannerStepRecord {
   status: string;
   estimatedCostUsd: number | null;
   attributedSummary: string;
+  liveContextTokens?: number | null;
+  contextLimitTokens?: number | null;
+  thinkingTokens?: number | null;
+  responseTokens?: number | null;
+  isCompaction?: boolean;
+  compactedTokens?: number;
 }
 
 export interface TurnRecord {
@@ -313,6 +333,9 @@ export interface ConversationSummary {
   tokens: TokenSummary;
   time: TimeSummary;
   hasLiveHooks: boolean;
+  telemetrySource?: TelemetrySource;
+  runStatus?: RunStatus;
+  compactionCount?: number;
 }
 
 export interface ConversationDetail {
@@ -337,10 +360,11 @@ export interface ContextHealthSummary {
   measuredChatCount: number;
   avgPeakContextTokens: number;
   maxPeakContextTokens: number;
-  under200kCount: number;
-  under200kRatio: number;
-  cliff200kChats: number;
-  compaction256kChats: number;
+  avgPeakFillRatio: number;
+  under80PctCount: number;
+  under80PctRatio: number;
+  warning80PctChats: number;
+  critical95PctChats: number;
   compactionEventCount: number;
 }
 

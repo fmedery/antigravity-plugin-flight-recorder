@@ -86,11 +86,15 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
       computeTokenChartLayout: (
         plannerSteps: PlannerStepRecord[],
         viewportWidth: number,
-        requestedMode: "fit" | "detailed"
+        requestedMode: "fit" | "detailed",
+        contextLimitOverride?: number | null
       ) => {
         count: number;
         maxVal: number;
         peakContext: number;
+        ceilingTokens: number;
+        warningTokens: number;
+        latestHeadroom: number | null;
         chartHeight: number;
         svgHeight: number;
         isOverflowing: boolean;
@@ -102,12 +106,12 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
         showMissText: boolean;
         continuousModelStrip: boolean;
         yTicks: Array<{ frac: number; value: number; y: number }>;
-        show200k: boolean;
-        y200k: number;
-        label200kTop: number;
-        show256k: boolean;
-        y256k: number;
-        label256kTop: number;
+        showWarningLine: boolean;
+        yWarning: number;
+        labelWarningTop: number;
+        showCeilingLine: boolean;
+        yCeiling: number;
+        labelCeilingTop: number;
       };
     };
 
@@ -170,11 +174,13 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     assert.ok(fitLayout.labelStride > 1);
     assert.equal(fitLayout.showMissText, false);
     assert.equal(fitLayout.continuousModelStrip, true);
-    assert.equal(fitLayout.show200k, true);
-    assert.equal(fitLayout.show256k, true);
+    assert.equal(fitLayout.ceilingTokens, 512_000);
+    assert.equal(fitLayout.warningTokens, 409_600);
+    assert.equal(fitLayout.showWarningLine, true);
+    assert.equal(fitLayout.showCeilingLine, true);
     assert.ok(
-      Math.abs(fitLayout.label200kTop - fitLayout.label256kTop) >= 14,
-      `Expected non-overlapping threshold labels, got ${fitLayout.label200kTop} and ${fitLayout.label256kTop}`
+      Math.abs(fitLayout.labelWarningTop - fitLayout.labelCeilingTop) >= 14,
+      `Expected non-overlapping threshold labels, got ${fitLayout.labelWarningTop} and ${fitLayout.labelCeilingTop}`
     );
 
     const detailedLayout = mod.computeTokenChartLayout(longSteps, 1000, "detailed");
@@ -191,11 +197,11 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     // 5. Threshold label collision avoidance at 1.2M peak tokens
     const hugeSteps = makeSteps(20, 1_200_000);
     const hugeLayout = mod.computeTokenChartLayout(hugeSteps, 1000, "fit");
-    assert.equal(hugeLayout.show200k, true);
-    assert.equal(hugeLayout.show256k, true);
+    assert.equal(hugeLayout.showWarningLine, true);
+    assert.equal(hugeLayout.showCeilingLine, true);
     assert.ok(
-      Math.abs(hugeLayout.label200kTop - hugeLayout.label256kTop) >= 14,
-      `Expected non-overlapping 200k/256k labels at 1.2M peak, got ${hugeLayout.label200kTop} and ${hugeLayout.label256kTop}`
+      Math.abs(hugeLayout.labelWarningTop - hugeLayout.labelCeilingTop) >= 14,
+      `Expected non-overlapping 80%/ceiling labels at 1.2M peak, got ${hugeLayout.labelWarningTop} and ${hugeLayout.labelCeilingTop}`
     );
 
     // 6. SSR renderToStaticMarkup for 263-step session (payg + quota plan)
@@ -217,8 +223,9 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     assert.match(paygHtml, />450\.0k</);
     assert.match(paygHtml, />600\.0k</);
     assert.match(paygHtml, /token-chart-thresholds/);
-    assert.match(paygHtml, /200k cliff/);
-    assert.match(paygHtml, /256k compaction/);
+    assert.match(paygHtml, /80% \(409\.6k\)/);
+    assert.match(paygHtml, /512\.0k ceiling/);
+    assert.doesNotMatch(paygHtml, /200k cliff|256k compaction/);
     assert.match(paygHtml, /aria-label="Previous step"/);
     assert.match(paygHtml, /aria-label="Next step"/);
     assert.match(paygHtml, />Inspect</);
@@ -231,6 +238,211 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
       })
     );
     assert.doesNotMatch(proHtml, /Cost:/);
+
+    // 7. Calibrated 128k / 256k ceilings, live Peak + headroom, Window fill, thinking/reply split, and compaction marker
+    const custom128Steps = makeSteps(4, 110_000).map((s) => ({
+      ...s,
+      model: "gemini-3.1-pro-high",
+      contextLimitTokens: 128_000
+    }));
+    const layout128 = mod.computeTokenChartLayout(custom128Steps, 1000, "fit", 128_000);
+    assert.equal(layout128.ceilingTokens, 128_000);
+    assert.equal(layout128.warningTokens, 102_400);
+    assert.equal(layout128.showWarningLine, true);
+    assert.equal(layout128.showCeilingLine, true);
+    const html128 = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: custom128Steps,
+        contextLimitTokens: 128_000
+      })
+    );
+    assert.match(html128, /80% \(102\.4k\)/);
+    assert.match(html128, /128\.0k ceiling/);
+
+    // Single-step Gemini 4 with liveContextTokens + thinkingTokens
+    const liveThinkingStep: PlannerStepRecord = {
+      stepIndex: 1,
+      turnIndex: 0,
+      model: "gemini-4-neon-high",
+      createdAtMs: 1_700_000_000_000,
+      completedAtMs: 1_700_000_012_000,
+      modelDurationMs: 12_000,
+      inputTokens: 28_480,
+      cacheReadTokens: 70_000,
+      outputTokens: 2_963,
+      totalContextTokens: 98_480,
+      liveContextTokens: 105_414,
+      contextLimitTokens: 512_000,
+      thinkingTokens: 2_140,
+      responseTokens: 823,
+      cacheHitRatio: 70_000 / 98_480,
+      isCacheMiss: false,
+      cacheMissCause: null,
+      thinkingChars: 500,
+      contentChars: 200,
+      toolCallCount: 0,
+      status: "DONE",
+      estimatedCostUsd: 0.05,
+      attributedSummary: "Reasoning step"
+    };
+    const liveHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: [liveThinkingStep],
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(
+      liveHtml,
+      /badge badge-neutral[^>]*>Peak: 105\.4k \(21% of 512\.0k ceiling · 406\.6k headroom\)</
+    );
+    assert.match(liveHtml, /Output:\s*<strong>3\.0k<\/strong>\s*\(2\.1k thinking · 823 reply\)/);
+    assert.match(liveHtml, /Window:\s*<strong>105\.4k \/ 512\.0k<\/strong>\s*\(21%\)/);
+
+    // Compaction step (-464.0k) distinct from Miss, plus clean Output when thinkingTokens is null
+    const compactionSteps: PlannerStepRecord[] = [
+      {
+        ...liveThinkingStep,
+        stepIndex: 1,
+        cacheReadTokens: 484_000,
+        inputTokens: 20_000,
+        totalContextTokens: 504_000,
+        liveContextTokens: 504_000,
+        isCacheMiss: false,
+        isCompaction: false,
+        compactedTokens: 0
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 2,
+        cacheReadTokens: 10_000,
+        inputTokens: 30_000,
+        outputTokens: 500,
+        totalContextTokens: 40_000,
+        liveContextTokens: 40_000,
+        thinkingTokens: null,
+        responseTokens: null,
+        isCacheMiss: true,
+        isCompaction: true,
+        compactedTokens: 464_000,
+        cacheMissCause: "Context compaction (-464.0k)"
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 3,
+        cacheReadTokens: 5_000,
+        inputTokens: 38_000,
+        outputTokens: 420,
+        totalContextTokens: 43_000,
+        liveContextTokens: 43_000,
+        thinkingTokens: null,
+        responseTokens: null,
+        isCacheMiss: true,
+        isCompaction: false,
+        compactedTokens: 0,
+        cacheMissCause: "Prefix change or cache eviction"
+      }
+    ];
+    const compactionHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: compactionSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(
+      compactionHtml,
+      /badge badge-danger[^>]*>Peak: 504\.0k \(98% of 512\.0k ceiling · 469\.0k headroom\)</
+    );
+    assert.match(compactionHtml, /badge badge-danger">Compacted -464\.0k</);
+    assert.match(compactionHtml, /fill="var\(--txt-danger\)"[^>]*>-464\.0k<\/text>/);
+    assert.match(compactionHtml, /fill="var\(--txt-warning\)"[^>]*>Miss<\/text>/);
+    assert.match(compactionHtml, /Output:\s*<strong>500<\/strong><\/span>/);
+    assert.doesNotMatch(compactionHtml, /N\/A|0% thinking/);
+
+    // Dense 45-step chart with a compaction step renders Compaction (-464.0k) circle title distinct from Cache Miss
+    const denseCompactionSteps = makeSteps(45, 504_000).map((s, idx) =>
+      idx === 10
+        ? {
+            ...s,
+            isCacheMiss: true,
+            isCompaction: true,
+            compactedTokens: 464_000,
+            cacheReadTokens: 10_000,
+            inputTokens: 30_000,
+            totalContextTokens: 40_000
+          }
+        : s
+    );
+    const denseCompactionHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: denseCompactionSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(denseCompactionHtml, /<title>Compaction \(-464\.0k\)<\/title>/);
+    assert.match(denseCompactionHtml, /<title>Cache Miss<\/title>/);
+
+    // Partially-aligned steps: peakContext stays aligned to liveContextTokens (90k), not unaligned trailing totalContextTokens (120k)
+    const partiallyAlignedSteps: PlannerStepRecord[] = [
+      {
+        ...liveThinkingStep,
+        stepIndex: 1,
+        cacheReadTokens: 60_000,
+        inputTokens: 20_000,
+        totalContextTokens: 80_000,
+        liveContextTokens: 90_000,
+        contextLimitTokens: 512_000
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 2,
+        cacheReadTokens: 100_000,
+        inputTokens: 20_000,
+        totalContextTokens: 120_000,
+        liveContextTokens: null,
+        contextLimitTokens: 512_000
+      }
+    ];
+    const partialLayout = mod.computeTokenChartLayout(
+      partiallyAlignedSteps,
+      1000,
+      "fit",
+      512_000
+    );
+    assert.equal(partialLayout.peakContext, 90_000);
+    const partialHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: partiallyAlignedSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(partialHtml, /Peak: 90\.0k \(18% of 512\.0k ceiling · 392\.0k headroom\)/);
+
+    // Initial selection prefers compaction step over an earlier non-compaction cache miss
+    const missBeforeCompactionSteps: PlannerStepRecord[] = [
+      {
+        ...liveThinkingStep,
+        stepIndex: 1,
+        isCacheMiss: true,
+        isCompaction: false,
+        compactedTokens: 0,
+        cacheMissCause: "Prefix change or cache eviction"
+      },
+      {
+        ...liveThinkingStep,
+        stepIndex: 2,
+        isCacheMiss: true,
+        isCompaction: true,
+        compactedTokens: 464_000,
+        cacheMissCause: "Context compaction (-464.0k)"
+      }
+    ];
+    const missBeforeCompactionHtml = renderToStaticMarkup(
+      React.createElement(mod.TokenBreakdownChart, {
+        plannerSteps: missBeforeCompactionSteps,
+        contextLimitTokens: 512_000
+      })
+    );
+    assert.match(missBeforeCompactionHtml, /badge badge-danger">Compacted -464\.0k</);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

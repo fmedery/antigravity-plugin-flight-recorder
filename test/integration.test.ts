@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -10,9 +13,244 @@ import {
   buildDashboardData
 } from "../src/server/analytics.js";
 import { createTrackerAppService } from "../src/server/appService.js";
-import { TrackerDatabase } from "../src/server/db.js";
+import type { SidebarConversationTitle } from "../src/server/conversationTitles.js";
+import { ENRICHMENT_SCHEMA_VERSION, TrackerDatabase } from "../src/server/db.js";
 import { runScan } from "../src/server/scanner.js";
 import { createTrackerMcpServer } from "../src/server/tools.js";
+
+function loadDatabaseSync(): typeof DatabaseSyncType {
+  const req = createRequire(import.meta.url);
+  const origEmit = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+    const msg = typeof warning === "string" ? warning : warning?.message ?? "";
+    const typeArg =
+      typeof args[0] === "string"
+        ? args[0]
+        : (args[0] as { type?: string } | undefined)?.type ??
+          (warning as Error)?.name ??
+          "";
+    if (typeArg === "ExperimentalWarning" && /sqlite/i.test(msg)) {
+      return;
+    }
+    return (origEmit as (...a: unknown[]) => void).call(process, warning, ...args);
+  }) as typeof process.emitWarning;
+  try {
+    const mod = req("node:sqlite") as { DatabaseSync: typeof DatabaseSyncType };
+    return mod.DatabaseSync;
+  } finally {
+    process.emitWarning = origEmit;
+  }
+}
+
+const DatabaseSync = loadDatabaseSync();
+
+function encodeVarint(value: number | bigint): Uint8Array {
+  let v = typeof value === "bigint" ? value : BigInt(value);
+  const bytes: number[] = [];
+  while (v >= 0x80n) {
+    bytes.push(Number(v & 0x7fn) | 0x80);
+    v >>= 7n;
+  }
+  bytes.push(Number(v));
+  return Uint8Array.from(bytes);
+}
+
+function encodeVarintField(tag: number, value: number | bigint): Uint8Array {
+  const key = encodeVarint((BigInt(tag) << 3n) | 0n);
+  const val = encodeVarint(value);
+  return Buffer.concat([key, val]);
+}
+
+function encodeBytesField(tag: number, payload: Uint8Array | string): Uint8Array {
+  const body = typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;
+  const key = encodeVarint((BigInt(tag) << 3n) | 2n);
+  const len = encodeVarint(body.length);
+  return Buffer.concat([key, len, body]);
+}
+
+function encodeGenMetaStep(opts: {
+  modelSlug?: string;
+  modelLabel?: string;
+  nonCached: number;
+  cached: number;
+  output: number;
+  thinking?: number;
+  response?: number;
+  liveCtx?: number;
+  ctxLimit?: number;
+  durationSecs?: number;
+  durationNanos?: number;
+}): Uint8Array {
+  const inner: Uint8Array[] = [];
+  const usage: Uint8Array[] = [
+    encodeVarintField(2, opts.nonCached),
+    encodeVarintField(5, opts.cached),
+    encodeVarintField(3, opts.output)
+  ];
+  if (opts.thinking !== undefined) usage.push(encodeVarintField(9, opts.thinking));
+  if (opts.response !== undefined) usage.push(encodeVarintField(10, opts.response));
+  inner.push(encodeBytesField(4, Buffer.concat(usage)));
+
+  if (opts.liveCtx !== undefined || opts.ctxLimit !== undefined) {
+    const ctxFields: Uint8Array[] = [];
+    if (opts.liveCtx !== undefined) ctxFields.push(encodeVarintField(1, opts.liveCtx));
+    if (opts.ctxLimit !== undefined) ctxFields.push(encodeVarintField(4, opts.ctxLimit));
+    inner.push(encodeBytesField(9, encodeBytesField(10, Buffer.concat(ctxFields))));
+  }
+
+  if (opts.durationSecs !== undefined || opts.durationNanos !== undefined) {
+    const durFields: Uint8Array[] = [];
+    if (opts.durationSecs !== undefined) durFields.push(encodeVarintField(1, opts.durationSecs));
+    if (opts.durationNanos !== undefined) durFields.push(encodeVarintField(2, opts.durationNanos));
+    inner.push(encodeBytesField(12, Buffer.concat(durFields)));
+  }
+
+  if (opts.modelSlug) inner.push(encodeBytesField(19, opts.modelSlug));
+  if (opts.modelLabel) inner.push(encodeBytesField(21, opts.modelLabel));
+  return encodeBytesField(1, Buffer.concat(inner));
+}
+
+function encodeRawSummaryRole(role: string): Uint8Array {
+  return encodeBytesField(17, encodeBytesField(8, encodeBytesField(2, role)));
+}
+
+function encodeTrajectoryMetadata(opts: {
+  workspaceUri?: string;
+  startedSecs?: number;
+}): Uint8Array {
+  const parts: Uint8Array[] = [];
+  if (opts.workspaceUri) {
+    parts.push(encodeBytesField(1, encodeBytesField(1, opts.workspaceUri)));
+  }
+  if (opts.startedSecs !== undefined) {
+    parts.push(encodeBytesField(2, encodeVarintField(1, opts.startedSecs)));
+  }
+  return Buffer.concat(parts);
+}
+
+function createFakeRepoBase(prefix: string): string {
+  const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  return fs.mkdtempSync(path.join(tmpBase, prefix));
+}
+
+function writeTranscriptJsonl(
+  brainDir: string,
+  convId: string,
+  lines: unknown[]
+): void {
+  const logDir = path.join(brainDir, convId, ".system_generated", "logs");
+  fs.mkdirSync(logDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(logDir, "transcript_full.jsonl"),
+    lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+    "utf8"
+  );
+}
+
+function createSummariesDb(
+  rootDir: string,
+  rows: Array<{
+    conversationId: string;
+    title?: string;
+    preview?: string;
+    stepCount?: number;
+    lastModifiedTime?: string;
+    workspaceUris?: string[];
+    projectId?: string;
+    parentConversationId?: string | null;
+    nestingDepth?: number;
+    agentName?: string | null;
+    rawSummary?: Uint8Array | null;
+    status?: string;
+    notFullyIdle?: number;
+    killed?: number;
+  }>
+): string {
+  const dbPath = path.join(rootDir, "conversation_summaries.db");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        step_count INTEGER,
+        last_modified_time TEXT,
+        workspace_uris TEXT,
+        project_id TEXT,
+        parent_conversation_id TEXT,
+        nesting_depth INTEGER,
+        agent_name TEXT,
+        raw_summary BLOB,
+        status TEXT,
+        not_fully_idle INTEGER,
+        killed INTEGER
+      )
+    `);
+    const ins = db.prepare(`
+      INSERT INTO conversation_summaries (
+        conversation_id, title, preview, step_count, last_modified_time,
+        workspace_uris, project_id, parent_conversation_id, nesting_depth,
+        agent_name, raw_summary, status, not_fully_idle, killed
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const r of rows) {
+      ins.run(
+        r.conversationId,
+        r.title ?? "",
+        r.preview ?? "",
+        r.stepCount ?? 0,
+        r.lastModifiedTime ?? "2026-12-01T10:00:00.000Z",
+        JSON.stringify(r.workspaceUris ?? []),
+        r.projectId ?? "",
+        r.parentConversationId ?? null,
+        r.nestingDepth ?? 0,
+        r.agentName ?? null,
+        r.rawSummary ?? null,
+        r.status ?? "CASCADE_RUN_STATUS_IDLE",
+        r.notFullyIdle ?? 0,
+        r.killed ?? 0
+      );
+    }
+  } finally {
+    db.close();
+  }
+  return dbPath;
+}
+
+function createConversationDb(
+  rootDir: string,
+  convId: string,
+  steps: Uint8Array[],
+  opts?: { trajectoryBlob?: Uint8Array; walMode?: boolean }
+): string {
+  const convDir = path.join(rootDir, "conversations");
+  fs.mkdirSync(convDir, { recursive: true });
+  const dbPath = path.join(convDir, `${convId}.db`);
+  const db = new DatabaseSync(dbPath);
+  try {
+    if (opts?.walMode) {
+      db.exec("PRAGMA journal_mode = WAL;");
+    }
+    db.exec("CREATE TABLE IF NOT EXISTS gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)");
+    const ins = db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)");
+    steps.forEach((data, idx) => ins.run(idx, data));
+    if (opts?.trajectoryBlob) {
+      db.exec("CREATE TABLE IF NOT EXISTS trajectory_metadata_blob (data BLOB)");
+      db.prepare("INSERT INTO trajectory_metadata_blob (data) VALUES (?)").run(
+        opts.trajectoryBlob
+      );
+    }
+    if (opts?.walMode) {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+  } finally {
+    db.close();
+  }
+  return dbPath;
+}
 
 test("full scanner + parent/subagent linkage + MCP server tools/resources + CSP check", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-int-test-"));
@@ -677,6 +915,1460 @@ test("end-to-end Swarm coordinator + plan.json + multi-worker linkage + isolated
       assert.match(chatText, /\*\*Combined Swarm Totals/);
       assert.match(chatText, /\*\*Swarm Workers \(2\)\*\*/);
       assert.match(chatText, /`\[swarm\]`/);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("transcript + DB enrichment: offline title, worktree-normalized summary_db project, raw_summary subagent role, running status, calibrated 512k ceiling, live context & thinking tokens", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-db-enrich-1-"));
+  const repoBase = createFakeRepoBase("agy-wt-enrich-");
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+
+  const mainRepo = path.join(repoBase, "main-repo");
+  const worktreeDir = path.join(repoBase, "wt-1");
+  fs.mkdirSync(path.join(mainRepo, ".git", "worktrees", "wt-1"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mainRepo, ".git", "worktrees", "wt-1", "commondir"),
+    "../..\n",
+    "utf8"
+  );
+  fs.mkdirSync(worktreeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(worktreeDir, ".git"),
+    `gitdir: ${path.join(mainRepo, ".git", "worktrees", "wt-1")}\n`,
+    "utf8"
+  );
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const parentId = "11111111-aaaa-bbbb-cccc-000000000001";
+  const subId = "11111111-aaaa-bbbb-cccc-000000000002";
+  const customWinId = "11111111-aaaa-bbbb-cccc-000000000003";
+  const nonCustomLoseId = "11111111-aaaa-bbbb-cccc-000000000004";
+
+  writeTranscriptJsonl(brainDir, parentId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:00Z",
+      content: "<USER_REQUEST>\nPrompt fallback that DB title should beat\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 12_000,
+      cache_read_tokens: 0,
+      output_tokens: 846,
+      content: "Step 1"
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:05Z",
+      model: "gemini-4-neon",
+      input_tokens: 2_500,
+      cache_read_tokens: 68_000,
+      output_tokens: 400,
+      content: "Step 2"
+    }
+  ]);
+
+  writeTranscriptJsonl(brainDir, subId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: "<USER_REQUEST>\nInspect auth files\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:03Z",
+      model: "gemini-4-neon",
+      input_tokens: 4_000,
+      cache_read_tokens: 0,
+      output_tokens: 200,
+      content: "Subagent done"
+    }
+  ]);
+
+  writeTranscriptJsonl(brainDir, customWinId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:01:00Z",
+      content: "<USER_REQUEST>\nCustom prompt\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:01:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 1_000,
+      cache_read_tokens: 0,
+      output_tokens: 100
+    }
+  ]);
+
+  writeTranscriptJsonl(brainDir, nonCustomLoseId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:02:00Z",
+      content: "<USER_REQUEST>\nNon custom prompt\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:02:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 1_000,
+      cache_read_tokens: 0,
+      output_tokens: 100
+    }
+  ]);
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: parentId,
+      title: "Auth DB Enriched Title",
+      workspaceUris: [pathToFileURL(worktreeDir).href],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: subId,
+      title: "",
+      parentConversationId: parentId,
+      nestingDepth: 1,
+      agentName: "research",
+      rawSummary: encodeRawSummaryRole("Codebase Researcher"),
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: customWinId,
+      title: "Summary Should Lose To Custom",
+      workspaceUris: [pathToFileURL(worktreeDir).href]
+    },
+    {
+      conversationId: nonCustomLoseId,
+      title: "Summary Should Beat Non-Custom",
+      workspaceUris: [pathToFileURL(worktreeDir).href]
+    }
+  ]);
+
+  createConversationDb(fakeRoot, parentId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      modelLabel: "Gemini 4 Neon (High)",
+      nonCached: 12_000,
+      cached: 0,
+      output: 846,
+      thinking: 508,
+      response: 338,
+      liveCtx: 69_028,
+      ctxLimit: 512_000,
+      durationSecs: 3,
+      durationNanos: 200_000_000
+    }),
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      modelLabel: "Gemini 4 Neon (High)",
+      nonCached: 2_500,
+      cached: 68_000,
+      output: 400,
+      thinking: 250,
+      response: 150,
+      liveCtx: 105_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 0
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const sidebarMap = new Map<string, SidebarConversationTitle>([
+      [customWinId, { title: "Custom Sidebar Wins", isCustomTitle: true }],
+      [nonCustomLoseId, { title: "Auto Summary Loses", isCustomTitle: false }]
+    ]);
+
+    const stats = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => sidebarMap
+    });
+    assert.equal(stats.transcriptsDiscovered, 4);
+    assert.equal(stats.transcriptsIndexed, 4);
+
+    const parentDetail = buildConversationDetail(db, parentId);
+    assert.ok(parentDetail);
+    assert.equal(parentDetail.summary.title, "Auth DB Enriched Title");
+    assert.equal(parentDetail.summary.projectPath, mainRepo);
+    assert.equal(parentDetail.summary.projectSource, "summary_db");
+    assert.equal(parentDetail.summary.runStatus, "running");
+    assert.equal(parentDetail.summary.telemetrySource, "transcript");
+    assert.equal(parentDetail.summary.tokens.contextLimitTokens, 512_000);
+    assert.equal(parentDetail.summary.tokens.peakContextTokens, 105_000);
+    assert.equal(parentDetail.summary.tokens.thinkingTokens, 758);
+    assert.equal(parentDetail.summary.tokens.responseTokens, 488);
+    assert.equal(parentDetail.summary.tokens.hasThinkingTelemetry, true);
+    assert.equal(parentDetail.plannerSteps[0].liveContextTokens, 69_028);
+    assert.equal(parentDetail.plannerSteps[1].liveContextTokens, 105_000);
+    assert.equal(parentDetail.plannerSteps[0].thinkingTokens, 508);
+    assert.equal(parentDetail.plannerSteps[0].responseTokens, 338);
+
+    assert.equal(parentDetail.subagents.length, 1);
+    assert.equal(parentDetail.subagents[0].conversationId, subId);
+    assert.equal(parentDetail.subagents[0].subagentRole, "Codebase Researcher");
+    assert.equal(parentDetail.subagents[0].subagentType, "research");
+    assert.equal(parentDetail.subagents[0].title, "Codebase Researcher");
+    assert.equal(parentDetail.subagents[0].projectPath, mainRepo);
+    assert.equal(parentDetail.subagents[0].projectSource, "parent");
+    assert.equal(parentDetail.subagents[0].runStatus, "running");
+
+    // Title precedence checks
+    assert.equal(db.getConversationRecord(customWinId)?.title, "Custom Sidebar Wins");
+    assert.equal(
+      db.getConversationRecord(nonCustomLoseId)?.title,
+      "Summary Should Beat Non-Custom"
+    );
+
+    // Re-scan unchanged with same sidebarMap must NOT let non-custom sidebar overwrite DB summary title
+    const rescanStats = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => sidebarMap
+    });
+    assert.equal(rescanStats.transcriptsIndexed, 0);
+    assert.equal(
+      db.getConversationRecord(nonCustomLoseId)?.title,
+      "Summary Should Beat Non-Custom"
+    );
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(repoBase, { recursive: true, force: true });
+  }
+});
+
+test("project attribution priority: manual > parent > hook > summary_db > sidebar > inferred", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-db-prio-2-"));
+  const repoBase = createFakeRepoBase("agy-prio-repos-");
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const inferredRepo = path.join(repoBase, "inferred-repo");
+  fs.mkdirSync(path.join(inferredRepo, ".git"), { recursive: true });
+  const inferredFile = path.join(inferredRepo, "src", "app.ts");
+  fs.mkdirSync(path.dirname(inferredFile), { recursive: true });
+  fs.writeFileSync(inferredFile, "export const x = 1;\n", "utf8");
+
+  const parentHookId = "22222222-aaaa-bbbb-cccc-000000000001";
+  const childParentWinsId = "22222222-aaaa-bbbb-cccc-000000000002";
+  const childManualWinsId = "22222222-aaaa-bbbb-cccc-000000000003";
+  const summaryWinsId = "22222222-aaaa-bbbb-cccc-000000000004";
+  const sidebarSiblingId = "22222222-aaaa-bbbb-cccc-000000000005";
+  const inferredOnlyId = "22222222-aaaa-bbbb-cccc-000000000006";
+
+  const makeSteps = (fileToRead?: string) => [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T11:00:00Z",
+      content: "<USER_REQUEST>\nWork on task\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T11:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 1_000,
+      cache_read_tokens: 0,
+      output_tokens: 100,
+      ...(fileToRead
+        ? {
+            tool_calls: [
+              { id: "r-1", name: "read_file", args: { Path: fileToRead } }
+            ]
+          }
+        : {})
+    }
+  ];
+
+  writeTranscriptJsonl(brainDir, parentHookId, makeSteps(inferredFile));
+  writeTranscriptJsonl(brainDir, childParentWinsId, makeSteps(inferredFile));
+  writeTranscriptJsonl(brainDir, childManualWinsId, makeSteps(inferredFile));
+  writeTranscriptJsonl(brainDir, summaryWinsId, makeSteps(inferredFile));
+  writeTranscriptJsonl(brainDir, sidebarSiblingId, makeSteps(inferredFile));
+  writeTranscriptJsonl(brainDir, inferredOnlyId, makeSteps(inferredFile));
+
+  fs.writeFileSync(
+    eventsPath,
+    [
+      {
+        tsMs: Date.parse("2026-12-01T11:00:00Z"),
+        hookEventName: "SessionStart",
+        conversationId: parentHookId,
+        workspacePaths: ["/Users/dev/hook-parent-proj"]
+      },
+      {
+        tsMs: Date.parse("2026-12-01T11:00:02Z"),
+        hookEventName: "SessionStart",
+        conversationId: childParentWinsId,
+        workspacePaths: ["/Users/dev/hook-child-should-lose"]
+      }
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n",
+    "utf8"
+  );
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: parentHookId,
+      title: "Parent Hook Wins",
+      workspaceUris: ["file:///Users/dev/summary-parent-should-lose"]
+    },
+    {
+      conversationId: childParentWinsId,
+      title: "Child Parent Wins",
+      parentConversationId: parentHookId,
+      workspaceUris: ["file:///Users/dev/summary-child-should-lose"]
+    },
+    {
+      conversationId: childManualWinsId,
+      title: "Child Manual Wins",
+      parentConversationId: parentHookId,
+      workspaceUris: ["file:///Users/dev/summary-manual-should-lose"]
+    },
+    {
+      conversationId: summaryWinsId,
+      title: "Summary DB Wins",
+      workspaceUris: ["file:///Users/dev/summary-db-wins"]
+    }
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    db.setProjectOverride(childManualWinsId, "/Users/dev/manual-override-wins");
+
+    const sidebarMap = new Map<string, SidebarConversationTitle>([
+      [
+        summaryWinsId,
+        {
+          title: "Summary Anchor",
+          isCustomTitle: false,
+          projectId: "shared-summary-proj-id"
+        }
+      ],
+      [
+        sidebarSiblingId,
+        {
+          title: "Sidebar Sibling",
+          isCustomTitle: false,
+          projectId: "shared-summary-proj-id"
+        }
+      ]
+    ]);
+
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => sidebarMap
+    });
+
+    const manualRec = db.getConversationRecord(childManualWinsId);
+    assert.equal(manualRec?.projectPath, "/Users/dev/manual-override-wins");
+    assert.equal(manualRec?.projectSource, "manual");
+
+    const parentWinRec = db.getConversationRecord(childParentWinsId);
+    assert.equal(parentWinRec?.projectPath, "/Users/dev/hook-parent-proj");
+    assert.equal(parentWinRec?.projectSource, "parent");
+
+    const hookWinRec = db.getConversationRecord(parentHookId);
+    assert.equal(hookWinRec?.projectPath, "/Users/dev/hook-parent-proj");
+    assert.equal(hookWinRec?.projectSource, "hook");
+
+    const summaryWinRec = db.getConversationRecord(summaryWinsId);
+    assert.equal(summaryWinRec?.projectPath, "/Users/dev/summary-db-wins");
+    assert.equal(summaryWinRec?.projectSource, "summary_db");
+
+    const sidebarWinRec = db.getConversationRecord(sidebarSiblingId);
+    assert.equal(sidebarWinRec?.projectPath, "/Users/dev/summary-db-wins");
+    assert.equal(sidebarWinRec?.projectSource, "sidebar");
+
+    const inferredWinRec = db.getConversationRecord(inferredOnlyId);
+    assert.equal(inferredWinRec?.projectPath, inferredRepo);
+    assert.equal(inferredWinRec?.projectSource, "inferred");
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(repoBase, { recursive: true, force: true });
+  }
+});
+
+test("db-only fallback & empty .db skipping: indexes gen_metadata with real modelDurationMs, trajectory_metadata_blob fallback, and skips 0-row DBs", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-db-only-3-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(brainDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const dbOnlyId = "33333333-aaaa-bbbb-cccc-000000000001";
+  const trajFallbackId = "33333333-aaaa-bbbb-cccc-000000000002";
+  const emptyDbId = "33333333-aaaa-bbbb-cccc-000000000003";
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: dbOnlyId,
+      title: "DB Only With Summary",
+      lastModifiedTime: "2026-12-01T12:00:00.000Z",
+      workspaceUris: ["file:///Users/dev/db-only-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    }
+  ]);
+
+  createConversationDb(fakeRoot, dbOnlyId, [
+    encodeGenMetaStep({
+      modelSlug: "claude-sonnet-4-6",
+      nonCached: 10_000,
+      cached: 20_000,
+      output: 800,
+      thinking: 500,
+      response: 300,
+      liveCtx: 40_000,
+      ctxLimit: 128_000,
+      durationSecs: 5,
+      durationNanos: 928_000_000
+    }),
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      modelLabel: "Gemini 4 Neon (High)",
+      nonCached: 2_000,
+      cached: 35_000,
+      output: 400,
+      thinking: 300,
+      response: 100,
+      liveCtx: 110_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 72_000_000
+    })
+  ]);
+
+  // No summary row: uses trajectory_metadata_blob fallback and heuristic 512k ceiling for gemini-4
+  createConversationDb(
+    fakeRoot,
+    trajFallbackId,
+    [
+      encodeGenMetaStep({
+        modelSlug: "gemini-4-neon",
+        nonCached: 5_000,
+        cached: 0,
+        output: 250,
+        durationSecs: 4,
+        durationNanos: 200_000_000
+      })
+    ],
+    {
+      trajectoryBlob: encodeTrajectoryMetadata({
+        workspaceUri: "file:///Users/dev/traj-fallback-proj",
+        startedSecs: 1796056846
+      })
+    }
+  );
+
+  // Empty .db with 0 gen_metadata rows (even with trajectory_metadata_blob) must be skipped
+  createConversationDb(fakeRoot, emptyDbId, [], {
+    trajectoryBlob: encodeTrajectoryMetadata({
+      workspaceUri: "file:///Users/dev/empty-should-skip",
+      startedSecs: 1796056800
+    })
+  });
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const stats1 = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(stats1.transcriptsDiscovered, 2);
+    assert.equal(stats1.transcriptsIndexed, 2);
+    assert.equal(stats1.transcriptsSkipped, 0);
+
+    const dash = buildDashboardData(db);
+    assert.equal(dash.totals.chatCount, 2);
+    assert.equal(db.getConversationRecord(emptyDbId), null);
+
+    const detail1 = buildConversationDetail(db, dbOnlyId);
+    assert.ok(detail1);
+    assert.equal(detail1.summary.telemetrySource, "db_only");
+    assert.equal(detail1.summary.title, "DB Only With Summary");
+    assert.equal(detail1.summary.projectPath, "/Users/dev/db-only-proj");
+    assert.equal(detail1.summary.projectSource, "summary_db");
+    assert.deepEqual(detail1.turns, []);
+    assert.deepEqual(detail1.toolCalls, []);
+    assert.equal(detail1.plannerSteps.length, 2);
+    assert.equal(detail1.plannerSteps[0].modelDurationMs, 5928);
+    assert.equal(detail1.plannerSteps[1].modelDurationMs, 2072);
+    assert.equal(detail1.summary.time.modelMs, 8000);
+    assert.equal(detail1.summary.time.activeMs, 8000);
+    assert.equal(detail1.summary.tokens.contextLimitTokens, 512_000);
+    assert.equal(detail1.summary.tokens.peakContextTokens, 110_000);
+    assert.equal(detail1.summary.tokens.thinkingTokens, 800);
+    assert.equal(detail1.summary.tokens.responseTokens, 400);
+
+    const detail2 = buildConversationDetail(db, trajFallbackId);
+    assert.ok(detail2);
+    assert.equal(detail2.summary.telemetrySource, "db_only");
+    assert.equal(detail2.summary.title, trajFallbackId.slice(0, 8));
+    assert.equal(detail2.summary.projectPath, "/Users/dev/traj-fallback-proj");
+    assert.equal(detail2.summary.projectSource, "summary_db");
+    assert.equal(detail2.summary.startedAtMs, 1796056846000);
+    assert.equal(detail2.summary.tokens.contextLimitTokens, 512_000);
+    assert.equal(detail2.summary.time.modelMs, 4200);
+    assert.deepEqual(detail2.turns, []);
+
+    // Subsequent unchanged scan skips both .db-only chats cleanly and still ignores the 0-row .db
+    const stats2 = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(stats2.transcriptsDiscovered, 2);
+    assert.equal(stats2.transcriptsIndexed, 0);
+    assert.equal(stats2.transcriptsSkipped, 2);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("live runStatus refresh on unchanged transcripts & companion .db-wal change detection", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-wal-status-4-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const convId = "44444444-aaaa-bbbb-cccc-000000000001";
+  writeTranscriptJsonl(brainDir, convId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T13:00:00Z",
+      content: "<USER_REQUEST>\nLive WAL session\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T13:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 10_000,
+      cache_read_tokens: 0,
+      output_tokens: 600
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T13:00:04Z",
+      model: "gemini-4-neon",
+      input_tokens: 2_000,
+      cache_read_tokens: 10_000,
+      output_tokens: 400
+    }
+  ]);
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: convId,
+      title: "Live Session",
+      workspaceUris: ["file:///Users/dev/live-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    }
+  ]);
+
+  const convDbPath = createConversationDb(
+    fakeRoot,
+    convId,
+    [
+      encodeGenMetaStep({
+        modelSlug: "gemini-4-neon",
+        nonCached: 10_000,
+        cached: 0,
+        output: 600,
+        thinking: 500,
+        response: 100,
+        liveCtx: 50_000,
+        ctxLimit: 512_000
+      })
+    ],
+    { walMode: true }
+  );
+
+  const db = new TrackerDatabase(dataDir);
+  let liveWriter: DatabaseSyncType | null = null;
+  try {
+    // Scan 1: running + 1 gen_metadata row
+    const stats1 = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(stats1.transcriptsIndexed, 1);
+    const rec1 = db.getConversationRecord(convId);
+    assert.ok(rec1);
+    assert.equal(rec1.runStatus, "running");
+    assert.equal(rec1.dbWalSize, 0);
+    const detail1 = buildConversationDetail(db, convId);
+    assert.equal(detail1?.plannerSteps[0].thinkingTokens, 500);
+    assert.equal(detail1?.plannerSteps[1].thinkingTokens, null);
+
+    // Update conversation_summaries status to IDLE without touching transcript or .db
+    const sumDb = new DatabaseSync(summariesDbPath);
+    try {
+      sumDb
+        .prepare("UPDATE conversation_summaries SET status = ? WHERE conversation_id = ?")
+        .run("CASCADE_RUN_STATUS_IDLE", convId);
+    } finally {
+      sumDb.close();
+    }
+
+    // Scan 2: unchanged transcript is skipped, runStatus is cheaply synced to idle and triggers rescanAll({ onlyIfChanged: true })
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const rescan2 = await appService.rescanAll({ onlyIfChanged: true });
+    const stats2 = rescan2.stats;
+    assert.equal(stats2.transcriptsIndexed, 0);
+    assert.equal(stats2.transcriptsSkipped, 1);
+    assert.equal(stats2.runStatusUpdated, 1);
+    assert.equal(rescan2.changed, true);
+    assert.ok(rescan2.dashboard !== undefined);
+    assert.equal(db.getConversationRecord(convId)?.runStatus, "idle");
+
+    // Immediate steady rescan with no status or file changes reports changed: false
+    const rescanSteady = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanSteady.stats.transcriptsIndexed, 0);
+    assert.equal(rescanSteady.stats.runStatusUpdated, 0);
+    assert.equal(rescanSteady.changed, false);
+    assert.equal(rescanSteady.dashboard, undefined);
+
+    // Open companion .db in WAL mode with autocheckpoint disabled and append step 1 into -wal
+    const origStat = fs.statSync(convDbPath);
+    liveWriter = new DatabaseSync(convDbPath);
+    liveWriter.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+    liveWriter
+      .prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)")
+      .run(
+        1,
+        encodeGenMetaStep({
+          modelSlug: "gemini-4-neon",
+          nonCached: 2_000,
+          cached: 10_000,
+          output: 400,
+          thinking: 300,
+          response: 100,
+          liveCtx: 88_000,
+          ctxLimit: 512_000
+        })
+      );
+    // Keep main .db mtime unchanged so -wal growth alone must trigger re-enrichment
+    fs.utimesSync(convDbPath, origStat.atime, origStat.mtime);
+    const walPath = `${convDbPath}-wal`;
+    assert.ok(fs.existsSync(walPath), "Expected companion -wal file to exist");
+    assert.ok(fs.statSync(walPath).size > 0, "Expected companion -wal to have non-zero size");
+
+    // Scan 3: -wal growth triggers re-enrichment and reads row 1 from WAL safely
+    const stats3 = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(stats3.transcriptsIndexed, 1);
+    assert.equal(stats3.transcriptsSkipped, 0);
+
+    const detail3 = buildConversationDetail(db, convId);
+    assert.ok(detail3);
+    assert.equal(detail3.plannerSteps[1].thinkingTokens, 300);
+    assert.equal(detail3.plannerSteps[1].liveContextTokens, 88_000);
+    assert.equal(detail3.summary.tokens.peakContextTokens, 88_000);
+    assert.equal(detail3.summary.tokens.thinkingTokens, 800);
+  } finally {
+    if (liveWriter) {
+      try {
+        liveWriter.close();
+      } catch {
+        // ignore close error
+      }
+    }
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("upgrade backfill re-indexes unchanged transcripts once when enrichment_version is absent or '1', then skips on subsequent scans", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-backfill-5-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const convId = "55555555-aaaa-bbbb-cccc-000000000001";
+  writeTranscriptJsonl(brainDir, convId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:00Z",
+      content: "<USER_REQUEST>\nHistorical chat\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 15_000,
+      cache_read_tokens: 0,
+      output_tokens: 600
+    }
+  ]);
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: convId,
+      title: "Historical Chat",
+      workspaceUris: ["file:///Users/dev/hist-proj"]
+    }
+  ]);
+
+  createConversationDb(fakeRoot, convId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 15_000,
+      cached: 0,
+      output: 600,
+      thinking: 420,
+      response: 180,
+      liveCtx: 75_000,
+      ctxLimit: 512_000
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    // Initial scan establishes baseline and records ENRICHMENT_SCHEMA_VERSION
+    const stats1 = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(stats1.transcriptsIndexed, 1);
+    assert.equal(db.getAppMeta("enrichment_version"), ENRICHMENT_SCHEMA_VERSION);
+
+    const resetPreEnrichmentColumns = () => {
+      db.db
+        .prepare(
+          `UPDATE conversations
+           SET context_limit_tokens = NULL,
+               peak_live_context_tokens = 0,
+               thinking_tokens = NULL,
+               response_tokens = NULL
+           WHERE conversation_id = ?`
+        )
+        .run(convId);
+      db.db
+        .prepare(
+          `UPDATE planner_steps
+           SET live_context_tokens = NULL,
+               context_limit_tokens = NULL,
+               thinking_tokens = NULL,
+               response_tokens = NULL
+           WHERE conversation_id = ?`
+        )
+        .run(convId);
+    };
+
+    // Case A: enrichment_version absent (upgraded pre-enrichment DB with matching file/db signatures)
+    resetPreEnrichmentColumns();
+    db.db.prepare("DELETE FROM app_meta WHERE key = 'enrichment_version'").run();
+
+    const backfillA = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(backfillA.transcriptsIndexed, 1);
+    assert.equal(backfillA.transcriptsSkipped, 0);
+    assert.equal(db.getAppMeta("enrichment_version"), ENRICHMENT_SCHEMA_VERSION);
+    const detailA = buildConversationDetail(db, convId);
+    assert.equal(detailA?.summary.tokens.contextLimitTokens, 512_000);
+    assert.equal(detailA?.summary.tokens.peakContextTokens, 75_000);
+    assert.equal(detailA?.summary.tokens.thinkingTokens, 420);
+    assert.equal(detailA?.summary.tokens.responseTokens, 180);
+
+    // Subsequent scan skips unchanged transcript
+    const steadyA = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(steadyA.transcriptsIndexed, 0);
+    assert.equal(steadyA.transcriptsSkipped, 1);
+
+    // Case B: enrichment_version === "1"
+    resetPreEnrichmentColumns();
+    db.setAppMeta("enrichment_version", "1");
+
+    const backfillB = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(backfillB.transcriptsIndexed, 1);
+    assert.equal(backfillB.transcriptsSkipped, 0);
+    assert.equal(db.getAppMeta("enrichment_version"), ENRICHMENT_SCHEMA_VERSION);
+    const detailB = buildConversationDetail(db, convId);
+    assert.equal(detailB?.summary.tokens.thinkingTokens, 420);
+    assert.equal(detailB?.summary.tokens.peakContextTokens, 75_000);
+
+    const steadyB = await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    assert.equal(steadyB.transcriptsIndexed, 0);
+    assert.equal(steadyB.transcriptsSkipped, 1);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP tools report calibrated ceilings, true compactions, thinking tokens, live status, and .db-only note", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-mcp-calibrated-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const healthyRunningId = "66666666-aaaa-bbbb-cccc-000000000001";
+  const subKilledId = "66666666-aaaa-bbbb-cccc-000000000002";
+  const compactedKilledId = "66666666-aaaa-bbbb-cccc-000000000003";
+  const dbOnlyId = "66666666-aaaa-bbbb-cccc-000000000004";
+  const legacyNoThinkId = "66666666-aaaa-bbbb-cccc-000000000005";
+
+  // 1. Healthy running Gemini 4 chat at 260k liveCtx on 512k ceiling (~51%, <80% ceiling — NO false 200k/256k alarm)
+  //    Spawns a killed subagent.
+  writeTranscriptJsonl(brainDir, healthyRunningId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:00Z",
+      content: "<USER_REQUEST>\nAnalyze large codebase\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 10_000,
+      cache_read_tokens: 40_000,
+      output_tokens: 1_500,
+      tool_calls: [
+        {
+          id: "sub-1",
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Repo Explorer" }
+        }
+      ]
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:02Z",
+      content: `Created At: 2026-12-01T15:00:02Z\nCompleted At: 2026-12-01T15:00:05Z\nLaunched ${subKilledId}`
+    }
+  ]);
+
+  writeTranscriptJsonl(brainDir, subKilledId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:02Z",
+      content: "<USER_REQUEST>\nExplore repo\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:03Z",
+      model: "gemini-4-neon",
+      input_tokens: 4_000,
+      cache_read_tokens: 0,
+      output_tokens: 200
+    }
+  ]);
+
+  // 2. Compacted killed Gemini 4 chat: 495k (~97% of 512k) -> 31k (true compaction -464.0k)
+  writeTranscriptJsonl(brainDir, compactedKilledId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:00Z",
+      content: "<USER_REQUEST>\nLong refactor\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 25_000,
+      cache_read_tokens: 150_000,
+      output_tokens: 1_500
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:10Z",
+      model: "gemini-4-neon",
+      input_tokens: 12_000,
+      cache_read_tokens: 19_000,
+      output_tokens: 1_000
+    }
+  ]);
+
+  // 3. Separate project with non-thinking chat to verify thinking split is cleanly omitted
+  writeTranscriptJsonl(brainDir, legacyNoThinkId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:00Z",
+      content: "<USER_REQUEST>\nPlain chat\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:01Z",
+      model: "gemini-2.5-flash",
+      input_tokens: 5_000,
+      cache_read_tokens: 0,
+      output_tokens: 300
+    }
+  ]);
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: healthyRunningId,
+      title: "Healthy 260k Running Chat",
+      workspaceUris: ["file:///Users/dev/mcp-calibrated-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: subKilledId,
+      title: "",
+      parentConversationId: healthyRunningId,
+      nestingDepth: 1,
+      agentName: "research",
+      rawSummary: encodeRawSummaryRole("Repo Explorer"),
+      status: "CASCADE_RUN_STATUS_IDLE",
+      killed: 1
+    },
+    {
+      conversationId: compactedKilledId,
+      title: "Compacted 464k Killed Chat",
+      workspaceUris: ["file:///Users/dev/mcp-calibrated-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE",
+      killed: 1
+    },
+    {
+      conversationId: dbOnlyId,
+      title: "DB Only Inspection Chat",
+      lastModifiedTime: "2026-12-01T15:20:00.000Z",
+      workspaceUris: ["file:///Users/dev/db-only-mcp-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: legacyNoThinkId,
+      title: "Plain Flash Chat",
+      workspaceUris: ["file:///Users/dev/plain-no-think-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    }
+  ]);
+
+  createConversationDb(fakeRoot, healthyRunningId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 10_000,
+      cached: 40_000,
+      output: 1_500,
+      thinking: 1_200,
+      response: 300,
+      liveCtx: 260_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 500_000_000
+    })
+  ]);
+
+  createConversationDb(fakeRoot, compactedKilledId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 25_000,
+      cached: 150_000,
+      output: 1_500,
+      thinking: 1_200,
+      response: 300,
+      liveCtx: 495_000,
+      ctxLimit: 512_000,
+      durationSecs: 3,
+      durationNanos: 0
+    }),
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 12_000,
+      cached: 19_000,
+      output: 1_000,
+      thinking: 800,
+      response: 200,
+      liveCtx: 31_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 0
+    })
+  ]);
+
+  createConversationDb(fakeRoot, dbOnlyId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 8_000,
+      cached: 32_000,
+      output: 900,
+      thinking: 600,
+      response: 300,
+      liveCtx: 120_000,
+      ctxLimit: 512_000,
+      durationSecs: 4,
+      durationNanos: 0
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-calibrated-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    try {
+      // Group 1: list_projects + get_project_summary
+      const listRes = await client.callTool({ name: "list_projects", arguments: {} });
+      const listText = (listRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(listText, /% <80% ceiling/);
+      assert.match(listText, /≥80%/);
+      assert.match(listText, /≥95%/);
+      assert.match(listText, /1 compaction\b/);
+      assert.equal(/% <200k/.test(listText), false);
+      assert.match(listText, /\*\*mcp-calibrated-proj\*\*.*\[Running\]/);
+      assert.equal(/\[Idle\]/.test(listText), false);
+
+      const projRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/mcp-calibrated-proj" }
+      });
+      const projText = (projRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(projText, /\*\*Context Health\*\*:.*% <80% ceiling/);
+      assert.match(projText, /1 ≥80%, 1 ≥95%, 1 compaction\b/);
+      assert.equal(/<200k/.test(projText), false);
+      assert.match(projText, /3\.2k thinking \/ 800 reply/);
+      assert.match(projText, /76% thinking \(3\.2k think \/ 800 reply\)/);
+      assert.match(projText, /\[Running\] \[Healthy 260k Running Chat\]/);
+      assert.match(projText, /\[Killed\] \[Compacted 464k Killed Chat\]/);
+      assert.equal(/\[Idle\]/.test(projText), false);
+
+      // Non-thinking project omits thinking/reply cleanly (no N/A)
+      const plainProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/plain-no-think-proj" }
+      });
+      const plainProjText = (plainProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.equal(/thinking|reply/i.test(plainProjText), false);
+      assert.equal(/N\/A/.test(plainProjText), false);
+
+      // Group 2: get_chat_analysis (running chat with killed subagent, ceiling/headroom, thinking split, compaction chat, .db-only note)
+      const runningChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: healthyRunningId }
+      });
+      const runningChatText =
+        (runningChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(runningChatText, /^# Chat:.*\[Running\]/m);
+      assert.match(runningChatText, /ceiling 512\.0k \(headroom 252\.0k\)/);
+      assert.match(runningChatText, /51% peak fill/);
+      assert.match(runningChatText, /1\.2k thinking \/ 300 reply/);
+      assert.match(runningChatText, /1\.2k think \/ 300 reply/);
+      assert.match(runningChatText, /Repo Explorer.*\[Killed\]/);
+      assert.equal(/\[Idle\]/.test(runningChatText), false);
+
+      const compactedChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: compactedKilledId }
+      });
+      const compactedChatText =
+        (compactedChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(compactedChatText, /^# Chat:.*\[Killed\]/m);
+      assert.match(compactedChatText, /ceiling 512\.0k \(headroom 481\.0k\)/);
+      assert.match(compactedChatText, /\[COMPACTION: -464\.0k\]/);
+
+      const dbOnlyChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: dbOnlyId }
+      });
+      const dbOnlyChatText =
+        (dbOnlyChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(
+        dbOnlyChatText,
+        /- \*\*Note\*\*: Token & context telemetry only — no transcript log available for tool\/plugin\/turn attribution\./
+      );
+      assert.match(dbOnlyChatText, /ceiling 512\.0k \(headroom 392\.0k\)/);
+      assert.match(dbOnlyChatText, /600 thinking \/ 300 reply/);
+      assert.equal(/\[Idle\]/.test(dbOnlyChatText), false);
+
+      // Group 3: explain_bottlenecks (Gemini 4 260k no false alarm + true -464.0k compaction)
+      const healthyBottlenecksRes = await client.callTool({
+        name: "explain_bottlenecks",
+        arguments: { conversationId: healthyRunningId }
+      });
+      const healthyBottlenecksText =
+        (healthyBottlenecksRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      const healthySc = (healthyBottlenecksRes.structuredContent ?? {}) as {
+        findings?: Array<{ category: string }>;
+      };
+      assert.equal(
+        (healthySc.findings ?? []).filter((f) => f.category === "compaction_cliff").length,
+        0,
+        "Gemini 4 at 260k / 512k (~51%) must NOT trigger compaction_cliff false alarm"
+      );
+      assert.equal(/200k|256k/i.test(healthyBottlenecksText), false);
+
+      const compactedBottlenecksRes = await client.callTool({
+        name: "explain_bottlenecks",
+        arguments: { conversationId: compactedKilledId }
+      });
+      const compactedBottlenecksText =
+        (compactedBottlenecksRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(compactedBottlenecksText, /-464\.0k/);
+      assert.match(compactedBottlenecksText, /512k ceiling/);
+      assert.equal(/200k|256k/i.test(compactedBottlenecksText), false);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("get_chat_analysis falls back to totalContextTokens when liveContextTokens is 0, omits zero-output thinking split, and db-only runStatus flip triggers rescanAll", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-live0-headroom-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const zeroLiveId = "77777777-aaaa-bbbb-cccc-000000000001";
+  const dbOnlyFlipId = "77777777-aaaa-bbbb-cccc-000000000002";
+
+  writeTranscriptJsonl(brainDir, zeroLiveId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T16:00:00Z",
+      content: "<USER_REQUEST>\nZero liveCtx check\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T16:00:01Z",
+      model: "gemini-3.1-pro",
+      input_tokens: 20_000,
+      cache_read_tokens: 80_000,
+      output_tokens: 0
+    }
+  ]);
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: zeroLiveId,
+      title: "Zero LiveCtx Zero Out",
+      workspaceUris: ["file:///Users/dev/zero-live-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: dbOnlyFlipId,
+      title: "DB Only Status Flip",
+      lastModifiedTime: "2026-12-01T16:05:00.000Z",
+      workspaceUris: ["file:///Users/dev/zero-live-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    }
+  ]);
+
+  createConversationDb(fakeRoot, zeroLiveId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-3.1-pro",
+      nonCached: 20_000,
+      cached: 80_000,
+      output: 0,
+      thinking: 0,
+      response: 0,
+      liveCtx: 0,
+      ctxLimit: 256_000
+    })
+  ]);
+
+  createConversationDb(fakeRoot, dbOnlyFlipId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 5_000,
+      cached: 15_000,
+      output: 400,
+      thinking: 250,
+      response: 150,
+      liveCtx: 40_000,
+      ctxLimit: 512_000
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const firstRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(firstRescan.changed, true);
+
+    // Flip .db-only conversation status from running -> killed without modifying .db
+    const sumDb = new DatabaseSync(summariesDbPath);
+    try {
+      sumDb
+        .prepare("UPDATE conversation_summaries SET killed = 1, status = ? WHERE conversation_id = ?")
+        .run("CASCADE_RUN_STATUS_IDLE", dbOnlyFlipId);
+    } finally {
+      sumDb.close();
+    }
+
+    const statusFlipRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(statusFlipRescan.stats.transcriptsIndexed, 0);
+    assert.equal(statusFlipRescan.stats.runStatusUpdated, 1);
+    assert.equal(statusFlipRescan.changed, true);
+    assert.ok(statusFlipRescan.dashboard !== undefined);
+    assert.equal(db.getConversationRecord(dbOnlyFlipId)?.runStatus, "killed");
+
+    const steadyRescan = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(steadyRescan.stats.runStatusUpdated, 0);
+    assert.equal(steadyRescan.changed, false);
+
+    // Verify get_chat_analysis headroom (256k - 100k = 156.0k, NOT 256.0k) and zero-output thinking guard
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-live0-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    try {
+      const chatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: zeroLiveId }
+      });
+      const chatText =
+        (chatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(chatText, /ceiling 256\.0k \(headroom 156\.0k\)/);
+      assert.equal(/headroom 256\.0k/.test(chatText), false);
+      assert.equal(/0 output \(0 thinking/.test(chatText), false);
+
+      // Verify get_project_summary omits (0 thinking / 0 reply) when zero-output project is inspected
+      // (zeroLiveId has 0 output while dbOnlyFlipId has 400 output; test zeroLiveId in standalone or separate check)
+      const standaloneChatId = "77777777-aaaa-bbbb-cccc-000000000003";
+      writeTranscriptJsonl(brainDir, standaloneChatId, [
+        {
+          step_index: 0,
+          source: "USER_EXPLICIT",
+          type: "USER_INPUT",
+          status: "DONE",
+          created_at: "2026-12-01T16:10:00Z",
+          content: "<USER_REQUEST>\nZero output proj\n</USER_REQUEST>"
+        },
+        {
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          created_at: "2026-12-01T16:10:01Z",
+          model: "gemini-3.1-pro",
+          input_tokens: 10_000,
+          cache_read_tokens: 0,
+          output_tokens: 0
+        }
+      ]);
+      createConversationDb(fakeRoot, standaloneChatId, [
+        encodeGenMetaStep({
+          modelSlug: "gemini-3.1-pro",
+          nonCached: 10_000,
+          cached: 0,
+          output: 0,
+          thinking: 0,
+          response: 0,
+          liveCtx: 15_000,
+          ctxLimit: 256_000
+        })
+      ]);
+      const sumDb2 = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb2
+          .prepare(
+            "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, status) VALUES (?, ?, ?, ?)"
+          )
+          .run(
+            standaloneChatId,
+            "Zero Output Standalone",
+            JSON.stringify(["file:///Users/dev/zero-output-only-proj"]),
+            "CASCADE_RUN_STATUS_IDLE"
+          );
+      } finally {
+        sumDb2.close();
+      }
+      await runScan({
+        db,
+        dataDir,
+        brainRoots: [{ surface: "antigravity", dir: brainDir }],
+        eventsPath
+      });
+      const zeroProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/zero-output-only-proj" }
+      });
+      const zeroProjText =
+        (zeroProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.equal(/0 thinking \/ 0 reply/.test(zeroProjText), false);
     } finally {
       await client.close();
       await mcpServer.close();

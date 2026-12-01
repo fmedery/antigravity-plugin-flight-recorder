@@ -32,10 +32,12 @@ import type {
   ProjectDetail,
   ProjectSource,
   ProjectSummary,
+  RunStatus,
   DashboardData,
   SkillToolMetric,
   SurfaceType,
   SwarmRole,
+  TelemetrySource,
   TimeRangePreset,
   TimeSummary,
   TokenSummary,
@@ -43,13 +45,21 @@ import type {
   ToolErrorSample,
   TurnRecord
 } from "../shared/types.js";
+import {
+  resolveStepContextLimit,
+  type GenMetadataStep
+} from "./antigravityDb.js";
 import type {
   HookEventRow,
   PersistConversationInput,
   StoredConversationRow,
   TrackerDatabase
 } from "./db.js";
-import { isIdleWaitTool, type ParsedTranscript } from "./transcriptParser.js";
+import {
+  isIdleWaitTool,
+  type ParsedPlannerStepRaw,
+  type ParsedTranscript
+} from "./transcriptParser.js";
 import {
   addErrorSample,
   clearInstalledPluginsCache,
@@ -89,6 +99,12 @@ export interface AnalyzeMeta {
   swarmRole?: SwarmRole | null;
   swarmTitle?: string | null;
   swarmTasks?: Record<string, string>;
+  genMetadata?: GenMetadataStep[];
+  telemetrySource?: TelemetrySource;
+  runStatus?: RunStatus;
+  dbMtimeMs?: number;
+  dbWalSize?: number;
+  autoCompactOverride?: string;
 }
 
 interface Interval {
@@ -124,7 +140,229 @@ function mergeIntervalsWallMs(intervals: Interval[]): number {
 function formatShortTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
+  return String(Math.round(n));
+}
+
+function tokensWithinTolerance(a: number, b: number): boolean {
+  if (a === b) return true;
+  const diff = Math.abs(a - b);
+  if (diff <= 64) return true;
+  const denom = Math.max(a, b);
+  return denom > 0 && diff / denom <= 0.05;
+}
+
+/**
+ * Aligns `gen_metadata` rows (`idx ASC`) to sequential transcript planner steps,
+ * verifying `(nonCachedTokens + cachedTokens)` and `outputTokens` within tolerance
+ * and scanning `±2` indices if a transient step was skipped.
+ */
+export function alignGenMetadataToSteps(
+  steps: ParsedPlannerStepRaw[],
+  genMetadata: GenMetadataStep[]
+): Map<number, GenMetadataStep> {
+  const aligned = new Map<number, GenMetadataStep>();
+  if (steps.length === 0 || genMetadata.length === 0) return aligned;
+
+  const sortedGen = [...genMetadata].sort((a, b) => a.idx - b.idx);
+  let nextUnmatched = 0;
+  let drift = 0;
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const stepContext = step.inputTokens + step.cacheReadTokens;
+    const expectedJ = i + drift;
+    const candidateIndices: number[] = [];
+    const seen = new Set<number>();
+    const addCandidate = (j: number) => {
+      if (
+        j >= nextUnmatched &&
+        j < sortedGen.length &&
+        Math.abs(j - expectedJ) <= 2 &&
+        !seen.has(j)
+      ) {
+        seen.add(j);
+        candidateIndices.push(j);
+      }
+    };
+
+    addCandidate(expectedJ);
+    for (let offset = 0; offset <= 2; offset++) {
+      addCandidate(nextUnmatched + offset);
+    }
+    for (const offset of [-1, 1, -2, 2]) {
+      addCandidate(expectedJ + offset);
+    }
+
+    for (const j of candidateIndices) {
+      const g = sortedGen[j];
+      const genContext = g.nonCachedTokens + g.cachedTokens;
+      if (
+        tokensWithinTolerance(stepContext, genContext) &&
+        tokensWithinTolerance(step.outputTokens, g.outputTokens)
+      ) {
+        aligned.set(i, g);
+        nextUnmatched = j + 1;
+        drift = j - i;
+        break;
+      }
+    }
+  }
+
+  return aligned;
+}
+
+/**
+ * Detects sustained true context compactions across sequential effective context sizes,
+ * filtering out transient 1–2 step planner V-dips that rebound to `>= 85%` of pre-drop peak.
+ */
+export function detectTrueCompactions(
+  effectiveContexts: number[]
+): Array<{ isCompaction: boolean; compactedTokens: number }> {
+  return effectiveContexts.map((curr, i) => {
+    if (i === 0) return { isCompaction: false, compactedTokens: 0 };
+    const prev = effectiveContexts[i - 1];
+    if (curr <= 0 || prev <= 0 || curr >= prev - 10_000) {
+      return { isCompaction: false, compactedTokens: 0 };
+    }
+    const reboundThreshold = prev * 0.85;
+    const next1 = i + 1 < effectiveContexts.length ? effectiveContexts[i + 1] : null;
+    const next2 = i + 2 < effectiveContexts.length ? effectiveContexts[i + 2] : null;
+    if (
+      (next1 !== null && next1 >= reboundThreshold) ||
+      (next2 !== null && next2 >= reboundThreshold)
+    ) {
+      return { isCompaction: false, compactedTokens: 0 };
+    }
+    return { isCompaction: true, compactedTokens: prev - curr };
+  });
+}
+
+function getEffectiveStepContext(
+  step: Pick<PlannerStepRecord, "totalContextTokens" | "liveContextTokens">
+): number {
+  return step.liveContextTokens !== null &&
+    step.liveContextTokens !== undefined &&
+    step.liveContextTokens > 0
+    ? step.liveContextTokens
+    : step.totalContextTokens;
+}
+
+function classifyCacheMiss(
+  step: {
+    turnIndex: number;
+    createdAtMs: number;
+    model: string;
+    cacheReadTokens: number;
+  },
+  prev: {
+    turnIndex: number;
+    createdAtMs: number;
+    model: string;
+    totalContextTokens: number;
+  } | null,
+  isCompaction: boolean,
+  compactedTokens: number
+): { isCacheMiss: boolean; cacheMissCause: string | null } {
+  const prevContext = prev ? prev.totalContextTokens : 0;
+  if (!prev || prevContext <= 1000 || step.cacheReadTokens >= prevContext * 0.8) {
+    return { isCacheMiss: false, cacheMissCause: null };
+  }
+  const gapMs =
+    step.createdAtMs > 0 && prev.createdAtMs > 0
+      ? step.createdAtMs - prev.createdAtMs
+      : 0;
+  if (step.turnIndex > prev.turnIndex && gapMs >= 4 * 60 * 1000) {
+    return { isCacheMiss: true, cacheMissCause: "Idle gap expired prompt cache TTL" };
+  }
+  if (step.model && prev.model && step.model !== prev.model) {
+    return {
+      isCacheMiss: true,
+      cacheMissCause: `Model changed (${prev.model} → ${step.model})`
+    };
+  }
+  if (isCompaction) {
+    return {
+      isCacheMiss: true,
+      cacheMissCause: `Context compaction (-${formatShortTokens(compactedTokens)})`
+    };
+  }
+  return { isCacheMiss: true, cacheMissCause: "Prefix change or cache eviction" };
+}
+
+function summarizeStepMetrics(
+  steps: Array<Omit<PlannerStepRecord, "estimatedCostUsd">>,
+  surface: SurfaceType,
+  fallbackModel: string,
+  autoCompactOverride?: string
+): {
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  peakContextTokens: number;
+  peakLiveContextTokens: number;
+  peakFillRatio: number;
+  contextLimitTokens: number;
+  thinkingTokens: number | null;
+  responseTokens: number | null;
+  compactionCount: number;
+} {
+  let inputTokens = 0;
+  let cacheReadTokens = 0;
+  let outputTokens = 0;
+  let peakContextTokens = 0;
+  let peakLiveContextTokens = 0;
+  let peakFillRatio = 0;
+  let thinkingSum = 0;
+  let responseSum = 0;
+  let hasThinking = false;
+
+  for (const s of steps) {
+    inputTokens += s.inputTokens;
+    cacheReadTokens += s.cacheReadTokens;
+    outputTokens += s.outputTokens;
+    if (s.totalContextTokens > peakContextTokens) {
+      peakContextTokens = s.totalContextTokens;
+    }
+    const live = s.liveContextTokens ?? 0;
+    if (live > peakLiveContextTokens) {
+      peakLiveContextTokens = live;
+    }
+    const effective = getEffectiveStepContext(s);
+    const limit =
+      s.contextLimitTokens && s.contextLimitTokens > 0
+        ? s.contextLimitTokens
+        : resolveStepContextLimit(s.model, null, surface, autoCompactOverride);
+    if (limit > 0) {
+      const ratio = effective / limit;
+      if (ratio > peakFillRatio) peakFillRatio = ratio;
+    }
+    if (s.thinkingTokens !== null && s.thinkingTokens !== undefined) {
+      hasThinking = true;
+      thinkingSum += s.thinkingTokens;
+      responseSum +=
+        s.responseTokens ?? Math.max(0, s.outputTokens - s.thinkingTokens);
+    }
+  }
+
+  const latestStep = steps.length > 0 ? steps[steps.length - 1] : null;
+  const contextLimitTokens = latestStep
+    ? latestStep.contextLimitTokens && latestStep.contextLimitTokens > 0
+      ? latestStep.contextLimitTokens
+      : resolveStepContextLimit(latestStep.model, null, surface, autoCompactOverride)
+    : resolveStepContextLimit(fallbackModel, null, surface, autoCompactOverride);
+
+  return {
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    peakContextTokens,
+    peakLiveContextTokens,
+    peakFillRatio,
+    contextLimitTokens,
+    thinkingTokens: hasThinking ? thinkingSum : null,
+    responseTokens: hasThinking ? responseSum : null,
+    compactionCount: countCompactionEvents(steps)
+  };
 }
 
 export function formatDurationShort(ms: number): string {
@@ -176,15 +414,22 @@ export function analyzeConversation(
       return Boolean(lower && lower !== "auto" && lower !== "unknown");
     });
 
-  const resolvedPlannerSteps = parsed.plannerSteps.map((step) => {
+  const alignedGen =
+    meta.genMetadata && meta.genMetadata.length > 0
+      ? alignGenMetadataToSteps(parsed.plannerSteps, meta.genMetadata)
+      : new Map<number, GenMetadataStep>();
+
+  const resolvedPlannerSteps = parsed.plannerSteps.map((step, i) => {
     const trimmed = typeof step.model === "string" ? step.model.trim() : "";
     const isExactTranscriptModel =
-      step.modelSource === "transcript" ||
+      (step.modelSource === "transcript" && trimmed.length > 0 && trimmed !== "unknown") ||
       (step.modelSource === undefined &&
         trimmed.length > 0 &&
         trimmed !== "unknown");
+    const genStep = alignedGen.get(i);
+
     if (isExactTranscriptModel) {
-      return { ...step, model: trimmed };
+      return { ...step, model: trimmed, genStep };
     }
 
     let hookMatchModel: string | null = null;
@@ -205,15 +450,26 @@ export function analyzeConversation(
       }
     }
 
-    const resolvedModel =
+    let resolvedModel =
       hookMatchModel ??
       (step.modelSource === "settings_change" && trimmed && trimmed !== "unknown"
         ? trimmed
         : "unknown");
-    return { ...step, model: resolvedModel };
+    if ((!resolvedModel || resolvedModel === "unknown") && genStep?.resolvedModel) {
+      resolvedModel = genStep.resolvedModel;
+    }
+    return { ...step, model: resolvedModel, genStep };
   });
 
-  // First pass on planner steps: detect cache misses.
+  // First pass on planner steps: dual context, calibrated ceilings, true compactions & cache misses.
+  const effectiveContexts = resolvedPlannerSteps.map((step) => {
+    const live = step.genStep?.liveContextTokens;
+    return live !== null && live !== undefined && live > 0
+      ? live
+      : step.totalContextTokens;
+  });
+  const compactions = detectTrueCompactions(effectiveContexts);
+
   const plannerStepsAnalyzed: Array<
     Omit<PlannerStepRecord, "estimatedCostUsd"> & {
       attributionNote: string;
@@ -223,25 +479,30 @@ export function analyzeConversation(
   for (let i = 0; i < resolvedPlannerSteps.length; i++) {
     const step = resolvedPlannerSteps[i];
     const prev = i > 0 ? resolvedPlannerSteps[i - 1] : null;
-    const prevContext = prev ? prev.totalContextTokens : 0;
+    const { isCompaction, compactedTokens } = compactions[i];
+    const { isCacheMiss, cacheMissCause } = classifyCacheMiss(
+      step,
+      prev,
+      isCompaction,
+      compactedTokens
+    );
 
-    let isCacheMiss = false;
-    let cacheMissCause: string | null = null;
-
-    if (prev && prevContext > 1000 && step.cacheReadTokens < prevContext * 0.8) {
-      isCacheMiss = true;
-      const gapMs =
-        step.createdAtMs > 0 && prev.createdAtMs > 0
-          ? step.createdAtMs - prev.createdAtMs
-          : 0;
-      if (step.turnIndex > prev.turnIndex && gapMs >= 4 * 60 * 1000) {
-        cacheMissCause = "Idle gap expired prompt cache TTL";
-      } else if (step.model && prev.model && step.model !== prev.model) {
-        cacheMissCause = `Model changed (${prev.model} → ${step.model})`;
-      } else {
-        cacheMissCause = "Context compaction or prefix reset";
-      }
-    }
+    const gen = step.genStep;
+    const liveContextTokens = gen?.liveContextTokens ?? null;
+    const contextLimitTokens = resolveStepContextLimit(
+      step.model,
+      gen?.contextLimitTokens ?? null,
+      meta.surface,
+      meta.autoCompactOverride
+    );
+    const thinkingTokens = gen?.thinkingTokens ?? null;
+    const responseTokens =
+      gen !== undefined
+        ? (gen.responseTokens ??
+          (gen.thinkingTokens !== null
+            ? Math.max(0, step.outputTokens - gen.thinkingTokens)
+            : null))
+        : null;
 
     const hitDenom = step.inputTokens + step.cacheReadTokens;
     plannerStepsAnalyzed.push({
@@ -264,6 +525,12 @@ export function analyzeConversation(
       status: step.status,
       attributedSummary:
         i === 0 ? "System prompt & initial request" : "",
+      liveContextTokens,
+      contextLimitTokens,
+      thinkingTokens,
+      responseTokens,
+      isCompaction,
+      compactedTokens,
       attributionNote: ""
     });
   }
@@ -540,12 +807,13 @@ export function analyzeConversation(
   );
 
   // Conversation totals
-  const inputTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.inputTokens, 0);
-  const cacheReadTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.cacheReadTokens, 0);
-  const outputTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.outputTokens, 0);
-  const peakContextTokens = plannerStepsAnalyzed.reduce(
-    (max, p) => Math.max(max, p.totalContextTokens),
-    0
+  const lastFallbackModel =
+    parsed.models.length > 0 ? parsed.models[parsed.models.length - 1] : "";
+  const stepMetrics = summarizeStepMetrics(
+    plannerStepsAnalyzed,
+    meta.surface,
+    lastFallbackModel,
+    meta.autoCompactOverride
   );
 
   const modelMs = turnRecords.reduce((s, t) => s + t.modelMs, 0);
@@ -649,10 +917,20 @@ export function analyzeConversation(
     skillsUsed,
     hasLiveHooks: hookEvents.length > 0,
     hasTokenTelemetry: parsed.hasTokenTelemetry ?? parsed.plannerSteps.length > 0,
-    inputTokens,
-    cacheReadTokens,
-    outputTokens,
-    peakContextTokens,
+    inputTokens: stepMetrics.inputTokens,
+    cacheReadTokens: stepMetrics.cacheReadTokens,
+    outputTokens: stepMetrics.outputTokens,
+    peakContextTokens: stepMetrics.peakContextTokens,
+    telemetrySource: meta.telemetrySource ?? "transcript",
+    contextLimitTokens: stepMetrics.contextLimitTokens,
+    peakLiveContextTokens: stepMetrics.peakLiveContextTokens,
+    peakFillRatio: stepMetrics.peakFillRatio,
+    thinkingTokens: stepMetrics.thinkingTokens,
+    responseTokens: stepMetrics.responseTokens,
+    compactionCount: stepMetrics.compactionCount,
+    runStatus: meta.runStatus ?? "idle",
+    dbMtimeMs: meta.dbMtimeMs ?? 0,
+    dbWalSize: meta.dbWalSize ?? 0,
     activeMs,
     modelMs,
     toolWallMs,
@@ -666,6 +944,188 @@ export function analyzeConversation(
     diagnostics,
     filesTouched,
     modelUnavailableErrors: parsed.modelUnavailableErrors ?? [],
+    indexedAtMs: Date.now()
+  };
+}
+
+/**
+ * Synthesizes a `PersistConversationInput` record from Antigravity `.db` `gen_metadata`
+ * when no `transcript.jsonl` exists on disk.
+ */
+export function analyzeDbOnlyConversation(input: {
+  conversationId: string;
+  surface: SurfaceType;
+  projectPath: string;
+  projectSource: ProjectSource;
+  title: string;
+  parentConversationId: string | null;
+  subagentRole: string | null;
+  subagentType: string | null;
+  runStatus: RunStatus;
+  startedAtMs: number;
+  endedAtMs: number;
+  dbPath: string;
+  dbMtimeMs: number;
+  dbWalSize: number;
+  genMetadata: GenMetadataStep[];
+  autoCompactOverride?: string;
+}): PersistConversationInput {
+  const sortedGen = [...input.genMetadata].sort((a, b) => a.idx - b.idx);
+  const rawSteps = sortedGen.map((g) => {
+    const model =
+      (g.resolvedModel && g.resolvedModel.trim()) ||
+      (g.modelSlug && g.modelSlug.trim()) ||
+      "unknown";
+    const totalContextTokens = g.nonCachedTokens + g.cachedTokens;
+    return {
+      gen: g,
+      stepIndex: g.idx,
+      turnIndex: 0,
+      model,
+      createdAtMs: 0,
+      inputTokens: g.nonCachedTokens,
+      cacheReadTokens: g.cachedTokens,
+      outputTokens: g.outputTokens,
+      totalContextTokens
+    };
+  });
+
+  const effectiveContexts = rawSteps.map((s) => {
+    const live = s.gen.liveContextTokens;
+    return live !== null && live !== undefined && live > 0
+      ? live
+      : s.totalContextTokens;
+  });
+  const compactions = detectTrueCompactions(effectiveContexts);
+
+  const plannerSteps: Array<Omit<PlannerStepRecord, "estimatedCostUsd">> = [];
+  for (let i = 0; i < rawSteps.length; i++) {
+    const s = rawSteps[i];
+    const prev = i > 0 ? rawSteps[i - 1] : null;
+    const { isCompaction, compactedTokens } = compactions[i];
+    const { isCacheMiss, cacheMissCause } = classifyCacheMiss(
+      s,
+      prev,
+      isCompaction,
+      compactedTokens
+    );
+    const hitDenom = s.inputTokens + s.cacheReadTokens;
+    const contextLimitTokens = resolveStepContextLimit(
+      s.model,
+      s.gen.contextLimitTokens,
+      input.surface,
+      input.autoCompactOverride
+    );
+    const thinkingTokens = s.gen.thinkingTokens ?? null;
+    const responseTokens =
+      s.gen.responseTokens ??
+      (thinkingTokens !== null ? Math.max(0, s.outputTokens - thinkingTokens) : null);
+
+    let attributedSummary = "Model continuation";
+    if (i === 0) {
+      attributedSummary = "System prompt & initial request";
+    } else if (isCacheMiss) {
+      attributedSummary = `${cacheMissCause ?? "Cache miss"} (+${formatShortTokens(s.inputTokens)} uncached)`;
+    }
+
+    plannerSteps.push({
+      stepIndex: s.stepIndex,
+      turnIndex: 0,
+      model: s.model,
+      createdAtMs: 0,
+      completedAtMs: null,
+      modelDurationMs: Math.max(0, s.gen.modelDurationMs ?? 0),
+      inputTokens: s.inputTokens,
+      cacheReadTokens: s.cacheReadTokens,
+      outputTokens: s.outputTokens,
+      totalContextTokens: s.totalContextTokens,
+      cacheHitRatio: hitDenom > 0 ? s.cacheReadTokens / hitDenom : 0,
+      isCacheMiss,
+      cacheMissCause,
+      thinkingChars: 0,
+      contentChars: 0,
+      toolCallCount: 0,
+      status: "DONE",
+      attributedSummary,
+      liveContextTokens: s.gen.liveContextTokens ?? null,
+      contextLimitTokens,
+      thinkingTokens,
+      responseTokens,
+      isCompaction,
+      compactedTokens
+    });
+  }
+
+  const stepMetrics = summarizeStepMetrics(
+    plannerSteps,
+    input.surface,
+    "",
+    input.autoCompactOverride
+  );
+  const modelMs = plannerSteps.reduce((sum, p) => sum + p.modelDurationMs, 0);
+  const activeMs = modelMs;
+  const wallClockMs =
+    input.startedAtMs > 0 && input.endedAtMs > input.startedAtMs
+      ? input.endedAtMs - input.startedAtMs
+      : activeMs;
+  const models = Array.from(
+    new Set(plannerSteps.map((p) => p.model).filter((m) => m && m !== "unknown"))
+  );
+  const diagnostics = buildDiagnostics(plannerSteps, [], []);
+  const title =
+    input.title && input.title.trim()
+      ? input.title.trim()
+      : input.conversationId.slice(0, 8);
+
+  return {
+    conversationId: input.conversationId,
+    title,
+    titleSource: input.title && input.title.trim() ? "sidebar" : "prompt",
+    firstPromptPreview: null,
+    surface: input.surface,
+    transcriptPath: input.dbPath,
+    projectPath: input.projectPath,
+    projectSource: input.projectSource,
+    parentConversationId: input.parentConversationId,
+    subagentRole: input.subagentRole,
+    subagentType: input.subagentType,
+    swarmRole: null,
+    swarmTitle: null,
+    startedAtMs: input.startedAtMs,
+    endedAtMs: input.endedAtMs,
+    terminationReason: null,
+    models,
+    slashCommands: [],
+    skillsUsed: [],
+    hasLiveHooks: false,
+    hasTokenTelemetry: plannerSteps.length > 0,
+    inputTokens: stepMetrics.inputTokens,
+    cacheReadTokens: stepMetrics.cacheReadTokens,
+    outputTokens: stepMetrics.outputTokens,
+    peakContextTokens: stepMetrics.peakContextTokens,
+    telemetrySource: "db_only",
+    contextLimitTokens: stepMetrics.contextLimitTokens,
+    peakLiveContextTokens: stepMetrics.peakLiveContextTokens,
+    peakFillRatio: stepMetrics.peakFillRatio,
+    thinkingTokens: stepMetrics.thinkingTokens,
+    responseTokens: stepMetrics.responseTokens,
+    compactionCount: stepMetrics.compactionCount,
+    runStatus: input.runStatus,
+    dbMtimeMs: input.dbMtimeMs,
+    dbWalSize: input.dbWalSize,
+    activeMs,
+    modelMs,
+    toolWallMs: 0,
+    toolSumMs: 0,
+    userIdleMs: 0,
+    wallClockMs,
+    errorCount: 0,
+    turns: [],
+    plannerSteps,
+    toolCalls: [],
+    diagnostics,
+    filesTouched: [],
+    modelUnavailableErrors: [],
     indexedAtMs: Date.now()
   };
 }
@@ -748,10 +1208,16 @@ function buildDiagnostics(
   }
   for (const ps of plannerSteps) {
     if (ps.modelDurationMs >= 3000) {
+      const outputNote =
+        ps.thinkingTokens !== null && ps.thinkingTokens !== undefined
+          ? `(${formatShortTokens(ps.thinkingTokens)} thinking · ${formatShortTokens(
+              ps.responseTokens ?? Math.max(0, ps.outputTokens - ps.thinkingTokens)
+            )} reply)`
+          : `(${formatShortTokens(ps.outputTokens)} output tokens)`;
       slowestCandidates.push({
         id: `slow-ps-${ps.stepIndex}`,
         title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
-        detail: `Model thinking/generation took ${formatDurationShort(ps.modelDurationMs)} (${formatShortTokens(ps.outputTokens)} output tokens).`,
+        detail: `Model thinking/generation took ${formatDurationShort(ps.modelDurationMs)} ${outputNote}.`,
         stepIndex: ps.stepIndex,
         turnIndex: ps.turnIndex,
         ms: ps.modelDurationMs
@@ -1067,7 +1533,13 @@ export function aggregatePluginSkillMetrics(
         contentChars: ps.contentChars ?? 0,
         toolCallCount: ps.toolCallCount ?? 0,
         status: ps.status ?? "DONE",
-        attributedSummary: ps.attributedSummary ?? ""
+        attributedSummary: ps.attributedSummary ?? "",
+        liveContextTokens: ps.liveContextTokens ?? null,
+        contextLimitTokens: ps.contextLimitTokens ?? null,
+        thinkingTokens: ps.thinkingTokens ?? null,
+        responseTokens: ps.responseTokens ?? null,
+        isCompaction: ps.isCompaction ?? false,
+        compactedTokens: ps.compactedTokens ?? 0
       }));
     const cTools = toolCalls.filter(
       (tc) => (tc.conversationId || "__default__") === cid
@@ -1294,32 +1766,70 @@ function compareModelUsage(a: ModelUsageMetric, b: ModelUsageMetric): number {
   );
 }
 
+interface ModelUsageBucket {
+  steps: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  modelDurationMs: number;
+  anyPriced: boolean;
+  costSum: number;
+  thinkingTokens: number;
+  responseTokens: number;
+  hasThinkingTelemetry: boolean;
+}
+
+function finalizeModelUsageBucket(
+  model: string,
+  b: ModelUsageBucket,
+  chatCount: number,
+  grandSteps: number,
+  grandTokens: number,
+  grandModelMs: number
+): ModelUsageMetric {
+  const denom = b.inputTokens + b.cacheReadTokens;
+  const thinkingShare =
+    b.hasThinkingTelemetry && b.outputTokens > 0
+      ? Math.max(0, Math.min(1, b.thinkingTokens / b.outputTokens))
+      : null;
+  return {
+    model,
+    steps: b.steps,
+    stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
+    inputTokens: b.inputTokens,
+    cacheReadTokens: b.cacheReadTokens,
+    outputTokens: b.outputTokens,
+    totalTokens: b.totalTokens,
+    tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
+    cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
+    modelDurationMs: b.modelDurationMs,
+    timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
+    estimatedCostUsd: b.anyPriced ? b.costSum : null,
+    chatCount,
+    thinkingTokens: b.thinkingTokens,
+    responseTokens: b.responseTokens,
+    hasThinkingTelemetry: b.hasThinkingTelemetry,
+    thinkingShare
+  };
+}
+
 export function aggregateModelUsage(
   steps: Array<
     Pick<
       PlannerStepRecord,
       "model" | "inputTokens" | "cacheReadTokens" | "outputTokens" | "modelDurationMs"
-    > & { conversationId?: string }
+    > &
+      Partial<Pick<PlannerStepRecord, "thinkingTokens" | "responseTokens">> & {
+        conversationId?: string;
+      }
   >,
   pricingRules: ModelPricingRule[],
   fallbackChatCount = 1
 ): ModelUsageMetric[] {
   if (steps.length === 0) return [];
 
-  const buckets = new Map<
-    string,
-    {
-      steps: number;
-      inputTokens: number;
-      cacheReadTokens: number;
-      outputTokens: number;
-      totalTokens: number;
-      modelDurationMs: number;
-      chatIds: Set<string>;
-      anyPriced: boolean;
-      costSum: number;
-    }
-  >();
+  const buckets = new Map<string, ModelUsageBucket & { chatIds: Set<string> }>();
 
   let grandSteps = 0;
   let grandTokens = 0;
@@ -1336,7 +1846,10 @@ export function aggregateModelUsage(
       modelDurationMs: 0,
       chatIds: new Set<string>(),
       anyPriced: false,
-      costSum: 0
+      costSum: 0,
+      thinkingTokens: 0,
+      responseTokens: 0,
+      hasThinkingTelemetry: false
     };
 
     const stepTotal = step.inputTokens + step.cacheReadTokens + step.outputTokens;
@@ -1346,6 +1859,12 @@ export function aggregateModelUsage(
     bucket.outputTokens += step.outputTokens;
     bucket.totalTokens += stepTotal;
     bucket.modelDurationMs += step.modelDurationMs;
+    if (step.thinkingTokens !== null && step.thinkingTokens !== undefined) {
+      bucket.hasThinkingTelemetry = true;
+      bucket.thinkingTokens += step.thinkingTokens;
+      bucket.responseTokens +=
+        step.responseTokens ?? Math.max(0, step.outputTokens - step.thinkingTokens);
+    }
     if (step.conversationId) {
       bucket.chatIds.add(step.conversationId);
     }
@@ -1363,44 +1882,23 @@ export function aggregateModelUsage(
   }
 
   return Array.from(buckets.entries())
-    .map(([model, b]) => {
-      const denom = b.inputTokens + b.cacheReadTokens;
-      return {
+    .map(([model, b]) =>
+      finalizeModelUsageBucket(
         model,
-        steps: b.steps,
-        stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
-        inputTokens: b.inputTokens,
-        cacheReadTokens: b.cacheReadTokens,
-        outputTokens: b.outputTokens,
-        totalTokens: b.totalTokens,
-        tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
-        cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
-        modelDurationMs: b.modelDurationMs,
-        timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
-        estimatedCostUsd: b.anyPriced ? b.costSum : null,
-        chatCount: b.chatIds.size > 0 ? b.chatIds.size : fallbackChatCount
-      };
-    })
+        b,
+        b.chatIds.size > 0 ? b.chatIds.size : fallbackChatCount,
+        grandSteps,
+        grandTokens,
+        grandModelMs
+      )
+    )
     .sort(compareModelUsage);
 }
 
 export function mergeModelBreakdowns(
   lists: ModelUsageMetric[][]
 ): ModelUsageMetric[] {
-  const buckets = new Map<
-    string,
-    {
-      steps: number;
-      inputTokens: number;
-      cacheReadTokens: number;
-      outputTokens: number;
-      totalTokens: number;
-      modelDurationMs: number;
-      chatCount: number;
-      anyPriced: boolean;
-      costSum: number;
-    }
-  >();
+  const buckets = new Map<string, ModelUsageBucket & { chatCount: number }>();
 
   let grandSteps = 0;
   let grandTokens = 0;
@@ -1418,7 +1916,10 @@ export function mergeModelBreakdowns(
         modelDurationMs: 0,
         chatCount: 0,
         anyPriced: false,
-        costSum: 0
+        costSum: 0,
+        thinkingTokens: 0,
+        responseTokens: 0,
+        hasThinkingTelemetry: false
       };
 
       cur.steps += item.steps;
@@ -1432,6 +1933,16 @@ export function mergeModelBreakdowns(
         cur.anyPriced = true;
         cur.costSum += item.estimatedCostUsd;
       }
+      const itemHasThinking =
+        item.hasThinkingTelemetry ??
+        (item.thinkingTokens !== null && item.thinkingTokens !== undefined);
+      if (itemHasThinking) {
+        cur.hasThinkingTelemetry = true;
+        cur.thinkingTokens += item.thinkingTokens ?? 0;
+        cur.responseTokens +=
+          item.responseTokens ??
+          Math.max(0, item.outputTokens - (item.thinkingTokens ?? 0));
+      }
 
       buckets.set(model, cur);
       grandSteps += item.steps;
@@ -1441,24 +1952,16 @@ export function mergeModelBreakdowns(
   }
 
   return Array.from(buckets.entries())
-    .map(([model, b]) => {
-      const denom = b.inputTokens + b.cacheReadTokens;
-      return {
+    .map(([model, b]) =>
+      finalizeModelUsageBucket(
         model,
-        steps: b.steps,
-        stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
-        inputTokens: b.inputTokens,
-        cacheReadTokens: b.cacheReadTokens,
-        outputTokens: b.outputTokens,
-        totalTokens: b.totalTokens,
-        tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
-        cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
-        modelDurationMs: b.modelDurationMs,
-        timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
-        estimatedCostUsd: b.anyPriced ? b.costSum : null,
-        chatCount: b.chatCount
-      };
-    })
+        b,
+        b.chatCount,
+        grandSteps,
+        grandTokens,
+        grandModelMs
+      )
+    )
     .sort(compareModelUsage);
 }
 
@@ -1545,6 +2048,34 @@ export function buildConversationSummary(
     if (hit) resolvedParents.add(hit.name);
   }
 
+  const effectivePeak =
+    row.peakLiveContextTokens > 0
+      ? row.peakLiveContextTokens
+      : row.peakContextTokens;
+  const stepHasThinking = plannerSteps.some(
+    (s) => s.thinkingTokens !== null && s.thinkingTokens !== undefined
+  );
+  const rowHasThinking =
+    row.thinkingTokens !== null && row.thinkingTokens !== undefined;
+  const hasThinkingTelemetry = rowHasThinking || stepHasThinking;
+  const thinkingTokens = rowHasThinking
+    ? row.thinkingTokens!
+    : stepHasThinking
+      ? plannerSteps.reduce((sum, s) => sum + (s.thinkingTokens ?? 0), 0)
+      : 0;
+  const responseTokens = rowHasThinking
+    ? (row.responseTokens ?? Math.max(0, row.outputTokens - row.thinkingTokens!))
+    : stepHasThinking
+      ? plannerSteps.reduce(
+          (sum, s) =>
+            sum +
+            (s.thinkingTokens !== null && s.thinkingTokens !== undefined
+              ? (s.responseTokens ?? Math.max(0, s.outputTokens - s.thinkingTokens))
+              : 0),
+          0
+        )
+      : 0;
+
   return {
     conversationId: row.conversationId,
     title: row.title,
@@ -1575,12 +2106,17 @@ export function buildConversationSummary(
       inputTokens: row.inputTokens,
       cacheReadTokens: row.cacheReadTokens,
       outputTokens: row.outputTokens,
-      peakContextTokens: row.peakContextTokens,
+      peakContextTokens: effectivePeak,
       cacheHitRatio: denom > 0 ? row.cacheReadTokens / denom : 0,
       hasTokenTelemetry: row.hasTokenTelemetry,
       estimatedCostUsd: cost.estimatedCostUsd,
       cacheSavingsUsd: cost.cacheSavingsUsd,
-      unpricedModels: cost.unpricedModels
+      unpricedModels: cost.unpricedModels,
+      contextLimitTokens: row.contextLimitTokens,
+      peakFillRatio: row.peakFillRatio,
+      thinkingTokens,
+      responseTokens,
+      hasThinkingTelemetry
     },
     time: {
       activeMs: row.activeMs,
@@ -1593,7 +2129,13 @@ export function buildConversationSummary(
       userIdleMs: row.userIdleMs,
       wallClockMs: row.wallClockMs
     },
-    hasLiveHooks: row.hasLiveHooks
+    hasLiveHooks: row.hasLiveHooks,
+    telemetrySource: row.telemetrySource,
+    runStatus: row.runStatus,
+    compactionCount: Math.max(
+      row.compactionCount ?? 0,
+      countCompactionEvents(plannerSteps)
+    )
   };
 }
 
@@ -1772,10 +2314,15 @@ function mergeTokenSummaries(items: TokenSummary[]): TokenSummary {
   let cacheReadTokens = 0;
   let outputTokens = 0;
   let peakContextTokens = 0;
+  let peakFillRatio = 0;
+  let thinkingTokens = 0;
+  let responseTokens = 0;
+  let hasThinkingTelemetry = false;
   let costSum = 0;
   let savingsSum = 0;
   let anyPriced = false;
   const unpriced = new Set<string>();
+  const nonNullLimits = new Set<number>();
 
   for (const item of items) {
     inputTokens += item.inputTokens;
@@ -1783,6 +2330,17 @@ function mergeTokenSummaries(items: TokenSummary[]): TokenSummary {
     outputTokens += item.outputTokens;
     if (item.peakContextTokens > peakContextTokens) {
       peakContextTokens = item.peakContextTokens;
+    }
+    if ((item.peakFillRatio ?? 0) > peakFillRatio) {
+      peakFillRatio = item.peakFillRatio ?? 0;
+    }
+    if (item.contextLimitTokens && item.contextLimitTokens > 0) {
+      nonNullLimits.add(item.contextLimitTokens);
+    }
+    if (item.hasThinkingTelemetry) {
+      hasThinkingTelemetry = true;
+      thinkingTokens += item.thinkingTokens ?? 0;
+      responseTokens += item.responseTokens ?? 0;
     }
     if (item.estimatedCostUsd !== null) {
       anyPriced = true;
@@ -1798,6 +2356,8 @@ function mergeTokenSummaries(items: TokenSummary[]): TokenSummary {
 
   const denom = inputTokens + cacheReadTokens;
   const hasTokenTelemetry = items.some((i) => i.hasTokenTelemetry);
+  const sharedLimit =
+    nonNullLimits.size === 1 ? Array.from(nonNullLimits)[0] : null;
   return {
     inputTokens,
     cacheReadTokens,
@@ -1807,7 +2367,12 @@ function mergeTokenSummaries(items: TokenSummary[]): TokenSummary {
     hasTokenTelemetry,
     estimatedCostUsd: anyPriced ? costSum : null,
     cacheSavingsUsd: anyPriced ? savingsSum : null,
-    unpricedModels: Array.from(unpriced).sort()
+    unpricedModels: Array.from(unpriced).sort(),
+    contextLimitTokens: sharedLimit,
+    peakFillRatio,
+    thinkingTokens,
+    responseTokens,
+    hasThinkingTelemetry
   };
 }
 
@@ -1847,29 +2412,39 @@ function rowActivityMs(row: StoredConversationRow): number {
   return row.endedAtMs > 0 ? row.endedAtMs : row.startedAtMs;
 }
 
-export const CONTEXT_CLIFF_TOKENS = 200_000;
 export const CONTEXT_COMPACTION_TOKENS = 256_000;
-const COMPACTION_CACHE_MISS_CAUSE = "Context compaction or prefix reset";
 
 export function emptyContextHealth(): ContextHealthSummary {
   return {
     measuredChatCount: 0,
     avgPeakContextTokens: 0,
     maxPeakContextTokens: 0,
-    under200kCount: 0,
-    under200kRatio: 0,
-    cliff200kChats: 0,
-    compaction256kChats: 0,
+    avgPeakFillRatio: 0,
+    under80PctCount: 0,
+    under80PctRatio: 0,
+    warning80PctChats: 0,
+    critical95PctChats: 0,
     compactionEventCount: 0
   };
 }
 
 export function computeContextHealth(
-  chats: Array<{ hasTokenTelemetry: boolean; peakContextTokens: number }>,
+  chats: Array<{
+    hasTokenTelemetry: boolean;
+    peakContextTokens: number;
+    peakLiveContextTokens?: number;
+    peakFillRatio?: number;
+    contextLimitTokens?: number | null;
+  }>,
   compactionEventCount: number
 ): ContextHealthSummary {
+  const resolvePeak = (c: (typeof chats)[number]) =>
+    c.peakLiveContextTokens && c.peakLiveContextTokens > 0
+      ? c.peakLiveContextTokens
+      : c.peakContextTokens;
+
   const measured = chats.filter(
-    (c) => c.hasTokenTelemetry && c.peakContextTokens > 0
+    (c) => c.hasTokenTelemetry && resolvePeak(c) > 0
   );
   if (measured.length === 0) {
     return {
@@ -1879,23 +2454,35 @@ export function computeContextHealth(
   }
 
   let peakSum = 0;
+  let ratioSum = 0;
   let maxPeakContextTokens = 0;
-  let under200kCount = 0;
-  let cliff200kChats = 0;
-  let compaction256kChats = 0;
+  let under80PctCount = 0;
+  let warning80PctChats = 0;
+  let critical95PctChats = 0;
 
   for (const chat of measured) {
-    const peak = chat.peakContextTokens;
-    peakSum += peak;
-    if (peak > maxPeakContextTokens) {
-      maxPeakContextTokens = peak;
+    const effectivePeak = resolvePeak(chat);
+    const limit =
+      chat.contextLimitTokens && chat.contextLimitTokens > 0
+        ? chat.contextLimitTokens
+        : CONTEXT_COMPACTION_TOKENS;
+    const ratio =
+      chat.peakFillRatio && chat.peakFillRatio > 0
+        ? chat.peakFillRatio
+        : effectivePeak / limit;
+
+    peakSum += effectivePeak;
+    ratioSum += ratio;
+    if (effectivePeak > maxPeakContextTokens) {
+      maxPeakContextTokens = effectivePeak;
     }
-    if (peak < CONTEXT_CLIFF_TOKENS) {
-      under200kCount += 1;
+
+    if (ratio < 0.8) {
+      under80PctCount += 1;
     } else {
-      cliff200kChats += 1;
-      if (peak >= CONTEXT_COMPACTION_TOKENS) {
-        compaction256kChats += 1;
+      warning80PctChats += 1;
+      if (ratio >= 0.95) {
+        critical95PctChats += 1;
       }
     }
   }
@@ -1904,20 +2491,21 @@ export function computeContextHealth(
     measuredChatCount: measured.length,
     avgPeakContextTokens: Math.round(peakSum / measured.length),
     maxPeakContextTokens,
-    under200kCount,
-    under200kRatio: under200kCount / measured.length,
-    cliff200kChats,
-    compaction256kChats,
+    avgPeakFillRatio: ratioSum / measured.length,
+    under80PctCount,
+    under80PctRatio: under80PctCount / measured.length,
+    warning80PctChats,
+    critical95PctChats,
     compactionEventCount
   };
 }
 
 function countCompactionEvents(
-  steps: Array<Pick<PlannerStepRecord, "isCacheMiss" | "cacheMissCause">>
+  steps: Array<Pick<PlannerStepRecord, "isCompaction">>
 ): number {
   let count = 0;
   for (const ps of steps) {
-    if (ps.isCacheMiss && ps.cacheMissCause === COMPACTION_CACHE_MISS_CAUSE) {
+    if (ps.isCompaction === true) {
       count += 1;
     }
   }
@@ -1930,6 +2518,7 @@ function computeProjectActiveMs(
   fallbackTopActiveMsList: number[]
 ): number {
   const activeIntervals: Interval[] = [];
+  let unplacedModelMs = 0;
   for (const ps of steps) {
     if (ps.createdAtMs > 0 && ps.modelDurationMs > 0) {
       const end =
@@ -1937,6 +2526,8 @@ function computeProjectActiveMs(
           ? ps.completedAtMs
           : ps.createdAtMs + ps.modelDurationMs;
       activeIntervals.push({ start: ps.createdAtMs, end });
+    } else if (ps.modelDurationMs > 0) {
+      unplacedModelMs += ps.modelDurationMs;
     }
   }
   for (const tc of tools) {
@@ -1950,8 +2541,9 @@ function computeProjectActiveMs(
     }
   }
   const mergedProjectWallMs = mergeIntervalsWallMs(activeIntervals);
+  const combined = mergedProjectWallMs + unplacedModelMs;
   const fallbackTopActiveMs = fallbackTopActiveMsList.reduce((s, v) => s + v, 0);
-  return mergedProjectWallMs > 0 ? mergedProjectWallMs : fallbackTopActiveMs;
+  return combined > 0 ? combined : fallbackTopActiveMs;
 }
 
 function matchesTimeRange(
@@ -2214,7 +2806,12 @@ function emptyTokenSummary(): TokenSummary {
     hasTokenTelemetry: false,
     estimatedCostUsd: 0,
     cacheSavingsUsd: 0,
-    unpricedModels: []
+    unpricedModels: [],
+    contextLimitTokens: null,
+    peakFillRatio: 0,
+    thinkingTokens: 0,
+    responseTokens: 0,
+    hasThinkingTelemetry: false
   };
 }
 

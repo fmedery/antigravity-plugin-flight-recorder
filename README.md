@@ -11,7 +11,7 @@ Flight Recorder is a **local-first Antigravity plugin with an interactive dashbo
 ### What Flight Recorder Answers
 
 - **Which project or plugin burned my last 5-hour quota window or spend?** Compare rolling `5h` / `Today` / `7d` / `30d` windows, **Window Share**, **Fresh + Output** workload, or **Est. Cost** rolled up to each parent plugin and standalone skill.
-- **Why did tokens or latency spike in a chat?** Inspect turn-by-turn waterfalls separating model reasoning, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and `200k` / `256k` compaction thresholds.
+- **Why did tokens or latency spike in a chat?** Inspect turn-by-turn waterfalls separating model reasoning, thinking vs. reply tokens, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and calibrated per-chat context ceilings & true compactions.
 - **Which loaded skills or failing tools are wasting context?** Spot **Unused load** skills, duplicate **`N× read`** `SKILL.md` loads, and failing CLI/MCP calls with one-click **Troubleshoot With Agent** prompts.
 
 ---
@@ -90,17 +90,17 @@ Navigate with the breadcrumb at the top (**All Projects / *project* / *chat***).
 - **Time range** — `5h` (matching Pro/Ultra's 5-hour quota refresh window), `Today`, `7d`, `30d`, or `All time`; every view, KPI, and leaderboard is filtered to the selected window, and `5h` / `Today` / `7d` / `30d` display period-over-period delta pills (`vs prior 5h`, `vs yesterday`, `vs prior 7d`, `vs prior 30d`).
 - **Top-right bar** — **`Last scan`** shows when the index last refreshed (auto-refreshes every 30s while visible); **Rescan** re-indexes transcripts and hook events on demand; **Pricing** (or **`Plan: <tier>`** when a quota plan is active) opens Billing Plan & Model Pricing settings; **Updates** checks GitHub for a newer release on demand (never automatically in the background).
 
-Every KPI card has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <200k`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens / Active Time**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
+Every KPI card has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <80%`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk — measured against each chat's calibrated context ceiling) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens / Active Time**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
 
 ### 1. All Projects (home)
 
-Shown in the overview screenshot at the top. KPIs: **Projects** (with subagent and **Swarm** counts), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (avg peak context, color-coded `% <200k` status pill, `200k` cliff / `256k` compaction hits, and resets), and **Est. Cost** (or **Fresh + Output** on quota plans).
+Shown in the overview screenshot at the top. KPIs: **Projects** (tracked workspaces, with total chat, subagent, and **Swarm** counts), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (avg peak context, color-coded `% <80%` status pill against calibrated ceilings, `≥80%` / `≥95%` sessions, and true compactions), and **Est. Cost** (or **Fresh + Output** on quota plans).
 
 | Tab | What you get |
 |---|---|
-| **Projects** | Every tracked workspace with tokens, active time, and **Est. Cost** (PAYG) or **Window Share** % + `fresh+out` workload (Quota plans). Filter and sort, then click a row to drill in. |
+| **Projects** | Every tracked workspace with tokens, active time, and **Est. Cost** (PAYG) or **Window Share** % + `fresh+out` workload (Quota plans) — plus a separate **Outside of Projects** section for standalone `Conversations` and `Unassigned` chats when present. Filter and sort, then click a row to drill in. |
 | **Plugins & Models** | The global **parent-first plugin & skill leaderboard** and model mix across all projects. |
-| **Recent Chats** | Latest chats across all projects — click one to open its timeline, or click the jump icon to open it in Antigravity. |
+| **Recent Chats** | Latest chats across all projects (with quiet `Running` / `Killed` status pills when active or stopped) — click one to open its timeline, or click the jump icon to open it in Antigravity. |
 
 ### 2. Quota Plans vs. Pay-as-you-go
 
@@ -127,7 +127,7 @@ Available globally on the **Plugins & Models** tab as well as per-project and pe
 
 ### 4. Project view
 
-KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (with color-coded `% <200k` status pill), **Est. Cost** (or **Fresh + Output** on quota plans).
+KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (with color-coded `% <80%` status pill), **Est. Cost** (or **Fresh + Output** on quota plans).
 
 | Tab | What you get |
 |---|---|
@@ -139,12 +139,12 @@ KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-c
 
 ### 5. Chat view
 
-KPIs: **Active Time**, **Turns & Wait**, **Tokens & Cache** (with color-coded cache-hit status pill), **Est. Cost** (or **Fresh + Output** on quota plans). Use **Reassign** to move a chat to a different project if it was attributed to the wrong workspace, or **Open chat** to jump back into that Antigravity thread. For **Swarm** sessions, **Swarm Coordinator** / **Swarm Worker** badges, expandable worker chips with inline model pills, and a **Combined Swarm** vs. **Coordinator only** KPI toggle let you inspect team totals or coordinator overhead alone.
+KPIs: **Active Time**, **Turns & Wait**, **Tokens & Cache** (with color-coded cache-hit status pill, calibrated peak context, and thinking token share when reported), **Est. Cost** (or **Fresh + Output** on quota plans), plus quiet **`Running`** / **`Killed`** status badges when a chat is live or was terminated. Use **Reassign** to move a chat to a different project if it was attributed to the wrong workspace, or **Open chat** to jump back into that Antigravity thread. For **Swarm** sessions, **Swarm Coordinator** / **Swarm Worker** badges, expandable worker chips with inline model pills, and a **Combined Swarm** vs. **Coordinator only** KPI toggle let you inspect team totals or coordinator overhead alone.
 
 | Tab | What you get |
 |---|---|
 | **Timeline** | Turn-by-turn waterfall separating **active agent time** (model + parallel-merged tools + subagents) from **user wait / idle**, with cache-miss, parallel-batch (`2.5x parallel`), and subagent markers. |
-| **Tokens & Models** | Per-step context bars with **`200k` cliff** and **`256k` compaction** thresholds, cache-miss flags, a **Combined / Orchestrator only / Subagents only** (or **Workers only**) scope toggle, and per-model breakdown (**Tokens**, **Steps**, or **Model Time** share) with **orchestrator model-switch** detection. |
+| **Tokens & Models** | Per-step context bars against each chat's **calibrated ceiling** (e.g. `512k` / `256k` or reported `ctxLimit`) and **`80%`** warning line, remaining headroom, true compaction markers (**`-Xk`**) vs. **Miss** tags, thinking vs. reply token breakdown, a **Combined / Orchestrator only / Subagents only** (or **Workers only**) scope toggle, and per-model breakdown (**Tokens**, **Steps**, or **Model Time** share, plus **`Think %`** when thinking tokens are reported) with **orchestrator model-switch** detection. |
 | **Plugins & Tools** | The chat's plugin & skill leaderboard and per-tool metrics. |
 
 #### Timeline
@@ -155,9 +155,9 @@ Inspect each user turn, parallel tool batch, cache miss, subagent run, and step-
 
 #### Tokens & Models
 
-Track prompt-cache carry step by step against `200k` / `256k` context thresholds, scope models across **Combined**, **Orchestrator only**, or **Subagents / Workers only**, switch between **Tokens**, **Steps**, and **Model Time** shares, and spot orchestrator model switches.
+Track live context and prompt-cache carry step by step against each chat's calibrated context ceiling and `80%` warning line, distinguish true compactions (`-Xk`) from cache misses, inspect thinking vs. reply output tokens (`Think %`), scope models across **Combined**, **Orchestrator only**, or **Subagents / Workers only**, and spot orchestrator model switches.
 
-![Chat Tokens and Models panel with annotated 200k cliff, 256k compaction thresholds, and model switch log](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/chat-tokens-models.png)
+![Chat Tokens and Models panel with annotated calibrated context ceiling, 80% warning line, compaction marker, thinking breakdown, and model switch log](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/chat-tokens-models.png)
 
 ---
 
@@ -174,7 +174,7 @@ You don't have to open the dashboard. Ask your agent directly — the bundled `f
 | *"Why did this chat use so many tokens?"* / *"Why was this slow?"* | `explain_bottlenecks` |
 | *"Open Flight Recorder on this chat."* | `open_flight_recorder` |
 
-`explain_bottlenecks` returns ranked root causes, including **compounded cache carry**, **`200k` / `256k` compaction cliffs**, **unused or high-overhead skills**, **duplicate `SKILL.md` reads**, **tool retry thrash**, **subagent delegation candidates**, **prompt cache misses** (TTL expiry, model switches, compaction), and the slowest model/tool steps.
+`explain_bottlenecks` returns ranked root causes, including **compounded cache carry**, **calibrated compaction ceilings** (`≥80%` / `≥95%` fill and true **`-Xk`** compactions), **thinking-heavy output steps**, **unused or high-overhead skills**, **duplicate `SKILL.md` reads**, **tool retry thrash**, **subagent delegation candidates**, **prompt cache misses** (TTL expiry, model switches, prefix/cache evictions, true compaction), and the slowest model/tool steps.
 
 ---
 
@@ -207,18 +207,20 @@ On first run, automatically on upgrade (non-destructively, without touching user
 
 ## How It Works
 
-Every Antigravity chat leaves a transcript on disk. Flight Recorder reads those transcripts, enriches them with lightweight lifecycle-hook events, and indexes everything into a local SQLite database. It then attributes every step's tokens, cache reads, and wall-clock time to the **parent plugin or top-level skill** that caused it — including downstream model reasoning and subagent runs.
+Every Antigravity chat leaves a transcript and local SQLite telemetry on disk. Flight Recorder reads those transcripts, enriches them read-only from Antigravity's local SQLite databases (`conversation_summaries.db` and `conversations/<id>.db`) and lightweight lifecycle-hook events, and indexes everything into its own local SQLite database. It then attributes every step's tokens, cache reads, thinking vs. reply output, and wall-clock time to the **parent plugin or top-level skill** that caused it — including downstream model reasoning and subagent runs.
 
 ```mermaid
 flowchart LR
     T["Chat transcripts<br/>~/.gemini/antigravity*/brain/"] --> S["Flight Recorder<br/>local server (Node)"]
+    A["Antigravity SQLite DBs (read-only)<br/>conversation_summaries.db + conversations/*.db"] --> S
     H["Passive hooks<br/>(SessionStart, PostToolUse, Stop...)"] --> S
     S --> DB[("Local SQLite index")]
     DB --> UI["Interactive dashboard"]
     DB --> C["Chat tools<br/>(ask the agent)"]
 ```
 
-- **Sources:** transcripts from `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-ide/brain`, and `~/.gemini/antigravity-cli/brain` (plus any transcript paths reported by hooks).
+- **Sources:** transcripts from `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-ide/brain`, and `~/.gemini/antigravity-cli/brain` (plus any transcript paths reported by hooks), enriched read-only via Node's built-in `node:sqlite` from `conversation_summaries.db` and `conversations/<id>.db` (zero external binaries, zero VS Code dependencies).
+- **Calibrated telemetry & `.db`-only fallback:** local Antigravity SQLite telemetry supplies authoritative per-step live context, calibrated compaction ceilings (`ctxLimit`), thinking vs. reply tokens, live `Running`/`Killed` status, and clean fallback coverage for chats that only have a conversation `.db` on disk.
 - **History included:** existing chats are backfilled on the first scan, so you see past projects immediately.
 - **Shared local index:** both the dashboard and chat tools query the same local SQLite database.
 

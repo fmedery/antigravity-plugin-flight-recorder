@@ -145,8 +145,13 @@ test("Windows AGY project inference, transcript path extraction, .exe/.cmd plugi
   assert.match(KPI_HELP_COPY.cacheHitRatio.meaning, /output.*excluded/i);
   assert.match(KPI_HELP_COPY.cacheHitRatio.impact, /75[–-]90%/);
   assert.match(KPI_HELP_COPY.cacheHitRatio.impact, /TTL|compaction/i);
-  assert.match(KPI_HELP_COPY.contextHealth.meaning, /200k/i);
+  assert.match(KPI_HELP_COPY.contextHealth.meaning, /128k–840k/);
+  assert.match(KPI_HELP_COPY.contextHealth.meaning, /% <80%/);
+  assert.match(KPI_HELP_COPY.contextHealth.meaning, /live window counter/i);
   assert.match(KPI_HELP_COPY.contextHealth.impact, /compaction/i);
+  assert.equal(KPI_HELP_COPY.contextHealth.legend?.title, "Under-80% ceiling color scale");
+  assert.match(KPI_HELP_COPY.tokensAndCache.meaning, /live window counter/i);
+  assert.match(KPI_HELP_COPY.tokensAndCache.impact, /128k–840k/);
 
   // Rounding-consistent thresholds for Context Health (% <200k)
   assert.deepEqual(classifyPctStatus("contextHealth", 0.85), {
@@ -670,12 +675,12 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     assert.match(uiHtml, /kpi-status-pill/);
     assert.match(uiHtml, /kpi-scale-legend/);
     assert.match(uiHtml, /forced-colors/);
-    assert.match(uiHtml, /Under-200k color scale/);
+    assert.match(uiHtml, /Under-80% ceiling color scale/);
     assert.match(uiHtml, /Cache hit color scale/);
     assert.match(uiHtml, /High risk/);
     assert.match(uiHtml, /Prompt Cache Hit/);
     assert.match(uiHtml, /Show color scale/);
-    assert.match(uiHtml, /stayed under 200k peak context/);
+    assert.match(uiHtml, /stayed under 80% of calibrated ceiling/);
     assert.match(uiHtml, /\.badge\.kpi-status-pill\b/);
     assert.match(uiHtml, /\.badge\.kpi-status-pop-badge\b/);
     const baseBadgeIdx = uiHtml.indexOf(".badge{");
@@ -1154,10 +1159,11 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
           measuredChatCount: 10,
           avgPeakContextTokens: 140_000,
           maxPeakContextTokens: 270_000,
-          under200kCount: 9,
-          under200kRatio: 0.9,
-          cliff200kChats: 2,
-          compaction256kChats: 1,
+          avgPeakFillRatio: 0.55,
+          under80PctCount: 9,
+          under80PctRatio: 0.9,
+          warning80PctChats: 2,
+          critical95PctChats: 1,
           compactionEventCount: 3
         },
         ...totalsOverrides
@@ -1171,8 +1177,8 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
       pricingRules: []
     });
 
-    // 1. Review Focus #4: 90% <200k with compaction256kChats=1 must render Green (badge-success),
-    //    NOT Red, while keeping "2 ≥200k · 1 ≥256k · 3 resets" visible.
+    // 1. Review Focus #4: 90% <80% with warning/critical/compactions must render Green (badge-success),
+    //    NOT Red, while keeping "2 ≥80% · 1 ≥95% · 3 compactions" visible.
     const highHealthHtml = renderToStaticMarkup(
       React.createElement(ui.AllProjectsView, {
         dashboard: makeDashboard({}),
@@ -1183,13 +1189,13 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
     );
     assert.match(
       highHealthHtml,
-      /badge badge-success kpi-status-pill"[^>]*aria-label="90% &lt;200k — Healthy \(Green\)/
+      /badge badge-success kpi-status-pill"[^>]*aria-label="90% &lt;80% — Healthy \(Green\)/
     );
     assert.doesNotMatch(
       highHealthHtml,
-      /badge-danger kpi-status-pill"[^>]*90% &lt;200k/
+      /badge-danger kpi-status-pill"[^>]*90% &lt;80%/
     );
-    assert.match(highHealthHtml, /2 ≥200k · 1 ≥256k · 3 resets/);
+    assert.match(highHealthHtml, /2 ≥80% · 1 ≥95% · 3 compactions/);
     assert.match(
       highHealthHtml,
       /badge badge-success kpi-status-pill"[^>]*aria-label="90% cache hit — Healthy \(Green\)/
@@ -1213,10 +1219,11 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
             measuredChatCount: 0,
             avgPeakContextTokens: 0,
             maxPeakContextTokens: 0,
-            under200kCount: 0,
-            under200kRatio: 0,
-            cliff200kChats: 0,
-            compaction256kChats: 0,
+            avgPeakFillRatio: 0,
+            under80PctCount: 0,
+            under80PctRatio: 0,
+            warning80PctChats: 0,
+            critical95PctChats: 0,
             compactionEventCount: 0
           }
         }),
@@ -1244,10 +1251,11 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
             measuredChatCount: 0,
             avgPeakContextTokens: 0,
             maxPeakContextTokens: 0,
-            under200kCount: 0,
-            under200kRatio: 0,
-            cliff200kChats: 0,
-            compaction256kChats: 0,
+            avgPeakFillRatio: 0,
+            under80PctCount: 0,
+            under80PctRatio: 0,
+            warning80PctChats: 0,
+            critical95PctChats: 0,
             compactionEventCount: 0
           }
         }),
@@ -1280,10 +1288,11 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
           measuredChatCount: 0,
           avgPeakContextTokens: 0,
           maxPeakContextTokens: 0,
-          under200kCount: 0,
-          under200kRatio: 0,
-          cliff200kChats: 0,
-          compaction256kChats: 0,
+          avgPeakFillRatio: 0,
+          under80PctCount: 0,
+          under80PctRatio: 0,
+          warning80PctChats: 0,
+          critical95PctChats: 0,
           compactionEventCount: 0
         },
         models: [],

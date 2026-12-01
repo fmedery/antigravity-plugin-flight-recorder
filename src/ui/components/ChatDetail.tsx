@@ -17,6 +17,7 @@ import { KpiStatusPill } from "./KpiStatusPill";
 import { ModelBreakdownPanel, ModelInlinePill } from "./ModelBreakdown";
 import { OpenChatIcon } from "./OpenChatIcon";
 import { PluginSkillLeaderboard } from "./PluginSkillLeaderboard";
+import { RunStatusBadge } from "./RunStatusBadge";
 import { SkillToolMatrix } from "./SkillToolMatrix";
 import { TabStrip, type TabItem } from "./TabStrip";
 import { TimelineWaterfall } from "./TimelineWaterfall";
@@ -131,6 +132,16 @@ export const ChatDetailView: React.FC<Props> = ({
     : s.time.activeMs;
   const quotaMode = isQuotaBillingPlan(billingPlan);
   const activePlan = getBillingPlanOption(billingPlan);
+  const thinkingSuffix =
+    kpiTokens.hasThinkingTelemetry && kpiTokens.outputTokens > 0
+      ? ` (${Math.round(((kpiTokens.thinkingTokens ?? 0) / kpiTokens.outputTokens) * 100)}% thinking)`
+      : "";
+  const dbOnlyNotice =
+    s.telemetrySource === "db_only" ? (
+      <div className="panel db-only-notice" role="status">
+        Token &amp; context telemetry only — no transcript log available for step-level tool/plugin attribution.
+      </div>
+    ) : null;
 
   const handleSaveProject = async () => {
     await onAssignProject(s.conversationId, projInput);
@@ -175,6 +186,7 @@ export const ChatDetailView: React.FC<Props> = ({
         <div style={{ minWidth: 0, flex: "1 1 320px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>{s.title}</h2>
+            <RunStatusBadge runStatus={s.runStatus} />
             {isSwarmCoordinator && (
               <span
                 className="badge badge-swarm"
@@ -388,6 +400,7 @@ export const ChatDetailView: React.FC<Props> = ({
                     <span className="badge badge-swarm">Swarm</span>
                   )}
                   <span>{subName}</span>
+                  <RunStatusBadge runStatus={sub.runStatus} />
                   {taskDesc && (
                     <span
                       className="truncate"
@@ -492,6 +505,7 @@ export const ChatDetailView: React.FC<Props> = ({
                   {usingCombinedKpis
                     ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
                     : `Peak ${fmtK(kpiTokens.peakContextTokens)}`}
+                  {thinkingSuffix}
                 </span>
               </>
             ) : kpiTokens.hasTokenTelemetry ? (
@@ -499,6 +513,7 @@ export const ChatDetailView: React.FC<Props> = ({
                 {usingCombinedKpis
                   ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
                   : "No input tokens"}
+                {thinkingSuffix}
               </span>
             ) : (
               <span>Legacy transcript without token counters</span>
@@ -568,12 +583,15 @@ export const ChatDetailView: React.FC<Props> = ({
 
       <div role="tabpanel" aria-labelledby={`${tabIdPrefix}-${tab}`}>
         {tab === "timeline" && (
-          <TimelineWaterfall
-            turns={detail.turns}
-            plannerSteps={detail.plannerSteps}
-            toolCalls={detail.toolCalls}
-            highlightStepIndex={highlightStep}
-          />
+          <>
+            {dbOnlyNotice}
+            <TimelineWaterfall
+              turns={detail.turns}
+              plannerSteps={detail.plannerSteps}
+              toolCalls={detail.toolCalls}
+              highlightStepIndex={highlightStep}
+            />
+          </>
         )}
 
         {tab === "tokens" && (() => {
@@ -630,6 +648,7 @@ export const ChatDetailView: React.FC<Props> = ({
               <TokenBreakdownChart
                 plannerSteps={detail.plannerSteps}
                 billingPlan={billingPlan}
+                contextLimitTokens={s.tokens.contextLimitTokens}
                 onJumpToStep={jumpToTimelineStep}
               />
               {hasSubagentModels && (
@@ -686,6 +705,7 @@ export const ChatDetailView: React.FC<Props> = ({
 
         {tab === "plugins" && (
           <div>
+            {dbOnlyNotice}
             <div className="subtab-bar" role="group" aria-label="Plugins and tools views">
               <button
                 type="button"

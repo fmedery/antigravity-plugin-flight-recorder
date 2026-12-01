@@ -357,9 +357,9 @@ export const KPI_HELP_COPY: Record<KpiHelpKey, KpiHelpEntry> = {
   tokensAndCache: {
     title: "Tokens, Peak Context & Cache",
     meaning:
-      "Total tokens processed in this chat (cached reads + uncached new input + generated output), the share of input served from cache (output excluded), and peak single-step context size. Neither new input nor output is counted inside cached reads.",
+      "Total billed tokens processed in this chat (cached reads + uncached new input + generated output), the share of input served from cache (output excluded), and peak single-step context size. Ceiling and peak context use Antigravity's live window counter when available, while billing and cache metrics use billed tokens.",
     impact:
-      "High cache hits cut input cost 75–90% and speed up responses, while crossing ~200k–256k peak context degrades recall and triggers prefix compaction—forcing files and skills to be re-read at full uncached cost.",
+      "High cache hits cut input cost 75–90% and speed up responses, while crossing ≥80% or ≥95% of a chat's calibrated ceiling (128k–840k) degrades recall and risks true context compaction—forcing files and skills to be re-read at full uncached cost.",
     legend: {
       title: "Cache hit color scale",
       bands: PCT_SCALE_BANDS.cacheHit
@@ -382,11 +382,11 @@ export const KPI_HELP_COPY: Record<KpiHelpKey, KpiHelpEntry> = {
   contextHealth: {
     title: "Context & Compaction Health",
     meaning:
-      "Average peak single-step context size across sessions with token telemetry, the % <200k badge showing what share of sessions stayed under the 200k cliff, counts of sessions crossing 200k or 256k, and compaction or prefix-reset cache misses.",
+      "Average peak single-step context size across sessions with token telemetry, the % <80% badge showing what share stayed under 80% of their calibrated per-chat ceiling (128k–840k), counts reaching ≥80% or ≥95%, and true compactions. Ceiling health uses Antigravity's live window counter when available, while billing and cache metrics use billed tokens.",
     impact:
-      "Keeping peak context below 200k preserves model recall and avoids forced compaction and full-rate cache re-reads. High peak context points to noisy skills, large file reads, or long threads that should be trimmed or delegated to subagents.",
+      "Keeping peak context below 80% of the calibrated ceiling preserves model recall and avoids true compactions and full-rate cache re-reads. High fill ratios point to noisy skills, large file reads, or long threads that should be trimmed or delegated to subagents.",
     legend: {
-      title: "Under-200k color scale",
+      title: "Under-80% ceiling color scale",
       bands: PCT_SCALE_BANDS.contextHealth
     }
   },

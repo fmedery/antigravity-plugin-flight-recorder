@@ -11,7 +11,7 @@ import crypto2 from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import os5 from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { pathToFileURL } from "node:url";
 
 // node_modules/zod/v3/external.js
@@ -368,7 +368,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path9, errorMaps, issueData } = params, fullPath = [...path9, ...issueData.path || []], fullIssue = {
+  let { data, path: path10, errorMaps, issueData } = params, fullPath = [...path10, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -457,8 +457,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path9, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path9, this._key = key;
+  constructor(parent, value, path10, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path10, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -2950,11 +2950,11 @@ var instanceOfType = (cls, params = {
 var NEVER = INVALID;
 
 // src/server/appService.ts
-import fs7 from "node:fs";
+import fs9 from "node:fs";
 
 // src/server/analytics.ts
-import fs3 from "node:fs";
-import path2 from "node:path";
+import fs4 from "node:fs";
+import path3 from "node:path";
 
 // src/shared/pricing.ts
 function isValidBillingPlanId(raw) {
@@ -3546,6 +3546,11 @@ function computePriorTimeRangeBounds(bounds) {
   };
 }
 
+// src/server/antigravityDb.ts
+import fs2 from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+
 // src/server/transcriptParser.ts
 import fs from "node:fs";
 import readline from "node:readline";
@@ -4035,10 +4040,343 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
   };
 }
 
+// src/server/antigravityDb.ts
+function loadDatabaseSync() {
+  let req = createRequire(import.meta.url), origEmit = process.emitWarning;
+  process.emitWarning = ((warning, ...args) => {
+    let msg = typeof warning == "string" ? warning : warning?.message ?? "";
+    if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
+      return origEmit.call(process, warning, ...args);
+  });
+  try {
+    return req("node:sqlite").DatabaseSync;
+  } finally {
+    process.emitWarning = origEmit;
+  }
+}
+var DatabaseSync = loadDatabaseSync(), READ_TIMEOUT_MS = 250, MAX_PROTO_STRING_BYTES = 300, MAX_PROTO_DEPTH = 6, DEFAULT_AUTO_COMPACT_WINDOW = 1048576, UTF8_DECODER = new TextDecoder("utf-8", { fatal: !0 }), CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
+function readVarint(buf, offset) {
+  let result = 0n, shift = 0n, pos = offset;
+  for (; pos < buf.length; ) {
+    let byte = buf[pos++];
+    if (result |= BigInt(byte & 127) << shift, (byte & 128) === 0)
+      return { value: result, nextOffset: pos };
+    if (shift += 7n, shift > 63n)
+      return null;
+  }
+  return null;
+}
+function parseProto(buf, depth = 0) {
+  if (depth > MAX_PROTO_DEPTH || buf.length === 0)
+    return [];
+  let fields = [], offset = 0;
+  for (; offset < buf.length; ) {
+    let keyRes = readVarint(buf, offset);
+    if (!keyRes) break;
+    let wireType = Number(keyRes.value & 7n), tagBig = keyRes.value >> 3n;
+    if (tagBig <= 0n || tagBig > 536870911n) break;
+    let tag = Number(tagBig);
+    if (offset = keyRes.nextOffset, wireType === 0) {
+      let valRes = readVarint(buf, offset);
+      if (!valRes) break;
+      offset = valRes.nextOffset;
+      let val = valRes.value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(valRes.value) : valRes.value;
+      fields.push({ tag, type: "varint", val });
+    } else if (wireType === 1) {
+      if (offset + 8 > buf.length) break;
+      offset += 8;
+    } else if (wireType === 2) {
+      let lenRes = readVarint(buf, offset);
+      if (!lenRes || lenRes.value > BigInt(buf.length - lenRes.nextOffset)) break;
+      let len = Number(lenRes.value), start = lenRes.nextOffset, slice = buf.subarray(start, start + len);
+      offset = start + len;
+      let decodedString = null;
+      if (slice.length > 0 && slice.length < MAX_PROTO_STRING_BYTES)
+        try {
+          let text = UTF8_DECODER.decode(slice);
+          CONTROL_CHAR_RE.test(text) || (decodedString = text);
+        } catch {
+        }
+      decodedString !== null ? fields.push({ tag, type: "string", val: decodedString }) : depth < MAX_PROTO_DEPTH && fields.push({ tag, type: "message", val: parseProto(slice, depth + 1) });
+    } else if (wireType === 5) {
+      if (offset + 4 > buf.length) break;
+      offset += 4;
+    } else
+      break;
+  }
+  return fields;
+}
+function findFirstMessage(fields, tag) {
+  for (let field of fields)
+    if (field.tag === tag && field.type === "message" && Array.isArray(field.val))
+      return field.val;
+  return null;
+}
+function findFirstString(fields, tag) {
+  for (let field of fields)
+    if (field.tag === tag && field.type === "string" && typeof field.val == "string") {
+      let trimmed = field.val.trim();
+      if (trimmed) return trimmed;
+    }
+  return null;
+}
+function findFirstVarintNumber(fields, tag) {
+  for (let field of fields)
+    if (field.tag === tag && field.type === "varint") {
+      if (typeof field.val == "number" && Number.isFinite(field.val))
+        return field.val;
+      if (typeof field.val == "bigint" && field.val <= BigInt(Number.MAX_SAFE_INTEGER))
+        return Number(field.val);
+    }
+  return null;
+}
+function extractSubagentRoleFromRawSummary(raw) {
+  if (!raw || raw.length === 0) return null;
+  let root = parseProto(raw);
+  for (let f17 of root)
+    if (!(f17.tag !== 17 || f17.type !== "message" || !Array.isArray(f17.val)))
+      for (let f8 of f17.val) {
+        if (f8.tag !== 8 || f8.type !== "message" || !Array.isArray(f8.val)) continue;
+        let role = findFirstString(f8.val, 2);
+        if (role) return role;
+      }
+  return null;
+}
+function withReadOnlyDb(dbPath, fallback, fn) {
+  if (!dbPath || !fs2.existsSync(dbPath))
+    return fallback;
+  let db = null;
+  try {
+    return db = new DatabaseSync(dbPath, { readOnly: !0, timeout: READ_TIMEOUT_MS }), fn(db);
+  } catch {
+    return fallback;
+  } finally {
+    if (db)
+      try {
+        db.close();
+      } catch {
+      }
+  }
+}
+function getTableColumns(db, tableName) {
+  let rows = db.prepare(`PRAGMA table_info(${tableName})`).all(), cols = /* @__PURE__ */ new Set();
+  for (let row of rows)
+    typeof row.name == "string" && row.name && cols.add(row.name);
+  return cols;
+}
+function parseTimestampMs2(raw) {
+  if (typeof raw == "number")
+    return !Number.isFinite(raw) || raw <= 0 ? 0 : raw < 1e12 ? Math.round(raw * 1e3) : Math.round(raw);
+  if (typeof raw == "string") {
+    let trimmed = raw.trim();
+    if (!trimmed) return 0;
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      let n = Number(trimmed);
+      return !Number.isFinite(n) || n <= 0 ? 0 : n < 1e12 ? Math.round(n * 1e3) : Math.round(n);
+    }
+    let parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  return 0;
+}
+function normalizeWorkspaceUris(candidates, normalizeWorkspacePath) {
+  let out = [], seen = /* @__PURE__ */ new Set();
+  for (let candidate of candidates) {
+    let unwrapped = unwrapFileUri(candidate).trim();
+    if (!unwrapped) continue;
+    let normalized = (normalizeWorkspacePath ? normalizeWorkspacePath(unwrapped) : unwrapped).trim();
+    !normalized || seen.has(normalized) || (seen.add(normalized), out.push(normalized));
+  }
+  return out;
+}
+function parseWorkspaceUrisColumn(raw, normalizeWorkspacePath) {
+  if (typeof raw != "string") return [];
+  let trimmed = raw.trim();
+  if (!trimmed) return [];
+  let candidates = [];
+  try {
+    let parsed = JSON.parse(trimmed);
+    Array.isArray(parsed) ? candidates = parsed.filter((v) => typeof v == "string") : typeof parsed == "string" && (candidates = [parsed]);
+  } catch {
+    candidates = [trimmed];
+  }
+  return normalizeWorkspaceUris(candidates, normalizeWorkspacePath);
+}
+function optionalTrimmedString(val) {
+  return typeof val != "string" ? null : val.trim() || null;
+}
+var SUMMARY_COLUMNS = [
+  "conversation_id",
+  "title",
+  "preview",
+  "step_count",
+  "last_modified_time",
+  "workspace_uris",
+  "project_id",
+  "parent_conversation_id",
+  "nesting_depth",
+  "agent_name",
+  "raw_summary",
+  "status",
+  "not_fully_idle",
+  "killed"
+];
+function readConversationSummaries(antigravityRootDir, normalizeWorkspacePath) {
+  let dbPath = path.join(antigravityRootDir, "conversation_summaries.db");
+  return withReadOnlyDb(dbPath, /* @__PURE__ */ new Map(), (db) => {
+    let existingCols = getTableColumns(db, "conversation_summaries");
+    if (!existingCols.has("conversation_id"))
+      return /* @__PURE__ */ new Map();
+    let selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col)), rows = db.prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`).all(), result = /* @__PURE__ */ new Map();
+    for (let row of rows) {
+      let conversationId = optionalTrimmedString(row.conversation_id);
+      if (!conversationId) continue;
+      let isKilled = Number(row.killed) === 1, isRunning = row.status === "CASCADE_RUN_STATUS_RUNNING" || Number(row.not_fully_idle) === 1, runStatus = isKilled ? "killed" : isRunning ? "running" : "idle", rawSummary = row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
+      result.set(conversationId, {
+        conversationId,
+        title: typeof row.title == "string" ? row.title : "",
+        preview: typeof row.preview == "string" ? row.preview : "",
+        stepCount: typeof row.step_count == "number" && Number.isFinite(row.step_count) ? row.step_count : 0,
+        lastModifiedMs: parseTimestampMs2(row.last_modified_time),
+        workspacePaths: parseWorkspaceUrisColumn(
+          row.workspace_uris,
+          normalizeWorkspacePath
+        ),
+        projectId: typeof row.project_id == "string" ? row.project_id : "",
+        parentConversationId: optionalTrimmedString(row.parent_conversation_id),
+        nestingDepth: typeof row.nesting_depth == "number" && Number.isFinite(row.nesting_depth) ? row.nesting_depth : 0,
+        agentName: optionalTrimmedString(row.agent_name),
+        subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
+        runStatus
+      });
+    }
+    return result;
+  });
+}
+function readConversationGenMetadata(dbPath) {
+  return withReadOnlyDb(dbPath, [], (db) => {
+    let cols = getTableColumns(db, "gen_metadata");
+    if (!cols.has("idx") || !cols.has("data"))
+      return [];
+    let rows = db.prepare("SELECT idx, data FROM gen_metadata ORDER BY idx ASC").all(), steps = [];
+    for (let row of rows) {
+      let parsedIdx = Number(row.idx ?? 0), idx = Number.isFinite(parsedIdx) ? parsedIdx : 0, data = row.data instanceof Uint8Array ? row.data : null, root = data ? parseProto(data) : [], meta = findFirstMessage(root, 1) ?? root, modelSlug = findFirstString(meta, 19), modelLabel = findFirstString(meta, 21), resolvedModel = (modelLabel ? normalizeModelSelectionLabel(modelLabel) : null) ?? modelSlug, usage = findFirstMessage(meta, 4), nonCachedTokens = (usage ? findFirstVarintNumber(usage, 2) : null) ?? 0, cachedTokens = (usage ? findFirstVarintNumber(usage, 5) : null) ?? 0, outputTokens = (usage ? findFirstVarintNumber(usage, 3) : null) ?? 0, thinkingTokens = usage ? findFirstVarintNumber(usage, 9) : null, responseTokens = usage ? findFirstVarintNumber(usage, 10) : null, tag9 = findFirstMessage(meta, 9), ctxInfo = tag9 ? findFirstMessage(tag9, 10) : null, liveContextTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 1) : null, contextLimitTokens = ctxInfo ? findFirstVarintNumber(ctxInfo, 4) : null, durationMsg = findFirstMessage(meta, 12), durationSecs = (durationMsg ? findFirstVarintNumber(durationMsg, 1) : null) ?? 0, durationNanos = (durationMsg ? findFirstVarintNumber(durationMsg, 2) : null) ?? 0, modelDurationMs = Math.max(
+        0,
+        Math.round(durationSecs * 1e3 + durationNanos / 1e6)
+      );
+      steps.push({
+        idx,
+        modelSlug,
+        modelLabel,
+        resolvedModel,
+        nonCachedTokens,
+        cachedTokens,
+        outputTokens,
+        thinkingTokens,
+        responseTokens,
+        liveContextTokens,
+        contextLimitTokens,
+        modelDurationMs
+      });
+    }
+    return steps;
+  });
+}
+function readTrajectoryMetadataBlob(dbPath) {
+  return withReadOnlyDb(dbPath, null, (db) => {
+    if (!getTableColumns(db, "trajectory_metadata_blob").has("data"))
+      return null;
+    let row = db.prepare("SELECT data FROM trajectory_metadata_blob LIMIT 1").get();
+    if (!row || !(row.data instanceof Uint8Array) || row.data.length === 0)
+      return null;
+    let root = parseProto(row.data), rawUris = [];
+    for (let f1 of root)
+      if (!(f1.tag !== 1 || f1.type !== "message" || !Array.isArray(f1.val)))
+        for (let inner of f1.val)
+          inner.tag === 1 && inner.type === "string" && typeof inner.val == "string" && rawUris.push(inner.val);
+    if (rawUris.length === 0) {
+      for (let f7 of root)
+        if (f7.tag === 7) {
+          if (f7.type === "string" && typeof f7.val == "string")
+            rawUris.push(f7.val);
+          else if (f7.type === "message" && Array.isArray(f7.val))
+            for (let inner of f7.val)
+              inner.type === "string" && typeof inner.val == "string" && rawUris.push(inner.val);
+        }
+    }
+    let tag2 = findFirstMessage(root, 2), startedSecs = tag2 ? findFirstVarintNumber(tag2, 1) : null, startedAtMs = startedSecs !== null && startedSecs > 0 ? Math.round(startedSecs * 1e3) : null;
+    return {
+      workspacePaths: normalizeWorkspaceUris(rawUris),
+      startedAtMs
+    };
+  });
+}
+function parseAutoCompactOverride(rawVal, modelWindowSize = DEFAULT_AUTO_COMPACT_WINDOW) {
+  if (!rawVal) return null;
+  let trimmed = rawVal.trim();
+  if (!trimmed) return null;
+  let pctMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*%$/);
+  if (pctMatch) {
+    let pct = Number(pctMatch[1]);
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) return null;
+    let computed = Math.round(pct / 100 * modelWindowSize);
+    return computed > 0 ? computed : null;
+  }
+  let unitMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*([kKmM])$/);
+  if (unitMatch) {
+    let num = Number(unitMatch[1]);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    let mult = unitMatch[2].toLowerCase() === "k" ? 1e3 : 1e6, computed = Math.round(num * mult);
+    return computed > 0 ? computed : null;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    let num = Math.round(Number(trimmed));
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  return null;
+}
+function resolveStepContextLimit(model, dbLimit, surface, overrideEnv) {
+  if (typeof dbLimit == "number" && Number.isFinite(dbLimit) && dbLimit > 0)
+    return Math.round(dbLimit);
+  if (surface === "cli") {
+    let rawOverride = overrideEnv !== void 0 ? overrideEnv : process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE, parsedOverride = parseAutoCompactOverride(rawOverride);
+    if (parsedOverride !== null && parsedOverride > 0)
+      return parsedOverride;
+  }
+  return /gemini[- ]?4/i.test(model) ? 512e3 : 256e3;
+}
+function getCompanionDbSignature(dbPath) {
+  let dbStat = null;
+  try {
+    dbStat = fs2.statSync(dbPath);
+  } catch {
+    return {
+      dbPath,
+      exists: !1,
+      dbMtimeMs: 0,
+      walSize: 0,
+      walMtimeMs: 0
+    };
+  }
+  let walSize = 0, walMtimeMs = 0;
+  try {
+    let walStat = fs2.statSync(`${dbPath}-wal`);
+    walSize = walStat.size, walMtimeMs = walStat.mtimeMs;
+  } catch {
+  }
+  return {
+    dbPath,
+    exists: !0,
+    dbMtimeMs: dbStat.mtimeMs,
+    walSize,
+    walMtimeMs
+  };
+}
+
 // src/server/skillEfficiency.ts
-import fs2 from "node:fs";
+import fs3 from "node:fs";
 import os from "node:os";
-import path from "node:path";
+import path2 from "node:path";
 var PLUGIN_REGISTRY_TTL_MS = 3e4, pluginRegistryCache = /* @__PURE__ */ new Map();
 var GENERIC_CLI_NAMES = /* @__PURE__ */ new Set([
   "run",
@@ -4066,7 +4404,7 @@ var GENERIC_CLI_NAMES = /* @__PURE__ */ new Set([
 ]);
 function readTextSafe(filePath) {
   try {
-    return !fs2.existsSync(filePath) || !fs2.statSync(filePath).isFile() ? null : fs2.readFileSync(filePath, "utf8");
+    return !fs3.existsSync(filePath) || !fs3.statSync(filePath).isFile() ? null : fs3.readFileSync(filePath, "utf8");
   } catch {
     return null;
   }
@@ -4079,8 +4417,8 @@ function extractYamlSkillName(text) {
 }
 function collectPluginCliBinaries(dirPath, idLower, entryLower, out) {
   try {
-    if (!fs2.existsSync(dirPath)) return;
-    let entries = fs2.readdirSync(dirPath, { withFileTypes: !0 });
+    if (!fs3.existsSync(dirPath)) return;
+    let entries = fs3.readdirSync(dirPath, { withFileTypes: !0 });
     for (let ent of entries) {
       if (!ent.isFile() && !ent.isSymbolicLink()) continue;
       let stripped = ent.name.replace(/\.(?:exe|cmd|bat)$/i, "");
@@ -4106,26 +4444,26 @@ function textMentionsAnyToken(body, tokens) {
 }
 function discoverInstalledPlugins(pluginsDirs) {
   let dirs = Array.isArray(pluginsDirs) ? pluginsDirs : typeof pluginsDirs == "string" ? [pluginsDirs] : [
-    path.join(os.homedir(), ".gemini", "config", "plugins"),
-    path.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
-  ], cacheKey = dirs.join(path.delimiter), now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
+    path2.join(os.homedir(), ".gemini", "config", "plugins"),
+    path2.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
+  ], cacheKey = dirs.join(path2.delimiter), now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
   if (cached && cached.expiresAt > now)
     return cached.registry;
   let byId = /* @__PURE__ */ new Map(), cliToPlugin = /* @__PURE__ */ new Map(), mcpToPlugin = /* @__PURE__ */ new Map();
   for (let pluginsDir of dirs)
     try {
-      if (fs2.existsSync(pluginsDir)) {
-        let entries = fs2.readdirSync(pluginsDir, { withFileTypes: !0 });
+      if (fs3.existsSync(pluginsDir)) {
+        let entries = fs3.readdirSync(pluginsDir, { withFileTypes: !0 });
         for (let entry of entries) {
           if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-          let pluginPath = path.join(pluginsDir, entry.name), stat = null;
+          let pluginPath = path2.join(pluginsDir, entry.name), stat = null;
           try {
-            stat = fs2.statSync(pluginPath);
+            stat = fs3.statSync(pluginPath);
           } catch {
             stat = null;
           }
           if (!stat || !stat.isDirectory()) continue;
-          let id = entry.name, displayName = entry.name, manifestText = readTextSafe(path.join(pluginPath, "plugin.json"));
+          let id = entry.name, displayName = entry.name, manifestText = readTextSafe(path2.join(pluginPath, "plugin.json"));
           if (manifestText)
             try {
               let parsed = JSON.parse(manifestText);
@@ -4133,7 +4471,7 @@ function discoverInstalledPlugins(pluginsDirs) {
             } catch {
             }
           if (byId.has(id)) continue;
-          let mcpSet = /* @__PURE__ */ new Set(), mcpText = readTextSafe(path.join(pluginPath, "mcp_config.json"));
+          let mcpSet = /* @__PURE__ */ new Set(), mcpText = readTextSafe(path2.join(pluginPath, "mcp_config.json"));
           if (mcpText)
             try {
               let parsedMcp = JSON.parse(mcpText);
@@ -4145,20 +4483,20 @@ function discoverInstalledPlugins(pluginsDirs) {
             } catch {
             }
           let cliSet = /* @__PURE__ */ new Set(), idLower = id.toLowerCase(), entryLower = entry.name.toLowerCase();
-          collectPluginCliBinaries(path.join(pluginPath, "bin"), idLower, entryLower, cliSet);
-          let skillsDir = path.join(pluginPath, "skills"), rawSkills = [];
+          collectPluginCliBinaries(path2.join(pluginPath, "bin"), idLower, entryLower, cliSet);
+          let skillsDir = path2.join(pluginPath, "skills"), rawSkills = [];
           try {
-            if (fs2.existsSync(skillsDir))
-              for (let skillEnt of fs2.readdirSync(skillsDir, { withFileTypes: !0 })) {
+            if (fs3.existsSync(skillsDir))
+              for (let skillEnt of fs3.readdirSync(skillsDir, { withFileTypes: !0 })) {
                 if (!skillEnt.isDirectory() && !skillEnt.isSymbolicLink()) continue;
-                let skillFolder = path.join(skillsDir, skillEnt.name);
+                let skillFolder = path2.join(skillsDir, skillEnt.name);
                 collectPluginCliBinaries(
-                  path.join(skillFolder, "scripts"),
+                  path2.join(skillFolder, "scripts"),
                   idLower,
                   entryLower,
                   cliSet
                 );
-                let skillMd = readTextSafe(path.join(skillFolder, "SKILL.md")) ?? "", yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
+                let skillMd = readTextSafe(path2.join(skillFolder, "SKILL.md")) ?? "", yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
                 rawSkills.push({
                   dirName: skillEnt.name,
                   name: yamlName || skillEnt.name,
@@ -4360,6 +4698,9 @@ function mergeIntervalsMs(intervals) {
 function fmtShortTok(n) {
   return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
 }
+function fmtCeilingTok(n) {
+  return n >= 1e6 && n % 1e6 === 0 ? `${n / 1e6}M` : n >= 1e3 ? n % 1e3 === 0 ? `${n / 1e3}k` : `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
+}
 function fmtShortDur(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "0s";
   if (ms < 1e3) return `${Math.round(ms)}ms`;
@@ -4557,7 +4898,7 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
     let guidingHit = (c.parentConversationId ? spawnInheritedGuide.get(c.conversationId) : null) ?? null, convHadPlacedIntervals = !1;
     for (let i = 0; i < c.plannerSteps.length; i++) {
       let step = c.plannerSteps[i], prevStep = i > 0 ? c.plannerSteps[i - 1] : null;
-      step.isCacheMiss && step.cacheMissCause === "Context compaction or prefix reset" && (guidingHit = null);
+      step.isCompaction === !0 && (guidingHit = null);
       let stepTools = toolsByStep.get(step.stepIndex) ?? [], prevTools = prevStep ? toolsByStep.get(prevStep.stepIndex) ?? [] : [], stepIntervals = [], stepUnplacedMs = 0;
       if (step.createdAtMs > 0 && step.modelDurationMs > 0) {
         let mEnd = step.completedAtMs && step.completedAtMs >= step.createdAtMs ? step.completedAtMs : step.createdAtMs + step.modelDurationMs;
@@ -4793,32 +5134,60 @@ function buildConversationLiveDiagnostics(c, hitMap, unusedSet, skillReadCounts)
       citation: `Step ${stat.firstStep}`
     });
   if (c.hasTokenTelemetry) {
-    let first200k = plannerSteps.find(
-      (s) => s.totalContextTokens >= 2e5 && s.totalContextTokens < 256e3
-    ), first256k = plannerSteps.find((s) => s.totalContextTokens >= 256e3);
-    first256k && findings.push({
-      id: `cliff-256k-${first256k.stepIndex}`,
-      severity: "critical",
-      category: "compaction_cliff",
-      title: `Exceeded 256k soft compaction ceiling at Step ${first256k.stepIndex}`,
-      detail: `Context reached ${fmtShortTok(first256k.totalContextTokens)} tokens (${first256k.attributedSummary || "context growth"}), risking forced compaction and cache resets.`,
-      stepIndex: first256k.stepIndex,
-      turnIndex: first256k.turnIndex,
-      impactTokens: first256k.totalContextTokens,
-      impactMs: first256k.modelDurationMs,
-      citation: `Planner Step ${first256k.stepIndex}`
-    }), first200k && (!first256k || first200k.stepIndex !== first256k.stepIndex) && findings.push({
-      id: `cliff-200k-${first200k.stepIndex}`,
-      severity: "warning",
-      category: "compaction_cliff",
-      title: `Crossed 200k context cliff at Step ${first200k.stepIndex}`,
-      detail: `Context crossed 200k (${fmtShortTok(first200k.totalContextTokens)} tokens \u2014 ${first200k.attributedSummary || "context growth"}). Pipe noisy outputs or delegate broad reads to subagents.`,
-      stepIndex: first200k.stepIndex,
-      turnIndex: first200k.turnIndex,
-      impactTokens: first200k.totalContextTokens,
-      impactMs: first200k.modelDurationMs,
-      citation: `Planner Step ${first200k.stepIndex}`
+    let getEffectiveCtx = (s) => s.liveContextTokens !== null && s.liveContextTokens !== void 0 && s.liveContextTokens > 0 ? s.liveContextTokens : s.totalContextTokens, getCeiling = (s) => s.contextLimitTokens && s.contextLimitTokens > 0 ? s.contextLimitTokens : resolveStepContextLimit(s.model, null, "antigravity"), criticalCompaction = plannerSteps.find((s) => s.isCompaction === !0), criticalZone = plannerSteps.find((s) => {
+      let limit = getCeiling(s);
+      return limit > 0 && getEffectiveCtx(s) / limit >= 0.95;
+    }), warningZone = plannerSteps.find((s) => {
+      let limit = getCeiling(s), ratio = limit > 0 ? getEffectiveCtx(s) / limit : 0;
+      return ratio >= 0.8 && ratio < 0.95;
     });
+    if (criticalCompaction) {
+      let limit = getCeiling(criticalCompaction), reclaimed = criticalCompaction.compactedTokens ?? 0, peakNote = criticalZone ? ` (context peaked at ${fmtShortTok(getEffectiveCtx(criticalZone))} / ${Math.round(
+        getEffectiveCtx(criticalZone) / getCeiling(criticalZone) * 100
+      )}%)` : "";
+      findings.push({
+        id: `cliff-compact-${criticalCompaction.stepIndex}`,
+        severity: "critical",
+        category: "compaction_cliff",
+        title: `Context compacted (-${fmtShortTok(reclaimed)}) against ${fmtCeilingTok(limit)} ceiling at Step ${criticalCompaction.stepIndex}`,
+        detail: `Compaction reclaimed -${fmtShortTok(reclaimed)} tokens on ${fmtCeilingTok(limit)} ceiling${peakNote} \u2014 risking cache resets and lost detail.`,
+        stepIndex: criticalCompaction.stepIndex,
+        turnIndex: criticalCompaction.turnIndex,
+        impactTokens: reclaimed > 0 ? reclaimed : getEffectiveCtx(criticalCompaction),
+        impactMs: criticalCompaction.modelDurationMs,
+        citation: `Planner Step ${criticalCompaction.stepIndex}`
+      });
+    } else if (criticalZone) {
+      let eff = getEffectiveCtx(criticalZone), limit = getCeiling(criticalZone), pct = Math.round(eff / limit * 100);
+      findings.push({
+        id: `cliff-95-${criticalZone.stepIndex}`,
+        severity: "critical",
+        category: "compaction_cliff",
+        title: `Reached ${pct}% of ${fmtCeilingTok(limit)} context ceiling at Step ${criticalZone.stepIndex}`,
+        detail: `Context reached ${fmtShortTok(eff)} / ${fmtCeilingTok(limit)} tokens (${pct}% \u2014 ${criticalZone.attributedSummary || "context growth"}), risking forced compaction and cache resets.`,
+        stepIndex: criticalZone.stepIndex,
+        turnIndex: criticalZone.turnIndex,
+        impactTokens: eff,
+        impactMs: criticalZone.modelDurationMs,
+        citation: `Planner Step ${criticalZone.stepIndex}`
+      });
+    }
+    let criticalStepIdx = (criticalCompaction ?? criticalZone)?.stepIndex;
+    if (warningZone && warningZone.stepIndex !== criticalStepIdx) {
+      let eff = getEffectiveCtx(warningZone), limit = getCeiling(warningZone), pct = Math.round(eff / limit * 100);
+      findings.push({
+        id: `cliff-80-${warningZone.stepIndex}`,
+        severity: "warning",
+        category: "compaction_cliff",
+        title: `Crossed 80% context warning (${pct}% of ${fmtCeilingTok(limit)}) at Step ${warningZone.stepIndex}`,
+        detail: `Context reached ${fmtShortTok(eff)} / ${fmtCeilingTok(limit)} tokens (${pct}% \u2014 ${warningZone.attributedSummary || "context growth"}). Pipe noisy outputs or delegate broad reads to subagents.`,
+        stepIndex: warningZone.stepIndex,
+        turnIndex: warningZone.turnIndex,
+        impactTokens: eff,
+        impactMs: warningZone.modelDurationMs,
+        citation: `Planner Step ${warningZone.stepIndex}`
+      });
+    }
   }
   let coveredThrashCalls = /* @__PURE__ */ new Set(), runStart = 0;
   for (; runStart < toolCalls.length; ) {
@@ -4939,14 +5308,19 @@ function buildConversationLiveDiagnostics(c, hitMap, unusedSet, skillReadCounts)
       ms: tc.durationMs
     });
   for (let ps of plannerSteps)
-    ps.modelDurationMs >= 3e3 && slowestCandidates.push({
-      id: `slow-ps-${ps.stepIndex}`,
-      title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
-      detail: `Model thinking/generation took ${fmtShortDur(ps.modelDurationMs)} (${fmtShortTok(ps.outputTokens)} output tokens).`,
-      stepIndex: ps.stepIndex,
-      turnIndex: ps.turnIndex,
-      ms: ps.modelDurationMs
-    });
+    if (ps.modelDurationMs >= 3e3) {
+      let outputNote = ps.thinkingTokens !== null && ps.thinkingTokens !== void 0 ? `(${fmtShortTok(ps.thinkingTokens)} thinking \xB7 ${fmtShortTok(
+        ps.responseTokens ?? Math.max(0, ps.outputTokens - ps.thinkingTokens)
+      )} reply)` : `(${fmtShortTok(ps.outputTokens)} output tokens)`;
+      slowestCandidates.push({
+        id: `slow-ps-${ps.stepIndex}`,
+        title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
+        detail: `Model thinking/generation took ${fmtShortDur(ps.modelDurationMs)} ${outputNote}.`,
+        stepIndex: ps.stepIndex,
+        turnIndex: ps.turnIndex,
+        ms: ps.modelDurationMs
+      });
+    }
   slowestCandidates.sort((a, b) => b.ms - a.ms).slice(0, 5).forEach((item) => {
     findings.push({
       id: item.id,
@@ -5139,7 +5513,90 @@ function mergeIntervalsWallMs(intervals) {
   return total += curEnd - curStart, total;
 }
 function formatShortTokens(n) {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+  return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(Math.round(n));
+}
+function tokensWithinTolerance(a, b) {
+  if (a === b) return !0;
+  let diff = Math.abs(a - b);
+  if (diff <= 64) return !0;
+  let denom = Math.max(a, b);
+  return denom > 0 && diff / denom <= 0.05;
+}
+function alignGenMetadataToSteps(steps, genMetadata) {
+  let aligned = /* @__PURE__ */ new Map();
+  if (steps.length === 0 || genMetadata.length === 0) return aligned;
+  let sortedGen = [...genMetadata].sort((a, b) => a.idx - b.idx), nextUnmatched = 0, drift = 0;
+  for (let i = 0; i < steps.length; i++) {
+    let step = steps[i], stepContext = step.inputTokens + step.cacheReadTokens, expectedJ = i + drift, candidateIndices = [], seen = /* @__PURE__ */ new Set(), addCandidate = (j) => {
+      j >= nextUnmatched && j < sortedGen.length && Math.abs(j - expectedJ) <= 2 && !seen.has(j) && (seen.add(j), candidateIndices.push(j));
+    };
+    addCandidate(expectedJ);
+    for (let offset = 0; offset <= 2; offset++)
+      addCandidate(nextUnmatched + offset);
+    for (let offset of [-1, 1, -2, 2])
+      addCandidate(expectedJ + offset);
+    for (let j of candidateIndices) {
+      let g = sortedGen[j], genContext = g.nonCachedTokens + g.cachedTokens;
+      if (tokensWithinTolerance(stepContext, genContext) && tokensWithinTolerance(step.outputTokens, g.outputTokens)) {
+        aligned.set(i, g), nextUnmatched = j + 1, drift = j - i;
+        break;
+      }
+    }
+  }
+  return aligned;
+}
+function detectTrueCompactions(effectiveContexts) {
+  return effectiveContexts.map((curr, i) => {
+    if (i === 0) return { isCompaction: !1, compactedTokens: 0 };
+    let prev = effectiveContexts[i - 1];
+    if (curr <= 0 || prev <= 0 || curr >= prev - 1e4)
+      return { isCompaction: !1, compactedTokens: 0 };
+    let reboundThreshold = prev * 0.85, next1 = i + 1 < effectiveContexts.length ? effectiveContexts[i + 1] : null, next2 = i + 2 < effectiveContexts.length ? effectiveContexts[i + 2] : null;
+    return next1 !== null && next1 >= reboundThreshold || next2 !== null && next2 >= reboundThreshold ? { isCompaction: !1, compactedTokens: 0 } : { isCompaction: !0, compactedTokens: prev - curr };
+  });
+}
+function getEffectiveStepContext(step) {
+  return step.liveContextTokens !== null && step.liveContextTokens !== void 0 && step.liveContextTokens > 0 ? step.liveContextTokens : step.totalContextTokens;
+}
+function classifyCacheMiss(step, prev, isCompaction, compactedTokens) {
+  let prevContext = prev ? prev.totalContextTokens : 0;
+  if (!prev || prevContext <= 1e3 || step.cacheReadTokens >= prevContext * 0.8)
+    return { isCacheMiss: !1, cacheMissCause: null };
+  let gapMs = step.createdAtMs > 0 && prev.createdAtMs > 0 ? step.createdAtMs - prev.createdAtMs : 0;
+  return step.turnIndex > prev.turnIndex && gapMs >= 240 * 1e3 ? { isCacheMiss: !0, cacheMissCause: "Idle gap expired prompt cache TTL" } : step.model && prev.model && step.model !== prev.model ? {
+    isCacheMiss: !0,
+    cacheMissCause: `Model changed (${prev.model} \u2192 ${step.model})`
+  } : isCompaction ? {
+    isCacheMiss: !0,
+    cacheMissCause: `Context compaction (-${formatShortTokens(compactedTokens)})`
+  } : { isCacheMiss: !0, cacheMissCause: "Prefix change or cache eviction" };
+}
+function summarizeStepMetrics(steps, surface, fallbackModel, autoCompactOverride) {
+  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, peakContextTokens = 0, peakLiveContextTokens = 0, peakFillRatio = 0, thinkingSum = 0, responseSum = 0, hasThinking = !1;
+  for (let s of steps) {
+    inputTokens += s.inputTokens, cacheReadTokens += s.cacheReadTokens, outputTokens += s.outputTokens, s.totalContextTokens > peakContextTokens && (peakContextTokens = s.totalContextTokens);
+    let live = s.liveContextTokens ?? 0;
+    live > peakLiveContextTokens && (peakLiveContextTokens = live);
+    let effective = getEffectiveStepContext(s), limit = s.contextLimitTokens && s.contextLimitTokens > 0 ? s.contextLimitTokens : resolveStepContextLimit(s.model, null, surface, autoCompactOverride);
+    if (limit > 0) {
+      let ratio = effective / limit;
+      ratio > peakFillRatio && (peakFillRatio = ratio);
+    }
+    s.thinkingTokens !== null && s.thinkingTokens !== void 0 && (hasThinking = !0, thinkingSum += s.thinkingTokens, responseSum += s.responseTokens ?? Math.max(0, s.outputTokens - s.thinkingTokens));
+  }
+  let latestStep = steps.length > 0 ? steps[steps.length - 1] : null, contextLimitTokens = latestStep ? latestStep.contextLimitTokens && latestStep.contextLimitTokens > 0 ? latestStep.contextLimitTokens : resolveStepContextLimit(latestStep.model, null, surface, autoCompactOverride) : resolveStepContextLimit(fallbackModel, null, surface, autoCompactOverride);
+  return {
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    peakContextTokens,
+    peakLiveContextTokens,
+    peakFillRatio,
+    contextLimitTokens,
+    thinkingTokens: hasThinking ? thinkingSum : null,
+    responseTokens: hasThinking ? responseSum : null,
+    compactionCount: countCompactionEvents(steps)
+  };
 }
 function formatDurationShort(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "0s";
@@ -5172,10 +5629,10 @@ function analyzeConversation(parsed, hookEvents, meta) {
   })).filter((h) => {
     let lower = h.cleanModel.toLowerCase();
     return !!(lower && lower !== "auto" && lower !== "unknown");
-  }), resolvedPlannerSteps = parsed.plannerSteps.map((step) => {
-    let trimmed = typeof step.model == "string" ? step.model.trim() : "";
-    if (step.modelSource === "transcript" || step.modelSource === void 0 && trimmed.length > 0 && trimmed !== "unknown")
-      return { ...step, model: trimmed };
+  }), alignedGen = meta.genMetadata && meta.genMetadata.length > 0 ? alignGenMetadataToSteps(parsed.plannerSteps, meta.genMetadata) : /* @__PURE__ */ new Map(), resolvedPlannerSteps = parsed.plannerSteps.map((step, i) => {
+    let trimmed = typeof step.model == "string" ? step.model.trim() : "", isExactTranscriptModel = step.modelSource === "transcript" && trimmed.length > 0 && trimmed !== "unknown" || step.modelSource === void 0 && trimmed.length > 0 && trimmed !== "unknown", genStep = alignedGen.get(i);
+    if (isExactTranscriptModel)
+      return { ...step, model: trimmed, genStep };
     let hookMatchModel = null, bestStepTs = Number.NEGATIVE_INFINITY;
     for (let hm of usableHookModels)
       hm.stepIdx === step.stepIndex && hm.tsMs >= bestStepTs && (bestStepTs = hm.tsMs, hookMatchModel = hm.cleanModel);
@@ -5185,16 +5642,23 @@ function analyzeConversation(parsed, hookEvents, meta) {
         hm.tsMs > 0 && hm.tsMs <= step.createdAtMs + 5e3 && hm.tsMs >= bestTimeTs && (bestTimeTs = hm.tsMs, hookMatchModel = hm.cleanModel);
     }
     let resolvedModel = hookMatchModel ?? (step.modelSource === "settings_change" && trimmed && trimmed !== "unknown" ? trimmed : "unknown");
-    return { ...step, model: resolvedModel };
-  }), plannerStepsAnalyzed = [];
+    return (!resolvedModel || resolvedModel === "unknown") && genStep?.resolvedModel && (resolvedModel = genStep.resolvedModel), { ...step, model: resolvedModel, genStep };
+  }), effectiveContexts = resolvedPlannerSteps.map((step) => {
+    let live = step.genStep?.liveContextTokens;
+    return live != null && live > 0 ? live : step.totalContextTokens;
+  }), compactions = detectTrueCompactions(effectiveContexts), plannerStepsAnalyzed = [];
   for (let i = 0; i < resolvedPlannerSteps.length; i++) {
-    let step = resolvedPlannerSteps[i], prev = i > 0 ? resolvedPlannerSteps[i - 1] : null, prevContext = prev ? prev.totalContextTokens : 0, isCacheMiss = !1, cacheMissCause = null;
-    if (prev && prevContext > 1e3 && step.cacheReadTokens < prevContext * 0.8) {
-      isCacheMiss = !0;
-      let gapMs = step.createdAtMs > 0 && prev.createdAtMs > 0 ? step.createdAtMs - prev.createdAtMs : 0;
-      step.turnIndex > prev.turnIndex && gapMs >= 240 * 1e3 ? cacheMissCause = "Idle gap expired prompt cache TTL" : step.model && prev.model && step.model !== prev.model ? cacheMissCause = `Model changed (${prev.model} \u2192 ${step.model})` : cacheMissCause = "Context compaction or prefix reset";
-    }
-    let hitDenom = step.inputTokens + step.cacheReadTokens;
+    let step = resolvedPlannerSteps[i], prev = i > 0 ? resolvedPlannerSteps[i - 1] : null, { isCompaction, compactedTokens } = compactions[i], { isCacheMiss, cacheMissCause } = classifyCacheMiss(
+      step,
+      prev,
+      isCompaction,
+      compactedTokens
+    ), gen = step.genStep, liveContextTokens = gen?.liveContextTokens ?? null, contextLimitTokens = resolveStepContextLimit(
+      step.model,
+      gen?.contextLimitTokens ?? null,
+      meta.surface,
+      meta.autoCompactOverride
+    ), thinkingTokens = gen?.thinkingTokens ?? null, responseTokens = gen !== void 0 ? gen.responseTokens ?? (gen.thinkingTokens !== null ? Math.max(0, step.outputTokens - gen.thinkingTokens) : null) : null, hitDenom = step.inputTokens + step.cacheReadTokens;
     plannerStepsAnalyzed.push({
       stepIndex: step.stepIndex,
       turnIndex: step.turnIndex,
@@ -5214,6 +5678,12 @@ function analyzeConversation(parsed, hookEvents, meta) {
       toolCallCount: step.toolCallCount,
       status: step.status,
       attributedSummary: i === 0 ? "System prompt & initial request" : "",
+      liveContextTokens,
+      contextLimitTokens,
+      thinkingTokens,
+      responseTokens,
+      isCompaction,
+      compactedTokens,
       attributionNote: ""
     });
   }
@@ -5315,7 +5785,7 @@ function analyzeConversation(parsed, hookEvents, meta) {
       ...tTools.map((tc) => tc.completedAtMs ?? tc.startedAtMs ?? 0).filter((ms) => ms > 0)
     ].filter((ms) => ms > 0), endedAtMs2 = endCandidates.length > 0 ? Math.max(...endCandidates) : startedAtMs2, userIdleBeforeMs = tIdx > 0 && prevTurnEndMs > 0 && startedAtMs2 > prevTurnEndMs ? startedAtMs2 - prevTurnEndMs : 0;
     prevTurnEndMs = endedAtMs2;
-    let inputTokens2 = tSteps.reduce((sum, s) => sum + s.inputTokens, 0), cacheReadTokens2 = tSteps.reduce((sum, s) => sum + s.cacheReadTokens, 0), outputTokens2 = tSteps.reduce((sum, s) => sum + s.outputTokens, 0), denom = inputTokens2 + cacheReadTokens2;
+    let inputTokens = tSteps.reduce((sum, s) => sum + s.inputTokens, 0), cacheReadTokens = tSteps.reduce((sum, s) => sum + s.cacheReadTokens, 0), outputTokens = tSteps.reduce((sum, s) => sum + s.outputTokens, 0), denom = inputTokens + cacheReadTokens;
     turnRecords.push({
       turnIndex: t.turnIndex,
       promptPreview: t.promptPreview,
@@ -5326,10 +5796,10 @@ function analyzeConversation(parsed, hookEvents, meta) {
       modelMs: modelMs2,
       toolWallMs: toolWallMs2,
       userIdleBeforeMs,
-      inputTokens: inputTokens2,
-      cacheReadTokens: cacheReadTokens2,
-      outputTokens: outputTokens2,
-      cacheHitRatio: denom > 0 ? cacheReadTokens2 / denom : 0
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      cacheHitRatio: denom > 0 ? cacheReadTokens / denom : 0
     });
   }
   let filesMap = /* @__PURE__ */ new Map();
@@ -5351,9 +5821,11 @@ function analyzeConversation(parsed, hookEvents, meta) {
   }
   let filesTouched = Array.from(filesMap.values()).sort(
     (a, b) => b.compoundedCacheTokens + b.directTokens - (a.compoundedCacheTokens + a.directTokens)
-  ), inputTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.inputTokens, 0), cacheReadTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.cacheReadTokens, 0), outputTokens = plannerStepsAnalyzed.reduce((s, p) => s + p.outputTokens, 0), peakContextTokens = plannerStepsAnalyzed.reduce(
-    (max, p) => Math.max(max, p.totalContextTokens),
-    0
+  ), lastFallbackModel = parsed.models.length > 0 ? parsed.models[parsed.models.length - 1] : "", stepMetrics = summarizeStepMetrics(
+    plannerStepsAnalyzed,
+    meta.surface,
+    lastFallbackModel,
+    meta.autoCompactOverride
   ), modelMs = turnRecords.reduce((s, t) => s + t.modelMs, 0), toolWallMs = turnRecords.reduce((s, t) => s + t.toolWallMs, 0), toolSumMs = analyzedTools.filter((tc) => !isIdleWaitTool(tc.toolName)).reduce((s, tc) => s + tc.durationMs, 0), userIdleMs = turnRecords.reduce((s, t) => s + t.userIdleBeforeMs, 0) + extraApprovalIdleMs, startedAtMs = turnRecords.length > 0 && turnRecords[0].startedAtMs > 0 ? turnRecords[0].startedAtMs : parsed.startedAtMs, endedAtMs = turnRecords.length > 0 ? Math.max(parsed.endedAtMs, ...turnRecords.map((t) => t.endedAtMs)) : parsed.endedAtMs, rawActiveMs = modelMs + toolWallMs, wallClockMs = endedAtMs > startedAtMs ? endedAtMs - startedAtMs : rawActiveMs, activeMs = wallClockMs > 0 ? Math.min(rawActiveMs, wallClockMs) : rawActiveMs, errorCount = analyzedTools.filter((t) => t.isError).length, skillsUsed = Array.from(
     new Set(
       analyzedTools.map((t) => t.skillName).filter((s) => typeof s == "string" && s.length > 0)
@@ -5395,10 +5867,20 @@ function analyzeConversation(parsed, hookEvents, meta) {
     skillsUsed,
     hasLiveHooks: hookEvents.length > 0,
     hasTokenTelemetry: parsed.hasTokenTelemetry ?? parsed.plannerSteps.length > 0,
-    inputTokens,
-    cacheReadTokens,
-    outputTokens,
-    peakContextTokens,
+    inputTokens: stepMetrics.inputTokens,
+    cacheReadTokens: stepMetrics.cacheReadTokens,
+    outputTokens: stepMetrics.outputTokens,
+    peakContextTokens: stepMetrics.peakContextTokens,
+    telemetrySource: meta.telemetrySource ?? "transcript",
+    contextLimitTokens: stepMetrics.contextLimitTokens,
+    peakLiveContextTokens: stepMetrics.peakLiveContextTokens,
+    peakFillRatio: stepMetrics.peakFillRatio,
+    thinkingTokens: stepMetrics.thinkingTokens,
+    responseTokens: stepMetrics.responseTokens,
+    compactionCount: stepMetrics.compactionCount,
+    runStatus: meta.runStatus ?? "idle",
+    dbMtimeMs: meta.dbMtimeMs ?? 0,
+    dbWalSize: meta.dbWalSize ?? 0,
     activeMs,
     modelMs,
     toolWallMs,
@@ -5412,6 +5894,123 @@ function analyzeConversation(parsed, hookEvents, meta) {
     diagnostics,
     filesTouched,
     modelUnavailableErrors: parsed.modelUnavailableErrors ?? [],
+    indexedAtMs: Date.now()
+  };
+}
+function analyzeDbOnlyConversation(input) {
+  let rawSteps = [...input.genMetadata].sort((a, b) => a.idx - b.idx).map((g) => {
+    let model = g.resolvedModel && g.resolvedModel.trim() || g.modelSlug && g.modelSlug.trim() || "unknown", totalContextTokens = g.nonCachedTokens + g.cachedTokens;
+    return {
+      gen: g,
+      stepIndex: g.idx,
+      turnIndex: 0,
+      model,
+      createdAtMs: 0,
+      inputTokens: g.nonCachedTokens,
+      cacheReadTokens: g.cachedTokens,
+      outputTokens: g.outputTokens,
+      totalContextTokens
+    };
+  }), effectiveContexts = rawSteps.map((s) => {
+    let live = s.gen.liveContextTokens;
+    return live != null && live > 0 ? live : s.totalContextTokens;
+  }), compactions = detectTrueCompactions(effectiveContexts), plannerSteps = [];
+  for (let i = 0; i < rawSteps.length; i++) {
+    let s = rawSteps[i], prev = i > 0 ? rawSteps[i - 1] : null, { isCompaction, compactedTokens } = compactions[i], { isCacheMiss, cacheMissCause } = classifyCacheMiss(
+      s,
+      prev,
+      isCompaction,
+      compactedTokens
+    ), hitDenom = s.inputTokens + s.cacheReadTokens, contextLimitTokens = resolveStepContextLimit(
+      s.model,
+      s.gen.contextLimitTokens,
+      input.surface,
+      input.autoCompactOverride
+    ), thinkingTokens = s.gen.thinkingTokens ?? null, responseTokens = s.gen.responseTokens ?? (thinkingTokens !== null ? Math.max(0, s.outputTokens - thinkingTokens) : null), attributedSummary = "Model continuation";
+    i === 0 ? attributedSummary = "System prompt & initial request" : isCacheMiss && (attributedSummary = `${cacheMissCause ?? "Cache miss"} (+${formatShortTokens(s.inputTokens)} uncached)`), plannerSteps.push({
+      stepIndex: s.stepIndex,
+      turnIndex: 0,
+      model: s.model,
+      createdAtMs: 0,
+      completedAtMs: null,
+      modelDurationMs: Math.max(0, s.gen.modelDurationMs ?? 0),
+      inputTokens: s.inputTokens,
+      cacheReadTokens: s.cacheReadTokens,
+      outputTokens: s.outputTokens,
+      totalContextTokens: s.totalContextTokens,
+      cacheHitRatio: hitDenom > 0 ? s.cacheReadTokens / hitDenom : 0,
+      isCacheMiss,
+      cacheMissCause,
+      thinkingChars: 0,
+      contentChars: 0,
+      toolCallCount: 0,
+      status: "DONE",
+      attributedSummary,
+      liveContextTokens: s.gen.liveContextTokens ?? null,
+      contextLimitTokens,
+      thinkingTokens,
+      responseTokens,
+      isCompaction,
+      compactedTokens
+    });
+  }
+  let stepMetrics = summarizeStepMetrics(
+    plannerSteps,
+    input.surface,
+    "",
+    input.autoCompactOverride
+  ), modelMs = plannerSteps.reduce((sum, p) => sum + p.modelDurationMs, 0), activeMs = modelMs, wallClockMs = input.startedAtMs > 0 && input.endedAtMs > input.startedAtMs ? input.endedAtMs - input.startedAtMs : activeMs, models = Array.from(
+    new Set(plannerSteps.map((p) => p.model).filter((m) => m && m !== "unknown"))
+  ), diagnostics = buildDiagnostics(plannerSteps, [], []), title = input.title && input.title.trim() ? input.title.trim() : input.conversationId.slice(0, 8);
+  return {
+    conversationId: input.conversationId,
+    title,
+    titleSource: input.title && input.title.trim() ? "sidebar" : "prompt",
+    firstPromptPreview: null,
+    surface: input.surface,
+    transcriptPath: input.dbPath,
+    projectPath: input.projectPath,
+    projectSource: input.projectSource,
+    parentConversationId: input.parentConversationId,
+    subagentRole: input.subagentRole,
+    subagentType: input.subagentType,
+    swarmRole: null,
+    swarmTitle: null,
+    startedAtMs: input.startedAtMs,
+    endedAtMs: input.endedAtMs,
+    terminationReason: null,
+    models,
+    slashCommands: [],
+    skillsUsed: [],
+    hasLiveHooks: !1,
+    hasTokenTelemetry: plannerSteps.length > 0,
+    inputTokens: stepMetrics.inputTokens,
+    cacheReadTokens: stepMetrics.cacheReadTokens,
+    outputTokens: stepMetrics.outputTokens,
+    peakContextTokens: stepMetrics.peakContextTokens,
+    telemetrySource: "db_only",
+    contextLimitTokens: stepMetrics.contextLimitTokens,
+    peakLiveContextTokens: stepMetrics.peakLiveContextTokens,
+    peakFillRatio: stepMetrics.peakFillRatio,
+    thinkingTokens: stepMetrics.thinkingTokens,
+    responseTokens: stepMetrics.responseTokens,
+    compactionCount: stepMetrics.compactionCount,
+    runStatus: input.runStatus,
+    dbMtimeMs: input.dbMtimeMs,
+    dbWalSize: input.dbWalSize,
+    activeMs,
+    modelMs,
+    toolWallMs: 0,
+    toolSumMs: 0,
+    userIdleMs: 0,
+    wallClockMs,
+    errorCount: 0,
+    turns: [],
+    plannerSteps,
+    toolCalls: [],
+    diagnostics,
+    filesTouched: [],
+    modelUnavailableErrors: [],
     indexedAtMs: Date.now()
   };
 }
@@ -5458,14 +6057,19 @@ function buildDiagnostics(plannerSteps, toolCalls, filesTouched) {
       ms: tc.durationMs
     });
   for (let ps of plannerSteps)
-    ps.modelDurationMs >= 3e3 && slowestCandidates.push({
-      id: `slow-ps-${ps.stepIndex}`,
-      title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
-      detail: `Model thinking/generation took ${formatDurationShort(ps.modelDurationMs)} (${formatShortTokens(ps.outputTokens)} output tokens).`,
-      stepIndex: ps.stepIndex,
-      turnIndex: ps.turnIndex,
-      ms: ps.modelDurationMs
-    });
+    if (ps.modelDurationMs >= 3e3) {
+      let outputNote = ps.thinkingTokens !== null && ps.thinkingTokens !== void 0 ? `(${formatShortTokens(ps.thinkingTokens)} thinking \xB7 ${formatShortTokens(
+        ps.responseTokens ?? Math.max(0, ps.outputTokens - ps.thinkingTokens)
+      )} reply)` : `(${formatShortTokens(ps.outputTokens)} output tokens)`;
+      slowestCandidates.push({
+        id: `slow-ps-${ps.stepIndex}`,
+        title: `Long model step: ${ps.model} (Step ${ps.stepIndex})`,
+        detail: `Model thinking/generation took ${formatDurationShort(ps.modelDurationMs)} ${outputNote}.`,
+        stepIndex: ps.stepIndex,
+        turnIndex: ps.turnIndex,
+        ms: ps.modelDurationMs
+      });
+    }
   slowestCandidates.sort((a, b) => b.ms - a.ms).slice(0, 5).forEach((item) => {
     findings.push({
       id: item.id,
@@ -5621,7 +6225,7 @@ function aggregateSkillToolMetrics(toolCalls, plannerSteps, pricingRules) {
 var PROJECT_NAME_TTL_MS = 3e4, projectNameCache = /* @__PURE__ */ new Map();
 function readTextSafe2(filePath) {
   try {
-    return !fs3.existsSync(filePath) || !fs3.statSync(filePath).isFile() ? null : fs3.readFileSync(filePath, "utf8");
+    return !fs4.existsSync(filePath) || !fs4.statSync(filePath).isFile() ? null : fs4.readFileSync(filePath, "utf8");
   } catch {
     return null;
   }
@@ -5668,21 +6272,21 @@ function extractOriginRepoNameFromConfig(configText) {
   return null;
 }
 function resolveGitOriginRepoName(projectPath) {
-  let dotGit = path2.join(projectPath, ".git");
+  let dotGit = path3.join(projectPath, ".git");
   try {
-    if (!fs3.existsSync(dotGit)) return null;
-    let st = fs3.statSync(dotGit), configCandidates = [];
+    if (!fs4.existsSync(dotGit)) return null;
+    let st = fs4.statSync(dotGit), configCandidates = [];
     if (st.isDirectory())
-      configCandidates.push(path2.join(dotGit, "config"));
+      configCandidates.push(path3.join(dotGit, "config"));
     else if (st.isFile()) {
-      let gitDirMatch = fs3.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/im);
+      let gitDirMatch = fs4.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/im);
       if (gitDirMatch) {
-        let resolvedGitDir = path2.resolve(projectPath, gitDirMatch[1].trim());
-        configCandidates.push(path2.join(resolvedGitDir, "config"));
-        let commonDirText = readTextSafe2(path2.join(resolvedGitDir, "commondir"));
+        let resolvedGitDir = path3.resolve(projectPath, gitDirMatch[1].trim());
+        configCandidates.push(path3.join(resolvedGitDir, "config"));
+        let commonDirText = readTextSafe2(path3.join(resolvedGitDir, "commondir"));
         if (commonDirText && commonDirText.trim()) {
-          let commonDir = path2.resolve(resolvedGitDir, commonDirText.trim());
-          configCandidates.push(path2.join(commonDir, "config"));
+          let commonDir = path3.resolve(resolvedGitDir, commonDirText.trim());
+          configCandidates.push(path3.join(commonDir, "config"));
         }
       }
     }
@@ -5698,7 +6302,7 @@ function resolveGitOriginRepoName(projectPath) {
   return null;
 }
 function resolveProjectDisplayName(projectPath) {
-  let pluginText = readTextSafe2(path2.join(projectPath, "plugin.json"));
+  let pluginText = readTextSafe2(path3.join(projectPath, "plugin.json"));
   if (pluginText)
     try {
       let parsed = JSON.parse(pluginText);
@@ -5708,7 +6312,7 @@ function resolveProjectDisplayName(projectPath) {
         return parsed.name.trim();
     } catch {
     }
-  let pkgText = readTextSafe2(path2.join(projectPath, "package.json"));
+  let pkgText = readTextSafe2(path3.join(projectPath, "package.json"));
   if (pkgText)
     try {
       let parsed = JSON.parse(pkgText);
@@ -5721,17 +6325,17 @@ function resolveProjectDisplayName(projectPath) {
       }
     } catch {
     }
-  let pyText = readTextSafe2(path2.join(projectPath, "pyproject.toml"));
+  let pyText = readTextSafe2(path3.join(projectPath, "pyproject.toml"));
   if (pyText) {
     let pyName = extractTomlSectionName(pyText, ["project", "tool.poetry"]);
     if (pyName) return pyName;
   }
-  let cargoText = readTextSafe2(path2.join(projectPath, "Cargo.toml"));
+  let cargoText = readTextSafe2(path3.join(projectPath, "Cargo.toml"));
   if (cargoText) {
     let cargoName = extractTomlSectionName(cargoText, ["package"]);
     if (cargoName) return cargoName;
   }
-  let goModText = readTextSafe2(path2.join(projectPath, "go.mod"));
+  let goModText = readTextSafe2(path3.join(projectPath, "go.mod"));
   if (goModText) {
     let modMatch = goModText.match(/^\s*module\s+(\S+)/m);
     if (modMatch) {
@@ -5759,6 +6363,28 @@ function projectDisplayName(projectPath) {
 function compareModelUsage(a, b) {
   return b.totalTokens - a.totalTokens || b.steps - a.steps || b.modelDurationMs - a.modelDurationMs || a.model.localeCompare(b.model);
 }
+function finalizeModelUsageBucket(model, b, chatCount, grandSteps, grandTokens, grandModelMs) {
+  let denom = b.inputTokens + b.cacheReadTokens, thinkingShare = b.hasThinkingTelemetry && b.outputTokens > 0 ? Math.max(0, Math.min(1, b.thinkingTokens / b.outputTokens)) : null;
+  return {
+    model,
+    steps: b.steps,
+    stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
+    inputTokens: b.inputTokens,
+    cacheReadTokens: b.cacheReadTokens,
+    outputTokens: b.outputTokens,
+    totalTokens: b.totalTokens,
+    tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
+    cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
+    modelDurationMs: b.modelDurationMs,
+    timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
+    estimatedCostUsd: b.anyPriced ? b.costSum : null,
+    chatCount,
+    thinkingTokens: b.thinkingTokens,
+    responseTokens: b.responseTokens,
+    hasThinkingTelemetry: b.hasThinkingTelemetry,
+    thinkingShare
+  };
+}
 function aggregateModelUsage(steps, pricingRules, fallbackChatCount = 1) {
   if (steps.length === 0) return [];
   let buckets = /* @__PURE__ */ new Map(), grandSteps = 0, grandTokens = 0, grandModelMs = 0;
@@ -5772,30 +6398,25 @@ function aggregateModelUsage(steps, pricingRules, fallbackChatCount = 1) {
       modelDurationMs: 0,
       chatIds: /* @__PURE__ */ new Set(),
       anyPriced: !1,
-      costSum: 0
+      costSum: 0,
+      thinkingTokens: 0,
+      responseTokens: 0,
+      hasThinkingTelemetry: !1
     }, stepTotal = step.inputTokens + step.cacheReadTokens + step.outputTokens;
-    bucket.steps += 1, bucket.inputTokens += step.inputTokens, bucket.cacheReadTokens += step.cacheReadTokens, bucket.outputTokens += step.outputTokens, bucket.totalTokens += stepTotal, bucket.modelDurationMs += step.modelDurationMs, step.conversationId && bucket.chatIds.add(step.conversationId);
+    bucket.steps += 1, bucket.inputTokens += step.inputTokens, bucket.cacheReadTokens += step.cacheReadTokens, bucket.outputTokens += step.outputTokens, bucket.totalTokens += stepTotal, bucket.modelDurationMs += step.modelDurationMs, step.thinkingTokens !== null && step.thinkingTokens !== void 0 && (bucket.hasThinkingTelemetry = !0, bucket.thinkingTokens += step.thinkingTokens, bucket.responseTokens += step.responseTokens ?? Math.max(0, step.outputTokens - step.thinkingTokens)), step.conversationId && bucket.chatIds.add(step.conversationId);
     let est = estimateStepCost(step, model, pricingRules);
     !est.unpriced && est.totalUsd !== null && (bucket.anyPriced = !0, bucket.costSum += est.totalUsd), buckets.set(model, bucket), grandSteps += 1, grandTokens += stepTotal, grandModelMs += step.modelDurationMs;
   }
-  return Array.from(buckets.entries()).map(([model, b]) => {
-    let denom = b.inputTokens + b.cacheReadTokens;
-    return {
+  return Array.from(buckets.entries()).map(
+    ([model, b]) => finalizeModelUsageBucket(
       model,
-      steps: b.steps,
-      stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
-      inputTokens: b.inputTokens,
-      cacheReadTokens: b.cacheReadTokens,
-      outputTokens: b.outputTokens,
-      totalTokens: b.totalTokens,
-      tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
-      cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
-      modelDurationMs: b.modelDurationMs,
-      timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
-      estimatedCostUsd: b.anyPriced ? b.costSum : null,
-      chatCount: b.chatIds.size > 0 ? b.chatIds.size : fallbackChatCount
-    };
-  }).sort(compareModelUsage);
+      b,
+      b.chatIds.size > 0 ? b.chatIds.size : fallbackChatCount,
+      grandSteps,
+      grandTokens,
+      grandModelMs
+    )
+  ).sort(compareModelUsage);
 }
 function mergeModelBreakdowns(lists) {
   let buckets = /* @__PURE__ */ new Map(), grandSteps = 0, grandTokens = 0, grandModelMs = 0;
@@ -5810,28 +6431,23 @@ function mergeModelBreakdowns(lists) {
         modelDurationMs: 0,
         chatCount: 0,
         anyPriced: !1,
-        costSum: 0
+        costSum: 0,
+        thinkingTokens: 0,
+        responseTokens: 0,
+        hasThinkingTelemetry: !1
       };
-      cur.steps += item.steps, cur.inputTokens += item.inputTokens, cur.cacheReadTokens += item.cacheReadTokens, cur.outputTokens += item.outputTokens, cur.totalTokens += item.totalTokens, cur.modelDurationMs += item.modelDurationMs, cur.chatCount += item.chatCount, item.estimatedCostUsd !== null && (cur.anyPriced = !0, cur.costSum += item.estimatedCostUsd), buckets.set(model, cur), grandSteps += item.steps, grandTokens += item.totalTokens, grandModelMs += item.modelDurationMs;
+      cur.steps += item.steps, cur.inputTokens += item.inputTokens, cur.cacheReadTokens += item.cacheReadTokens, cur.outputTokens += item.outputTokens, cur.totalTokens += item.totalTokens, cur.modelDurationMs += item.modelDurationMs, cur.chatCount += item.chatCount, item.estimatedCostUsd !== null && (cur.anyPriced = !0, cur.costSum += item.estimatedCostUsd), (item.hasThinkingTelemetry ?? (item.thinkingTokens !== null && item.thinkingTokens !== void 0)) && (cur.hasThinkingTelemetry = !0, cur.thinkingTokens += item.thinkingTokens ?? 0, cur.responseTokens += item.responseTokens ?? Math.max(0, item.outputTokens - (item.thinkingTokens ?? 0))), buckets.set(model, cur), grandSteps += item.steps, grandTokens += item.totalTokens, grandModelMs += item.modelDurationMs;
     }
-  return Array.from(buckets.entries()).map(([model, b]) => {
-    let denom = b.inputTokens + b.cacheReadTokens;
-    return {
+  return Array.from(buckets.entries()).map(
+    ([model, b]) => finalizeModelUsageBucket(
       model,
-      steps: b.steps,
-      stepShare: grandSteps > 0 ? b.steps / grandSteps : 0,
-      inputTokens: b.inputTokens,
-      cacheReadTokens: b.cacheReadTokens,
-      outputTokens: b.outputTokens,
-      totalTokens: b.totalTokens,
-      tokenShare: grandTokens > 0 ? b.totalTokens / grandTokens : 0,
-      cacheHitRatio: denom > 0 ? b.cacheReadTokens / denom : 0,
-      modelDurationMs: b.modelDurationMs,
-      timeShare: grandModelMs > 0 ? b.modelDurationMs / grandModelMs : 0,
-      estimatedCostUsd: b.anyPriced ? b.costSum : null,
-      chatCount: b.chatCount
-    };
-  }).sort(compareModelUsage);
+      b,
+      b.chatCount,
+      grandSteps,
+      grandTokens,
+      grandModelMs
+    )
+  ).sort(compareModelUsage);
 }
 function extractModelSwitches(plannerSteps, turns, toolCalls) {
   if (plannerSteps.length < 2) return [];
@@ -5879,6 +6495,12 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
     let hit = resolveToolPluginOrSkill(tc, registry);
     hit && resolvedParents.add(hit.name);
   }
+  let effectivePeak = row.peakLiveContextTokens > 0 ? row.peakLiveContextTokens : row.peakContextTokens, stepHasThinking = plannerSteps.some(
+    (s) => s.thinkingTokens !== null && s.thinkingTokens !== void 0
+  ), rowHasThinking = row.thinkingTokens !== null && row.thinkingTokens !== void 0, hasThinkingTelemetry = rowHasThinking || stepHasThinking, thinkingTokens = rowHasThinking ? row.thinkingTokens : stepHasThinking ? plannerSteps.reduce((sum, s) => sum + (s.thinkingTokens ?? 0), 0) : 0, responseTokens = rowHasThinking ? row.responseTokens ?? Math.max(0, row.outputTokens - row.thinkingTokens) : stepHasThinking ? plannerSteps.reduce(
+    (sum, s) => sum + (s.thinkingTokens !== null && s.thinkingTokens !== void 0 ? s.responseTokens ?? Math.max(0, s.outputTokens - s.thinkingTokens) : 0),
+    0
+  ) : 0;
   return {
     conversationId: row.conversationId,
     title: row.title,
@@ -5909,12 +6531,17 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
       inputTokens: row.inputTokens,
       cacheReadTokens: row.cacheReadTokens,
       outputTokens: row.outputTokens,
-      peakContextTokens: row.peakContextTokens,
+      peakContextTokens: effectivePeak,
       cacheHitRatio: denom > 0 ? row.cacheReadTokens / denom : 0,
       hasTokenTelemetry: row.hasTokenTelemetry,
       estimatedCostUsd: cost.estimatedCostUsd,
       cacheSavingsUsd: cost.cacheSavingsUsd,
-      unpricedModels: cost.unpricedModels
+      unpricedModels: cost.unpricedModels,
+      contextLimitTokens: row.contextLimitTokens,
+      peakFillRatio: row.peakFillRatio,
+      thinkingTokens,
+      responseTokens,
+      hasThinkingTelemetry
     },
     time: {
       activeMs: row.activeMs,
@@ -5926,7 +6553,13 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
       userIdleMs: row.userIdleMs,
       wallClockMs: row.wallClockMs
     },
-    hasLiveHooks: row.hasLiveHooks
+    hasLiveHooks: row.hasLiveHooks,
+    telemetrySource: row.telemetrySource,
+    runStatus: row.runStatus,
+    compactionCount: Math.max(
+      row.compactionCount ?? 0,
+      countCompactionEvents(plannerSteps)
+    )
   };
 }
 function buildConversationDetail(db, conversationId) {
@@ -6036,13 +6669,13 @@ function buildConversationDetail(db, conversationId) {
   };
 }
 function mergeTokenSummaries(items) {
-  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, peakContextTokens = 0, costSum = 0, savingsSum = 0, anyPriced = !1, unpriced = /* @__PURE__ */ new Set();
+  let inputTokens = 0, cacheReadTokens = 0, outputTokens = 0, peakContextTokens = 0, peakFillRatio = 0, thinkingTokens = 0, responseTokens = 0, hasThinkingTelemetry = !1, costSum = 0, savingsSum = 0, anyPriced = !1, unpriced = /* @__PURE__ */ new Set(), nonNullLimits = /* @__PURE__ */ new Set();
   for (let item of items) {
-    inputTokens += item.inputTokens, cacheReadTokens += item.cacheReadTokens, outputTokens += item.outputTokens, item.peakContextTokens > peakContextTokens && (peakContextTokens = item.peakContextTokens), item.estimatedCostUsd !== null && (anyPriced = !0, costSum += item.estimatedCostUsd), item.cacheSavingsUsd !== null && (savingsSum += item.cacheSavingsUsd);
+    inputTokens += item.inputTokens, cacheReadTokens += item.cacheReadTokens, outputTokens += item.outputTokens, item.peakContextTokens > peakContextTokens && (peakContextTokens = item.peakContextTokens), (item.peakFillRatio ?? 0) > peakFillRatio && (peakFillRatio = item.peakFillRatio ?? 0), item.contextLimitTokens && item.contextLimitTokens > 0 && nonNullLimits.add(item.contextLimitTokens), item.hasThinkingTelemetry && (hasThinkingTelemetry = !0, thinkingTokens += item.thinkingTokens ?? 0, responseTokens += item.responseTokens ?? 0), item.estimatedCostUsd !== null && (anyPriced = !0, costSum += item.estimatedCostUsd), item.cacheSavingsUsd !== null && (savingsSum += item.cacheSavingsUsd);
     for (let m of item.unpricedModels)
       unpriced.add(m);
   }
-  let denom = inputTokens + cacheReadTokens, hasTokenTelemetry = items.some((i) => i.hasTokenTelemetry);
+  let denom = inputTokens + cacheReadTokens, hasTokenTelemetry = items.some((i) => i.hasTokenTelemetry), sharedLimit = nonNullLimits.size === 1 ? Array.from(nonNullLimits)[0] : null;
   return {
     inputTokens,
     cacheReadTokens,
@@ -6052,7 +6685,12 @@ function mergeTokenSummaries(items) {
     hasTokenTelemetry,
     estimatedCostUsd: anyPriced ? costSum : null,
     cacheSavingsUsd: anyPriced ? savingsSum : null,
-    unpricedModels: Array.from(unpriced).sort()
+    unpricedModels: Array.from(unpriced).sort(),
+    contextLimitTokens: sharedLimit,
+    peakFillRatio,
+    thinkingTokens,
+    responseTokens,
+    hasThinkingTelemetry
   };
 }
 function mergeFileTouches(lists) {
@@ -6078,57 +6716,59 @@ function mergeFileTouches(lists) {
 function rowActivityMs(row) {
   return row.endedAtMs > 0 ? row.endedAtMs : row.startedAtMs;
 }
-var CONTEXT_CLIFF_TOKENS = 2e5, CONTEXT_COMPACTION_TOKENS = 256e3, COMPACTION_CACHE_MISS_CAUSE = "Context compaction or prefix reset";
+var CONTEXT_COMPACTION_TOKENS = 256e3;
 function emptyContextHealth() {
   return {
     measuredChatCount: 0,
     avgPeakContextTokens: 0,
     maxPeakContextTokens: 0,
-    under200kCount: 0,
-    under200kRatio: 0,
-    cliff200kChats: 0,
-    compaction256kChats: 0,
+    avgPeakFillRatio: 0,
+    under80PctCount: 0,
+    under80PctRatio: 0,
+    warning80PctChats: 0,
+    critical95PctChats: 0,
     compactionEventCount: 0
   };
 }
 function computeContextHealth(chats, compactionEventCount) {
-  let measured = chats.filter(
-    (c) => c.hasTokenTelemetry && c.peakContextTokens > 0
+  let resolvePeak = (c) => c.peakLiveContextTokens && c.peakLiveContextTokens > 0 ? c.peakLiveContextTokens : c.peakContextTokens, measured = chats.filter(
+    (c) => c.hasTokenTelemetry && resolvePeak(c) > 0
   );
   if (measured.length === 0)
     return {
       ...emptyContextHealth(),
       compactionEventCount
     };
-  let peakSum = 0, maxPeakContextTokens = 0, under200kCount = 0, cliff200kChats = 0, compaction256kChats = 0;
+  let peakSum = 0, ratioSum = 0, maxPeakContextTokens = 0, under80PctCount = 0, warning80PctChats = 0, critical95PctChats = 0;
   for (let chat of measured) {
-    let peak = chat.peakContextTokens;
-    peakSum += peak, peak > maxPeakContextTokens && (maxPeakContextTokens = peak), peak < CONTEXT_CLIFF_TOKENS ? under200kCount += 1 : (cliff200kChats += 1, peak >= CONTEXT_COMPACTION_TOKENS && (compaction256kChats += 1));
+    let effectivePeak = resolvePeak(chat), limit = chat.contextLimitTokens && chat.contextLimitTokens > 0 ? chat.contextLimitTokens : CONTEXT_COMPACTION_TOKENS, ratio = chat.peakFillRatio && chat.peakFillRatio > 0 ? chat.peakFillRatio : effectivePeak / limit;
+    peakSum += effectivePeak, ratioSum += ratio, effectivePeak > maxPeakContextTokens && (maxPeakContextTokens = effectivePeak), ratio < 0.8 ? under80PctCount += 1 : (warning80PctChats += 1, ratio >= 0.95 && (critical95PctChats += 1));
   }
   return {
     measuredChatCount: measured.length,
     avgPeakContextTokens: Math.round(peakSum / measured.length),
     maxPeakContextTokens,
-    under200kCount,
-    under200kRatio: under200kCount / measured.length,
-    cliff200kChats,
-    compaction256kChats,
+    avgPeakFillRatio: ratioSum / measured.length,
+    under80PctCount,
+    under80PctRatio: under80PctCount / measured.length,
+    warning80PctChats,
+    critical95PctChats,
     compactionEventCount
   };
 }
 function countCompactionEvents(steps) {
   let count = 0;
   for (let ps of steps)
-    ps.isCacheMiss && ps.cacheMissCause === COMPACTION_CACHE_MISS_CAUSE && (count += 1);
+    ps.isCompaction === !0 && (count += 1);
   return count;
 }
 function computeProjectActiveMs(steps, tools, fallbackTopActiveMsList) {
-  let activeIntervals = [];
+  let activeIntervals = [], unplacedModelMs = 0;
   for (let ps of steps)
     if (ps.createdAtMs > 0 && ps.modelDurationMs > 0) {
       let end = ps.completedAtMs && ps.completedAtMs >= ps.createdAtMs ? ps.completedAtMs : ps.createdAtMs + ps.modelDurationMs;
       activeIntervals.push({ start: ps.createdAtMs, end });
-    }
+    } else ps.modelDurationMs > 0 && (unplacedModelMs += ps.modelDurationMs);
   for (let tc of tools)
     if (!isIdleWaitTool(tc.toolName) && tc.startedAtMs !== null && tc.startedAtMs > 0) {
       let end = Math.max(
@@ -6137,8 +6777,8 @@ function computeProjectActiveMs(steps, tools, fallbackTopActiveMsList) {
       );
       activeIntervals.push({ start: tc.startedAtMs, end });
     }
-  let mergedProjectWallMs = mergeIntervalsWallMs(activeIntervals), fallbackTopActiveMs = fallbackTopActiveMsList.reduce((s, v) => s + v, 0);
-  return mergedProjectWallMs > 0 ? mergedProjectWallMs : fallbackTopActiveMs;
+  let combined = mergeIntervalsWallMs(activeIntervals) + unplacedModelMs, fallbackTopActiveMs = fallbackTopActiveMsList.reduce((s, v) => s + v, 0);
+  return combined > 0 ? combined : fallbackTopActiveMs;
 }
 function matchesTimeRange(row, sinceMs) {
   return sinceMs === null ? !0 : rowActivityMs(row) >= sinceMs;
@@ -6256,7 +6896,12 @@ function emptyTokenSummary() {
     hasTokenTelemetry: !1,
     estimatedCostUsd: 0,
     cacheSavingsUsd: 0,
-    unpricedModels: []
+    unpricedModels: [],
+    contextLimitTokens: null,
+    peakFillRatio: 0,
+    thinkingTokens: 0,
+    responseTokens: 0,
+    hasThinkingTelemetry: !1
   };
 }
 function emptyTimeSummary() {
@@ -6573,9 +7218,9 @@ function buildDashboardData(db, options) {
 }
 
 // src/server/scanner.ts
-import fs5 from "node:fs";
+import fs7 from "node:fs";
 import os2 from "node:os";
-import path3 from "node:path";
+import path5 from "node:path";
 
 // src/server/conversationTitles.ts
 var DEFAULT_TIMEOUT_MS = 2500, DEFAULT_MAX_PAGES = 10, DEFAULT_PAGE_SIZE = 100;
@@ -6659,1070 +7304,12 @@ async function fetchSidebarConversationTitles(options = {}) {
   return result;
 }
 
-// src/server/hookIngestor.ts
-import crypto from "node:crypto";
-import fs4 from "node:fs";
-var DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024;
-function ingestHookEvents(db, eventsPath, options = {}) {
-  if (!fs4.existsSync(eventsPath))
-    return { ingestedCount: 0, touchedConversationIds: [] };
-  if (process.platform !== "win32")
-    try {
-      fs4.chmodSync(eventsPath, 384);
-    } catch {
-    }
-  let stat = fs4.statSync(eventsPath);
-  if (stat.size === 0)
-    return { ingestedCount: 0, touchedConversationIds: [] };
-  let startOffset = db.getIndexedFile(eventsPath)?.lastOffset ?? 0;
-  if (startOffset > stat.size && (startOffset = 0), startOffset === stat.size)
-    return { ingestedCount: 0, touchedConversationIds: [] };
-  let maxChunkBytes = Math.max(
-    64,
-    options.maxChunkBytes ?? DEFAULT_MAX_CHUNK_BYTES
-  ), hardCapBytes = 64 * 1024 * 1024, windowBytes = Math.min(stat.size - startOffset, maxChunkBytes), fd = fs4.openSync(eventsPath, "r"), chunkBuf = Buffer.alloc(0), lastNewlineIdx = -1;
-  try {
-    for (; ; ) {
-      let buf = Buffer.alloc(windowBytes), bytesRead = fs4.readSync(fd, buf, 0, windowBytes, startOffset);
-      if (bytesRead <= 0)
-        return { ingestedCount: 0, touchedConversationIds: [] };
-      if (chunkBuf = buf.subarray(0, bytesRead), lastNewlineIdx = chunkBuf.lastIndexOf(10), lastNewlineIdx >= 0 || startOffset + bytesRead >= stat.size || windowBytes >= hardCapBytes)
-        break;
-      windowBytes = Math.min(stat.size - startOffset, windowBytes * 2, hardCapBytes);
-    }
-  } finally {
-    fs4.closeSync(fd);
-  }
-  if (lastNewlineIdx < 0)
-    return { ingestedCount: 0, touchedConversationIds: [] };
-  let completeBuf = chunkBuf.subarray(0, lastNewlineIdx + 1), newOffset = startOffset + lastNewlineIdx + 1, text = completeBuf.toString("utf8"), toInsert = [], touched = /* @__PURE__ */ new Set(), lines = text.split(`
-`);
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].trim();
-    if (!line) continue;
-    let raw;
-    try {
-      raw = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    let conversationId = typeof raw.conversationId == "string" ? raw.conversationId.trim() : "", hookEventName = typeof raw.hookEventName == "string" ? raw.hookEventName.trim() : "";
-    if (!conversationId || !hookEventName) continue;
-    touched.add(conversationId);
-    let workspacePaths = Array.isArray(raw.workspacePaths) ? raw.workspacePaths.filter((p) => typeof p == "string" && p.trim().length > 0) : [], toolCall = raw.toolCall && typeof raw.toolCall == "object" ? raw.toolCall : null, dedupKey = crypto.createHash("sha1").update(`${startOffset}:${i}:${line}`).digest("hex");
-    toInsert.push({
-      tsMs: typeof raw.tsMs == "number" ? raw.tsMs : Date.now(),
-      hookEventName,
-      conversationId,
-      workspacePaths,
-      transcriptPath: typeof raw.transcriptPath == "string" ? raw.transcriptPath : null,
-      modelName: typeof raw.modelName == "string" ? raw.modelName : null,
-      cwd: typeof raw.cwd == "string" ? raw.cwd : null,
-      stepIdx: typeof raw.stepIdx == "number" ? raw.stepIdx : null,
-      invocationNum: typeof raw.invocationNum == "number" ? raw.invocationNum : null,
-      terminationReason: typeof raw.terminationReason == "string" ? raw.terminationReason : null,
-      error: typeof raw.error == "string" ? sanitizePreviewText(raw.error, 300) : null,
-      lastUserInput: typeof raw.lastUserInput == "string" ? sanitizePreviewText(raw.lastUserInput, 500) : null,
-      toolCallId: toolCall && typeof toolCall.id == "string" ? toolCall.id : null,
-      toolName: toolCall && typeof toolCall.name == "string" ? toolCall.name : null,
-      argBytes: toolCall && typeof toolCall.argBytes == "number" ? toolCall.argBytes : null,
-      dedupKey
-    });
-  }
-  return db.insertHookEvents(toInsert), db.upsertIndexedFile({
-    path: eventsPath,
-    fileSize: stat.size,
-    mtimeMs: stat.mtimeMs,
-    lastOffset: newOffset,
-    updatedAtMs: Date.now()
-  }), {
-    ingestedCount: toInsert.length,
-    touchedConversationIds: Array.from(touched)
-  };
-}
-
-// src/server/scanner.ts
-var IGNORED_PATH_PREFIXES = [
-  "/tmp/",
-  "/private/tmp/",
-  "/var/",
-  "/usr/",
-  "/bin/",
-  "/sbin/",
-  "/opt/",
-  "/System/",
-  "/Library/",
-  "/dev/",
-  "/etc/"
-], PROJECT_MARKERS = [
-  ".git",
-  "package.json",
-  "pyproject.toml",
-  "Cargo.toml",
-  "go.mod",
-  "pom.xml"
-];
-function defaultBrainRoots() {
-  let home = os2.homedir();
-  return [
-    { surface: "antigravity", dir: path3.join(home, ".gemini", "antigravity", "brain") },
-    { surface: "cli", dir: path3.join(home, ".gemini", "antigravity-cli", "brain") },
-    { surface: "ide", dir: path3.join(home, ".gemini", "antigravity-ide", "brain") }
-  ];
-}
-function inferSurfaceFromPath(filePath) {
-  let norm = filePath.replace(/\\/g, "/");
-  return norm.includes("/antigravity-cli/") ? "cli" : norm.includes("/antigravity-ide/") ? "ide" : norm.includes("/antigravity/") ? "antigravity" : "unknown";
-}
-function isIgnoredSystemPath(p, homeOverride) {
-  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os2.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
-  if (lower === geminiLower || lower.startsWith(`${geminiLower}/`) || norm === "/tmp" || lower === homeLower) return !0;
-  let tmpDirNorm = os2.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-  return tmpDirNorm && (lower === tmpDirNorm || lower.startsWith(`${tmpDirNorm}/`)) || /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata|perflogs|\$recycle\.bin)(?:\/|$)/i.test(
-    norm
-  ) || lower.includes("/appdata/local/temp/") || lower.endsWith("/appdata/local/temp") ? !0 : IGNORED_PATH_PREFIXES.some((prefix) => norm.startsWith(prefix));
-}
-var UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function resolveWorktreeMainRoot(repoDir, options = {}) {
-  if (!(!!options.readFileFn || !options.existsFn && !options.isFileFn)) return repoDir;
-  let isFileFn = options.isFileFn ?? ((p) => {
-    try {
-      return fs5.existsSync(p) && fs5.statSync(p).isFile();
-    } catch {
-      return !1;
-    }
-  }), readFileFn = options.readFileFn ?? ((p) => {
-    try {
-      return fs5.existsSync(p) && fs5.statSync(p).isFile() ? fs5.readFileSync(p, "utf8") : null;
-    } catch {
-      return null;
-    }
-  }), dotGit = pathJoin(repoDir, ".git");
-  if (!isFileFn(dotGit)) return repoDir;
-  let pointer = readFileFn(dotGit);
-  if (!pointer) return repoDir;
-  let gitDirMatch = pointer.match(/^gitdir:\s*(.+)$/im);
-  if (!gitDirMatch || !gitDirMatch[1].trim()) return repoDir;
-  let rawTarget = gitDirMatch[1].trim(), resolveLocal = (baseDir, relTarget) => isAbsoluteLocalPath(relTarget) ? relTarget : isWindowsPath(baseDir) ? path3.win32.resolve(baseDir, relTarget) : path3.posix.resolve(baseDir, relTarget), resolvedGitDir = resolveLocal(repoDir, rawTarget), commonDirText = readFileFn(pathJoin(resolvedGitDir, "commondir"));
-  if (commonDirText && commonDirText.trim()) {
-    let commonRaw = commonDirText.trim(), cleanedCommon = resolveLocal(resolvedGitDir, commonRaw).replace(/[\\/]+$/, "");
-    if (pathBaseName(cleanedCommon).toLowerCase() === ".git") {
-      let parent = pathDirName(cleanedCommon);
-      if (parent && parent !== ".") return parent;
-    }
-  }
-  let wtMatch = resolvedGitDir.replace(/[\\/]+$/, "").match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
-  return wtMatch && wtMatch[1] ? wtMatch[1] : repoDir;
-}
-function findProjectRootForPath(rawCandidatePath, options = {}) {
-  let candidatePath = unwrapFileUri(rawCandidatePath);
-  if (!candidatePath || !isAbsoluteLocalPath(candidatePath)) return null;
-  let home = options.homeDir ?? os2.homedir();
-  if (isIgnoredSystemPath(candidatePath, home)) return null;
-  let existsFn = options.existsFn ?? ((p) => fs5.existsSync(p)), isFileFn = options.isFileFn ?? ((p) => {
-    try {
-      return fs5.existsSync(p) && fs5.statSync(p).isFile();
-    } catch {
-      return !1;
-    }
-  }), winMode = isWindowsPath(candidatePath), samePath = (a, b) => {
-    let na = a.replace(/[\\/]+$/, ""), nb = b.replace(/[\\/]+$/, "");
-    return winMode ? na.toLowerCase() === nb.toLowerCase() : na === nb;
-  }, dir = candidatePath;
-  try {
-    isFileFn(candidatePath) ? dir = pathDirName(candidatePath) : !existsFn(candidatePath) && pathExtName(candidatePath) && (dir = pathDirName(candidatePath));
-  } catch {
-    dir = pathDirName(candidatePath);
-  }
-  let fallbackCandidate = null;
-  for (let depth = 0; depth < 12 && !(!dir || dir === "/" || /^[a-zA-Z]:[\\/]?$/.test(dir) || samePath(dir, home)); depth++) {
-    for (let marker of PROJECT_MARKERS)
-      try {
-        if (existsFn(pathJoin(dir, marker))) {
-          if (marker === ".git") return resolveWorktreeMainRoot(dir, options);
-          fallbackCandidate || (fallbackCandidate = dir);
-        }
-      } catch {
-      }
-    let parent = pathDirName(dir);
-    if (parent === dir || parent === ".") break;
-    dir = parent;
-  }
-  if (fallbackCandidate) return fallbackCandidate;
-  let normHome = home.replace(/\\/g, "/").replace(/\/+$/, ""), normCand = candidatePath.replace(/\\/g, "/");
-  if (winMode ? normCand.toLowerCase().startsWith(`${normHome.toLowerCase()}/`) : normCand.startsWith(`${normHome}/`)) {
-    let segs = normCand.slice(normHome.length + 1).split("/").filter(Boolean);
-    if (segs.length >= 2 && ["git", "projects", "Projects", "src", "workspace", "workspaces", "code", "dev", "repos"].includes(
-      segs[0]
-    ))
-      return pathJoin(pathJoin(home, segs[0]), segs[1]);
-  }
-  return null;
-}
-function inferProjectFromPaths(candidatePaths) {
-  let votes = /* @__PURE__ */ new Map();
-  for (let p of candidatePaths) {
-    let root = findProjectRootForPath(p);
-    if (!root) continue;
-    let hasGit = fs5.existsSync(path3.join(root, ".git"));
-    votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
-  }
-  if (votes.size === 0) return null;
-  let bestRoot = null, bestScore = -1;
-  for (let [root, score] of votes.entries())
-    score > bestScore && (bestScore = score, bestRoot = root);
-  return bestRoot;
-}
-function getSwarmMetaMtimeMs(convDir) {
-  let swarmDir = path3.join(convDir, ".system_generated", "swarm");
-  try {
-    if (!fs5.existsSync(swarmDir) || !fs5.statSync(swarmDir).isDirectory()) return 0;
-    let maxMtime = 0;
-    for (let entry of fs5.readdirSync(swarmDir, { withFileTypes: !0 })) {
-      if (!entry.isFile() || !/\.(?:json|jsonl)$/i.test(entry.name)) continue;
-      let st = fs5.statSync(path3.join(swarmDir, entry.name));
-      st.mtimeMs > maxMtime && (maxMtime = st.mtimeMs);
-    }
-    return maxMtime;
-  } catch {
-    return 0;
-  }
-}
-function collectRosterLinksFromObject(node, selfConversationId, out, depth = 0) {
-  if (!node || typeof node != "object" || depth > 6) return;
-  if (Array.isArray(node)) {
-    for (let item of node)
-      collectRosterLinksFromObject(item, selfConversationId, out, depth + 1);
-    return;
-  }
-  let obj = node, idCand = obj.conversationId ?? obj.conversation_id ?? obj.convId ?? obj.conv_id ?? obj.id;
-  if (typeof idCand == "string" && UUID_EXACT_RE.test(idCand.trim()) && idCand.trim() !== selfConversationId) {
-    let cid = idCand.trim(), roleCand = typeof obj.name == "string" && obj.name.trim() ? obj.name.trim() : typeof obj.role == "string" && obj.role.trim() ? obj.role.trim() : typeof obj.worker == "string" && obj.worker.trim() ? obj.worker.trim() : typeof obj.roster_name == "string" && obj.roster_name.trim() ? obj.roster_name.trim() : null;
-    (!out.has(cid) || roleCand && !out.get(cid).role) && out.set(cid, {
-      conversationId: cid,
-      role: roleCand ? sanitizePreviewText(roleCand, 40) : null,
-      typeName: "swarm"
-    });
-  }
-  for (let val of Object.values(obj))
-    val && typeof val == "object" && collectRosterLinksFromObject(val, selfConversationId, out, depth + 1);
-}
-function readSwarmDirMetadata(convDir, selfConversationId) {
-  if (!convDir) return null;
-  let swarmDir = path3.join(convDir, ".system_generated", "swarm");
-  try {
-    if (!fs5.existsSync(swarmDir) || !fs5.statSync(swarmDir).isDirectory())
-      return null;
-  } catch {
-    return null;
-  }
-  let hasPlan = !1, planTitle = null, tasks = {}, rosterMap = /* @__PURE__ */ new Map(), latestMtimeMs = 0, entries;
-  try {
-    entries = fs5.readdirSync(swarmDir, { withFileTypes: !0 });
-  } catch {
-    return null;
-  }
-  let MAX_META_BYTES = 1024 * 1024, extraFilesScanned = 0;
-  for (let entry of entries) {
-    if (!entry.isFile()) continue;
-    let fullPath = path3.join(swarmDir, entry.name), st;
-    try {
-      st = fs5.statSync(fullPath);
-    } catch {
-      continue;
-    }
-    if (st.mtimeMs > latestMtimeMs && (latestMtimeMs = st.mtimeMs), !(st.size === 0 || st.size > MAX_META_BYTES)) {
-      if (entry.name.toLowerCase() === "plan.json") {
-        try {
-          let parsed = JSON.parse(fs5.readFileSync(fullPath, "utf8"));
-          if (hasPlan = !0, typeof parsed?.goal?.title == "string" && parsed.goal.title.trim() && (planTitle = sanitizePreviewText(parsed.goal.title.trim(), 80)), parsed?.tasks && typeof parsed.tasks == "object" && !Array.isArray(parsed.tasks))
-            for (let [workerKey, desc] of Object.entries(parsed.tasks))
-              typeof desc == "string" && desc.trim() && (tasks[workerKey] = sanitizePreviewText(desc.trim(), 120));
-        } catch {
-        }
-        continue;
-      }
-      if (!(!/\.(?:json|jsonl)$/i.test(entry.name) || extraFilesScanned >= 8)) {
-        extraFilesScanned += 1;
-        try {
-          let text = fs5.readFileSync(fullPath, "utf8");
-          if (entry.name.toLowerCase().endsWith(".jsonl"))
-            for (let line of text.split(/\r?\n/)) {
-              let trimmed = line.trim();
-              if (trimmed)
-                try {
-                  collectRosterLinksFromObject(
-                    JSON.parse(trimmed),
-                    selfConversationId,
-                    rosterMap
-                  );
-                } catch {
-                }
-            }
-          else
-            collectRosterLinksFromObject(
-              JSON.parse(text),
-              selfConversationId,
-              rosterMap
-            );
-        } catch {
-        }
-      }
-    }
-  }
-  return {
-    hasPlan,
-    planTitle,
-    tasks,
-    rosterLinks: Array.from(rosterMap.values()),
-    latestMtimeMs
-  };
-}
-function inferConvDirFromTranscriptPath(transcriptPath) {
-  let idx = transcriptPath.replace(/\\/g, "/").lastIndexOf("/.system_generated/logs/");
-  return idx > 0 ? transcriptPath.slice(0, idx) : path3.dirname(transcriptPath);
-}
-function discoverTranscripts(roots, db) {
-  let byConv = /* @__PURE__ */ new Map();
-  for (let root of roots) {
-    if (!fs5.existsSync(root.dir)) continue;
-    let entries;
-    try {
-      entries = fs5.readdirSync(root.dir, { withFileTypes: !0 });
-    } catch {
-      continue;
-    }
-    for (let entry of entries) {
-      if (!entry.isDirectory()) continue;
-      let convId = entry.name, convDir = path3.join(root.dir, convId), candidates = [
-        path3.join(convDir, ".system_generated", "logs", "transcript_full.jsonl"),
-        path3.join(convDir, ".system_generated", "logs", "transcript.jsonl"),
-        path3.join(convDir, "transcript_full.jsonl"),
-        path3.join(convDir, "transcript.jsonl")
-      ];
-      for (let candidate of candidates)
-        try {
-          if (!fs5.existsSync(candidate)) continue;
-          let st = fs5.statSync(candidate);
-          if (!st.isFile() || st.size === 0) continue;
-          byConv.has(convId) || byConv.set(convId, {
-            conversationId: convId,
-            transcriptPath: candidate,
-            convDir,
-            surface: root.surface,
-            size: st.size,
-            mtimeMs: st.mtimeMs,
-            swarmMetaMtimeMs: getSwarmMetaMtimeMs(convDir)
-          });
-          break;
-        } catch {
-        }
-    }
-  }
-  for (let hk of db.getHookTranscriptPaths()) {
-    if (byConv.has(hk.conversationId)) continue;
-    let candidate = hk.transcriptPath;
-    if (/[\\/]transcript\.jsonl$/i.test(candidate)) {
-      let sep = candidate.endsWith("\\transcript.jsonl") ? "\\" : "/", fullVariant = candidate.slice(0, -16) + "transcript_full.jsonl";
-      sep && fs5.existsSync(fullVariant) && (candidate = fullVariant);
-    }
-    try {
-      if (!fs5.existsSync(candidate)) continue;
-      let st = fs5.statSync(candidate);
-      if (!st.isFile() || st.size === 0) continue;
-      let convDir = inferConvDirFromTranscriptPath(candidate);
-      byConv.set(hk.conversationId, {
-        conversationId: hk.conversationId,
-        transcriptPath: candidate,
-        convDir,
-        surface: inferSurfaceFromPath(candidate),
-        size: st.size,
-        mtimeMs: st.mtimeMs,
-        swarmMetaMtimeMs: convDir ? getSwarmMetaMtimeMs(convDir) : 0
-      });
-    } catch {
-    }
-  }
-  return Array.from(byConv.values());
-}
-function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, sidebarTitles, projectIdToPath) {
-  let link = subagentLinks.get(conversationId) ?? null, parentConversationId = link?.parentConversationId ?? null, subagentRole = link?.role ?? null, subagentType = link?.typeName ?? null, manual = db.getProjectOverride(conversationId);
-  if (manual)
-    return {
-      projectPath: manual.projectPath,
-      projectSource: "manual",
-      parentConversationId,
-      subagentRole,
-      subagentType
-    };
-  if (parentConversationId) {
-    let parentOverride = db.getProjectOverride(parentConversationId);
-    if (parentOverride)
-      return {
-        projectPath: parentOverride.projectPath,
-        projectSource: "parent",
-        parentConversationId,
-        subagentRole,
-        subagentType
-      };
-    let parentRow = db.getConversationRecord(parentConversationId);
-    if (parentRow && parentRow.projectPath && parentRow.projectPath !== UNASSIGNED_PROJECT_PATH)
-      return {
-        projectPath: parentRow.projectPath,
-        projectSource: "parent",
-        parentConversationId,
-        subagentRole,
-        subagentType
-      };
-  }
-  for (let ev of hookEvents) {
-    for (let wp of ev.workspacePaths)
-      if (wp) {
-        let normalizedWp = resolveWorktreeMainRoot(wp);
-        if (!isIgnoredSystemPath(normalizedWp))
-          return {
-            projectPath: normalizedWp,
-            projectSource: "hook",
-            parentConversationId,
-            subagentRole,
-            subagentType
-          };
-      }
-    if (ev.cwd) {
-      let normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
-      if (!isIgnoredSystemPath(normalizedCwd))
-        return {
-          projectPath: normalizedCwd,
-          projectSource: "hook",
-          parentConversationId,
-          subagentRole,
-          subagentType
-        };
-    }
-  }
-  let sidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
-  if (isOutsideOfProjectId(sidebarProjectId))
-    return {
-      projectPath: CONVERSATIONS_PROJECT_PATH,
-      projectSource: "standalone",
-      parentConversationId,
-      subagentRole,
-      subagentType
-    };
-  if (sidebarProjectId && !isStandaloneProjectId(sidebarProjectId)) {
-    let siblingPath = projectIdToPath.get(sidebarProjectId);
-    if (siblingPath)
-      return {
-        projectPath: siblingPath,
-        projectSource: "sidebar",
-        parentConversationId,
-        subagentRole,
-        subagentType
-      };
-  }
-  if (parsed) {
-    let inferred = inferProjectFromPaths(parsed.candidatePaths);
-    if (inferred)
-      return {
-        projectPath: inferred,
-        projectSource: "inferred",
-        parentConversationId,
-        subagentRole,
-        subagentType
-      };
-  }
-  return isDefaultCliProjectId(sidebarProjectId) ? {
-    projectPath: CONVERSATIONS_PROJECT_PATH,
-    projectSource: "standalone",
-    parentConversationId,
-    subagentRole,
-    subagentType
-  } : {
-    projectPath: UNASSIGNED_PROJECT_PATH,
-    projectSource: "unassigned",
-    parentConversationId,
-    subagentRole,
-    subagentType
-  };
-}
-var inFlightScans = /* @__PURE__ */ new Map();
-function runScan(options) {
-  let key = options.db.dbPath, existing = inFlightScans.get(key);
-  if (existing) return existing;
-  let promise = runScanInternal(options).finally(() => {
-    inFlightScans.delete(key);
-  });
-  return inFlightScans.set(key, promise), promise;
-}
-async function runScanInternal(options) {
-  let { db, dataDir } = options, eventsPath = options.eventsPath ?? path3.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
-    () => /* @__PURE__ */ new Map()
-  ), hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], skipped = 0;
-  for (let item of discovered) {
-    let indexed = db.getIndexedFile(item.transcriptPath), existingConv = db.getConversationRecord(item.conversationId), latestHookTs = db.getLatestHookTsForConversation(item.conversationId), override = db.getProjectOverride(item.conversationId), fileUnchanged = indexed !== null && indexed.fileSize === item.size && Math.abs(indexed.mtimeMs - item.mtimeMs) < 1 && (!existingConv || item.swarmMetaMtimeMs <= existingConv.indexedAtMs), hookUnchanged = !touchedByHooks.has(item.conversationId) && (!existingConv || latestHookTs <= existingConv.indexedAtMs), overrideUnchanged = !override || !existingConv || override.updatedAtMs <= existingConv.indexedAtMs;
-    if (fileUnchanged && hookUnchanged && overrideUnchanged && existingConv) {
-      skipped += 1;
-      continue;
-    }
-    toProcess.push(item);
-  }
-  let swarmMetaMap = /* @__PURE__ */ new Map();
-  for (let item of discovered)
-    if (item.swarmMetaMtimeMs > 0 || item.convDir) {
-      let meta = readSwarmDirMetadata(item.convDir, item.conversationId);
-      meta && swarmMetaMap.set(item.conversationId, meta);
-    }
-  let parsedMap = /* @__PURE__ */ new Map();
-  for (let item of toProcess)
-    try {
-      let parsed = await parseTranscriptFile(
-        item.transcriptPath,
-        item.conversationId
-      );
-      parsedMap.set(item.conversationId, parsed);
-    } catch {
-    }
-  let subagentLinks = db.getSubagentLinkMap();
-  for (let [convId, parsed] of parsedMap.entries())
-    for (let tc of parsed.toolCalls) {
-      let links = tc.childLinks && tc.childLinks.length > 0 ? tc.childLinks : tc.childConversationId ? [{ conversationId: tc.childConversationId, role: null, typeName: null }] : [];
-      if (links.length === 0) continue;
-      let roleMatch = tc.argsPreview.match(/Role:\s*([^|]+)/i), typeMatch = tc.argsPreview.match(/Type:\s*([^|]+)/i), fallbackRole = roleMatch ? roleMatch[1].trim() : null, fallbackType = typeMatch ? typeMatch[1].trim() : null;
-      for (let link of links)
-        subagentLinks.set(link.conversationId, {
-          parentConversationId: convId,
-          role: link.role ?? fallbackRole,
-          typeName: link.typeName ?? fallbackType
-        });
-    }
-  for (let [convId, swarmMeta] of swarmMetaMap.entries())
-    for (let link of swarmMeta.rosterLinks) {
-      let existing = subagentLinks.get(link.conversationId);
-      existing ? !existing.role && link.role && subagentLinks.set(link.conversationId, {
-        ...existing,
-        role: link.role,
-        typeName: existing.typeName ?? "swarm"
-      }) : subagentLinks.set(link.conversationId, {
-        parentConversationId: convId,
-        role: link.role,
-        typeName: "swarm"
-      });
-    }
-  let swarmParentsSet = /* @__PURE__ */ new Set();
-  for (let link of subagentLinks.values())
-    link.typeName === "swarm" && swarmParentsSet.add(link.parentConversationId);
-  toProcess.sort((a, b) => {
-    let aIsChild = subagentLinks.has(a.conversationId) ? 1 : 0, bIsChild = subagentLinks.has(b.conversationId) ? 1 : 0;
-    return aIsChild - bIsChild;
-  });
-  let projectIdToPath = db.buildProjectIdPathMap(sidebarTitles), indexedCount = 0;
-  for (let item of toProcess) {
-    let parsed = parsedMap.get(item.conversationId);
-    if (parsed)
-      try {
-        let hookEvents = db.getHookEventsForConversation(item.conversationId), meta = resolveProject(
-          item.conversationId,
-          parsed,
-          hookEvents,
-          db,
-          subagentLinks,
-          sidebarTitles,
-          projectIdToPath
-        ), itemSidebarProjectId = sidebarTitles.get(item.conversationId)?.projectId?.trim() ?? "";
-        itemSidebarProjectId && !isStandaloneProjectId(itemSidebarProjectId) && !isVirtualProjectPath(meta.projectPath) && (meta.projectSource === "hook" || meta.projectSource === "manual" || !projectIdToPath.has(itemSidebarProjectId)) && projectIdToPath.set(itemSidebarProjectId, meta.projectPath);
-        let swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, sidebarTitle = meta.parentConversationId ? null : sidebarTitles.get(item.conversationId)?.title || null, analyzed = analyzeConversation(parsed, hookEvents, {
-          surface: item.surface,
-          ...meta,
-          sidebarTitle,
-          swarmRole,
-          swarmTitle,
-          swarmTasks
-        });
-        db.upsertConversation(analyzed), db.upsertIndexedFile({
-          path: item.transcriptPath,
-          fileSize: item.size,
-          mtimeMs: item.mtimeMs,
-          lastOffset: item.size,
-          updatedAtMs: Date.now()
-        }), indexedCount += 1;
-      } catch (err) {
-        process.stderr.write(
-          `[flight-recorder] skip conversation ${item.conversationId}: ${err instanceof Error ? err.message : String(err)}
-`
-        );
-      }
-  }
-  for (let [childId, link] of subagentLinks.entries()) {
-    let childRow = db.getConversationRecord(childId), parentRow = db.getConversationRecord(link.parentConversationId);
-    if (!childRow || !parentRow) continue;
-    let needsLinkUpdate = childRow.parentConversationId !== link.parentConversationId || childRow.subagentRole !== link.role || childRow.subagentType !== link.typeName, needsProjectInherit = childRow.projectSource !== "manual" && parentRow.projectPath !== "Unassigned" && childRow.projectPath !== parentRow.projectPath, needsTitleUpdate = (childRow.title === childId.slice(0, 8) || !childRow.title) && !!(link.role || link.typeName), needsSwarmWorkerRole = link.typeName === "swarm" && childRow.swarmRole !== "worker";
-    (needsLinkUpdate || needsProjectInherit || needsTitleUpdate || needsSwarmWorkerRole) && db.db.prepare(`
-          UPDATE conversations
-          SET parent_conversation_id = ?,
-              subagent_role = COALESCE(?, subagent_role),
-              subagent_type = COALESCE(?, subagent_type),
-              swarm_role = CASE WHEN ? = 'swarm' THEN 'worker' ELSE swarm_role END,
-              title = CASE WHEN title = ? OR title = '' THEN COALESCE(?, ?, title) ELSE title END,
-              project_path = CASE WHEN project_source != 'manual' AND ? != 'Unassigned' THEN ? ELSE project_path END,
-              project_source = CASE WHEN project_source != 'manual' AND ? != 'Unassigned' THEN 'parent' ELSE project_source END
-          WHERE conversation_id = ?
-        `).run(
-      link.parentConversationId,
-      link.role,
-      link.typeName,
-      link.typeName ?? "",
-      childId.slice(0, 8),
-      link.role,
-      link.typeName,
-      parentRow.projectPath,
-      parentRow.projectPath,
-      parentRow.projectPath,
-      childId
-    ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
-  }
-  let titlesUpdated = sidebarTitles.size > 0 ? db.syncSidebarTitles(sidebarTitles) : 0, projectsUpdated = sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
-  return {
-    hookEventsIngested: hookResult.ingestedCount,
-    transcriptsDiscovered: discovered.length,
-    transcriptsIndexed: indexedCount,
-    transcriptsSkipped: skipped,
-    titlesUpdated,
-    projectsUpdated
-  };
-}
-
-// src/server/updateCheck.ts
-import fs6 from "node:fs";
-import path4 from "node:path";
-
-// src/shared/updateCheck.ts
-var SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i;
-function parseSemver(raw) {
-  let match = SEMVER_RE.exec(raw.trim());
-  if (!match) return null;
-  let major = Number(match[1]), minor = Number(match[2]), patch = Number(match[3]);
-  return !Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch) ? null : {
-    major,
-    minor,
-    patch,
-    prerelease: match[4] ?? null
-  };
-}
-function comparePrerelease(a, b) {
-  let aParts = a.split("."), bParts = b.split("."), len = Math.max(aParts.length, bParts.length);
-  for (let i = 0; i < len; i++) {
-    let ap = aParts[i], bp = bParts[i];
-    if (ap === void 0) return -1;
-    if (bp === void 0) return 1;
-    if (ap === bp) continue;
-    let aNum = /^\d+$/.test(ap), bNum = /^\d+$/.test(bp);
-    if (aNum && bNum) {
-      let diff = Number(ap) - Number(bp);
-      if (diff !== 0) return diff < 0 ? -1 : 1;
-    } else return aNum !== bNum ? aNum ? -1 : 1 : ap < bp ? -1 : 1;
-  }
-  return 0;
-}
-function compareSemver(a, b) {
-  let pa = parseSemver(a), pb = parseSemver(b);
-  return !pa || !pb ? null : pa.major !== pb.major ? pa.major < pb.major ? -1 : 1 : pa.minor !== pb.minor ? pa.minor < pb.minor ? -1 : 1 : pa.patch !== pb.patch ? pa.patch < pb.patch ? -1 : 1 : pa.prerelease === pb.prerelease ? 0 : pa.prerelease === null ? 1 : pb.prerelease === null ? -1 : comparePrerelease(pa.prerelease, pb.prerelease);
-}
-function buildGitPullCommand(pluginRoot, platform = process.platform) {
-  return platform === "win32" ? `git -C "${pluginRoot.replace(/"/g, '\\"')}" pull` : /^[a-zA-Z0-9._/~-]+$/.test(pluginRoot) ? `git -C ${pluginRoot} pull` : `git -C '${pluginRoot.replace(/'/g, "'\\''")}' pull`;
-}
-
-// src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.8.4", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
-function readInstalledVersion(pluginRoot) {
-  if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
-  try {
-    let manifestPath = path4.join(pluginRoot, "plugin.json");
-    if (!fs6.existsSync(manifestPath)) return FALLBACK_PLUGIN_VERSION;
-    let raw = JSON.parse(fs6.readFileSync(manifestPath, "utf8"));
-    if (typeof raw.version == "string" && parseSemver(raw.version))
-      return raw.version.trim().replace(/^v/i, "");
-  } catch {
-  }
-  return FALLBACK_PLUGIN_VERSION;
-}
-function detectInstallMethod(pluginRoot) {
-  if (!pluginRoot) return "zip";
-  try {
-    if (fs6.existsSync(path4.join(pluginRoot, ".git")))
-      return "git";
-    let dirName = path4.basename(pluginRoot);
-    if (/^-?\d{10,}$/.test(dirName))
-      return "marketplace";
-    for (let marker of [
-      ".marketplace",
-      ".antigravity-marketplace",
-      "install_metadata.json"
-    ])
-      if (fs6.existsSync(path4.join(pluginRoot, marker)))
-        return "marketplace";
-    let manifestPath = path4.join(pluginRoot, "plugin.json");
-    if (fs6.existsSync(manifestPath)) {
-      let raw = JSON.parse(fs6.readFileSync(manifestPath, "utf8"));
-      if (typeof raw.source == "string" && /(?:marketplace|antigravity-plugins-)/i.test(raw.source))
-        return "marketplace";
-    }
-    return "zip";
-  } catch {
-    return "zip";
-  }
-}
-async function readBoundedJson(res) {
-  let contentLength = Number(res.headers.get("content-length") || "0");
-  if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES)
-    return { ok: !1, message: "Remote manifest exceeded expected size." };
-  let rawText = await res.text();
-  if (Buffer.byteLength(rawText, "utf8") > MAX_RESPONSE_BYTES)
-    return { ok: !1, message: "Remote manifest exceeded expected size." };
-  try {
-    let parsed = JSON.parse(rawText);
-    return !parsed || typeof parsed != "object" || Array.isArray(parsed) ? { ok: !1, message: "Remote manifest did not contain a valid version." } : { ok: !0, data: parsed };
-  } catch {
-    return { ok: !1, message: "Remote manifest did not contain a valid version." };
-  }
-}
-function sanitizeReleaseUrl(candidate, tagName) {
-  return typeof candidate == "string" && candidate.startsWith(`${REPO_URL}/`) ? candidate : `${REPO_URL}/releases/tag/${encodeURIComponent(tagName)}`;
-}
-async function fetchLatestVersionInfo(fetchImpl, timeoutMs) {
-  let relRes = await fetchImpl(REMOTE_RELEASE_URL, {
-    headers: {
-      "User-Agent": "flight-recorder",
-      Accept: "application/vnd.github+json"
-    },
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-  if (relRes.ok) {
-    let body = await readBoundedJson(relRes);
-    if (!body.ok) return body;
-    let d = body.data;
-    if (typeof d.tag_name == "string" && d.draft !== !0 && d.prerelease !== !0 && parseSemver(d.tag_name)) {
-      let cleanTag = d.tag_name.trim();
-      return {
-        ok: !0,
-        latestVersion: cleanTag.replace(/^v/i, ""),
-        releaseUrl: sanitizeReleaseUrl(d.html_url, cleanTag),
-        source: "github_release"
-      };
-    }
-    return { ok: !1, message: "Remote release did not contain a valid version." };
-  }
-  if (relRes.status === 404 || relRes.status === 403 || relRes.status === 429) {
-    let manRes = await fetchImpl(REMOTE_MANIFEST_URL, {
-      headers: {
-        "User-Agent": "flight-recorder",
-        Accept: "application/json"
-      },
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    if (!manRes.ok)
-      return { ok: !1, message: `GitHub returned HTTP ${manRes.status}.` };
-    let body = await readBoundedJson(manRes);
-    if (!body.ok) return body;
-    let d = body.data;
-    return d.name !== "flight-recorder" || typeof d.version != "string" || !parseSemver(d.version) ? {
-      ok: !1,
-      message: "Remote manifest did not contain a valid version."
-    } : {
-      ok: !0,
-      latestVersion: d.version.trim().replace(/^v/i, ""),
-      releaseUrl: REPO_URL,
-      source: "manifest"
-    };
-  }
-  return { ok: !1, message: `GitHub returned HTTP ${relRes.status}.` };
-}
-async function checkForUpdate(opts = {}) {
-  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2, cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, nowMs = opts.nowMs ?? Date.now(), useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
-  if (useCache) {
-    let cached = checkCache.get(cacheKey);
-    if (cached && nowMs < cached.expiresAtMs)
-      return cached.result;
-  }
-  let currentVersion = readInstalledVersion(pluginRoot), installMethod = detectInstallMethod(pluginRoot), updateCommand = installMethod === "git" && pluginRoot ? buildGitPullCommand(pluginRoot, platform) : null, baseResult = {
-    currentVersion,
-    installMethod,
-    pluginRoot,
-    updateCommand,
-    repoUrl: REPO_URL,
-    checkedAtMs: nowMs
-  };
-  try {
-    let fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
-    if (!fetched.ok)
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: fetched.message
-      };
-    let cmp = compareSemver(currentVersion, fetched.latestVersion);
-    if (cmp === null)
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: "Unable to compare installed and remote versions."
-      };
-    let result = {
-      ...baseResult,
-      status: cmp < 0 ? "update_available" : "up_to_date",
-      latestVersion: fetched.latestVersion,
-      releaseUrl: fetched.releaseUrl,
-      source: fetched.source
-    };
-    return useCache && checkCache.set(cacheKey, {
-      expiresAtMs: nowMs + cacheTtlMs,
-      result
-    }), result;
-  } catch (err) {
-    let name = err instanceof Error ? err.name : "";
-    return {
-      ...baseResult,
-      status: "error",
-      latestVersion: null,
-      message: name === "TimeoutError" || name === "AbortError" ? "Request timed out." : "Could not reach GitHub (offline or blocked)."
-    };
-  }
-}
-
-// src/server/appService.ts
-var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
-  id: external_exports.string().min(1).max(160),
-  pattern: external_exports.string().min(1).max(160),
-  label: external_exports.string().min(1).max(160),
-  inputPer1M: external_exports.number().finite().min(0).max(1e5),
-  cacheReadPer1M: external_exports.number().finite().min(0).max(1e5),
-  outputPer1M: external_exports.number().finite().min(0).max(1e5),
-  enabled: external_exports.boolean(),
-  retired: external_exports.boolean().optional()
-}), dashboardQueryShape = {
-  timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema,
-  skipScan: external_exports.boolean().optional()
-}, DashboardQuerySchema = external_exports.object(dashboardQueryShape), projectDetailQueryShape = {
-  projectPath: external_exports.string().min(1).max(2048),
-  timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
-}, ProjectDetailQuerySchema = external_exports.object(projectDetailQueryShape), chatDetailQueryShape = {
-  conversationId: external_exports.string().min(1).max(256)
-}, ChatDetailQuerySchema = external_exports.object(chatDetailQueryShape), rescanQueryShape = {
-  timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema,
-  onlyIfChanged: external_exports.boolean().optional()
-}, RescanQuerySchema = external_exports.object(rescanQueryShape), updatePricingShape = {
-  rules: external_exports.array(pricingRuleSchema).max(100),
-  billingPlan: billingPlanSchema,
-  timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
-}, UpdatePricingSchema = external_exports.object(updatePricingShape), assignProjectShape = {
-  conversationId: external_exports.string().min(1).max(128),
-  projectPath: external_exports.string().max(1024),
-  timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
-}, AssignProjectSchema = external_exports.object(assignProjectShape), AppServiceError = class extends Error {
-  statusCode;
-  constructor(message, statusCode = 400) {
-    super(message), this.name = "AppServiceError", this.statusCode = statusCode;
-  }
-};
-function readUiHtml(uiHtmlPath) {
-  let overridePath = process.env.FLIGHT_RECORDER_APP_HTML, target = overridePath && overridePath.trim() ? overridePath.trim() : uiHtmlPath;
-  if (fs7.existsSync(target)) {
-    let html = fs7.readFileSync(target, "utf8");
-    if (html.trim().length > 0) return html;
-  }
-  return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Flight Recorder</h3><p>UI bundle not found at ${target}. Run <code>npm run build</code>.</p></body></html>`;
-}
-function createTrackerAppService(ctx) {
-  let scanNow = async () => runScan({
-    db: ctx.db,
-    dataDir: ctx.dataDir,
-    brainRoots: ctx.brainRoots,
-    eventsPath: ctx.eventsPath,
-    fetchSidebarTitles: ctx.fetchSidebarTitles
-  });
-  return {
-    scanNow,
-    async getDashboardData(input = {}) {
-      return input.skipScan || await scanNow(), buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
-    },
-    async getProjectDetail(input) {
-      let detail = buildProjectDetail(ctx.db, input.projectPath, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
-      if (detail || (await scanNow(), detail = buildProjectDetail(ctx.db, input.projectPath, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      })), !detail)
-        throw new AppServiceError(`Project not found: ${input.projectPath}`, 404);
-      return detail;
-    },
-    async getChatDetail(input) {
-      let detail = buildConversationDetail(ctx.db, input.conversationId);
-      if (detail || (await scanNow(), detail = buildConversationDetail(ctx.db, input.conversationId)), !detail)
-        throw new AppServiceError(
-          `Conversation not found: ${input.conversationId}`,
-          404
-        );
-      return detail;
-    },
-    async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0;
-      if (input.onlyIfChanged && !changed)
-        return {
-          stats,
-          changed: !1,
-          scannedAtMs
-        };
-      let dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
-      return {
-        stats,
-        changed,
-        scannedAtMs,
-        dashboard
-      };
-    },
-    async updatePricing(input) {
-      return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      }) };
-    },
-    async assignProject(input) {
-      ctx.db.setProjectOverride(
-        input.conversationId,
-        input.projectPath.trim() || "Unassigned"
-      );
-      let dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      }), chatDetail = buildConversationDetail(ctx.db, input.conversationId);
-      return {
-        dashboard,
-        chatDetail
-      };
-    },
-    async checkUpdate() {
-      return checkForUpdate({ pluginRoot: ctx.pluginRoot });
-    }
-  };
-}
-
-// src/server/dataDir.ts
-import fs8 from "node:fs";
-import os3 from "node:os";
-import path5 from "node:path";
-var UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/;
-function isValidExpandedPath(raw) {
-  if (typeof raw != "string") return !1;
-  let trimmed = raw.trim();
-  return !(!trimmed || UNEXPANDED_TEMPLATE_RE.test(trimmed));
-}
-function parseCliDataDir(argv) {
-  for (let i = 0; i < argv.length; i++) {
-    let arg = argv[i];
-    if (arg.startsWith("--data-dir=")) {
-      let val = arg.slice(11).trim();
-      if (isValidExpandedPath(val)) return val;
-    } else if (arg === "--data-dir" && argv[i + 1]) {
-      let val = argv[i + 1].trim();
-      if (isValidExpandedPath(val)) return val;
-    }
-  }
-  return null;
-}
-function deriveAppDataRootFromSidecarDir(sidecarDataDir) {
-  let idx = sidecarDataDir.replace(/\\/g, "/").lastIndexOf("/sidecar_data/");
-  return idx <= 0 ? null : sidecarDataDir.slice(0, idx);
-}
-function newestTelemetryMtimeMs(dirPath) {
-  let newest = 0;
-  for (let filename of ["tracker.sqlite", "events.jsonl"]) {
-    let filePath = path5.join(dirPath, filename);
-    try {
-      if (!fs8.existsSync(filePath)) continue;
-      let st = fs8.statSync(filePath);
-      st.isFile() && st.mtimeMs > newest && (newest = st.mtimeMs);
-    } catch {
-    }
-  }
-  return newest;
-}
-function directoryExists(dirPath) {
-  try {
-    return fs8.existsSync(dirPath) && fs8.statSync(dirPath).isDirectory();
-  } catch {
-    return !1;
-  }
-}
-function discoverSharedPluginDataDir(opts) {
-  let pluginDirNames = /* @__PURE__ */ new Set(["flight-recorder"]);
-  if (opts.pluginRoot) {
-    let base = path5.basename(opts.pluginRoot).trim();
-    base && pluginDirNames.add(base);
-  }
-  let pluginDataCandidates = [], sidecarExecDir = opts.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
-  if (isValidExpandedPath(sidecarExecDir)) {
-    let appDataRoot = deriveAppDataRootFromSidecarDir(sidecarExecDir);
-    if (appDataRoot)
-      for (let name of pluginDirNames)
-        pluginDataCandidates.push(path5.join(appDataRoot, "plugin_data", name));
-  }
-  for (let name of pluginDirNames)
-    pluginDataCandidates.push(
-      path5.join(opts.homeDir, ".gemini", "antigravity", "plugin_data", name)
-    );
-  let fallbackSharedDir = path5.join(opts.homeDir, ".gemini", "flight-recorder-data"), allCandidates = Array.from(
-    /* @__PURE__ */ new Set([...pluginDataCandidates, fallbackSharedDir])
-  ), bestDir = null, bestMtime = 0;
-  for (let candidate of allCandidates) {
-    let mtime = newestTelemetryMtimeMs(candidate);
-    mtime > bestMtime && (bestMtime = mtime, bestDir = candidate);
-  }
-  if (bestDir) return bestDir;
-  for (let candidate of Array.from(new Set(pluginDataCandidates)))
-    if (directoryExists(candidate))
-      return candidate;
-  return null;
-}
-function resolveDataDir(options = {}) {
-  let argv = options.argv ?? [], env = options.env ?? process.env, homeDir = options.homeDir ?? os3.homedir(), cliDir = parseCliDataDir(argv);
-  if (cliDir) return cliDir;
-  if (isValidExpandedPath(env.FLIGHT_RECORDER_DATA_DIR))
-    return env.FLIGHT_RECORDER_DATA_DIR.trim();
-  if (isValidExpandedPath(env.PLUGIN_DATA))
-    return env.PLUGIN_DATA.trim();
-  if (options.preferSharedPluginData) {
-    let shared = discoverSharedPluginDataDir({
-      env,
-      pluginRoot: options.pluginRoot,
-      homeDir
-    });
-    if (shared) return shared;
-    if (isValidExpandedPath(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR))
-      return env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
-  }
-  return path5.join(homeDir, ".gemini", "flight-recorder-data");
-}
-
 // src/server/db.ts
-import fs9 from "node:fs";
-import { createRequire } from "node:module";
-import path6 from "node:path";
-function loadDatabaseSync() {
-  let req = createRequire(import.meta.url), origEmit = process.emitWarning;
+import fs5 from "node:fs";
+import { createRequire as createRequire2 } from "node:module";
+import path4 from "node:path";
+function loadDatabaseSync2() {
+  let req = createRequire2(import.meta.url), origEmit = process.emitWarning;
   process.emitWarning = ((warning, ...args) => {
     let msg = typeof warning == "string" ? warning : warning?.message ?? "";
     if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
@@ -7734,11 +7321,11 @@ function loadDatabaseSync() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
+var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", TrackerDatabase = class {
   db;
   dbPath;
   constructor(dataDir) {
-    if (fs9.mkdirSync(dataDir, { recursive: !0, mode: 448 }), this.dbPath = path6.join(dataDir, "tracker.sqlite"), this.db = new DatabaseSync(this.dbPath), this.db.exec("PRAGMA journal_mode = WAL;"), this.db.exec("PRAGMA foreign_keys = ON;"), this.db.exec("PRAGMA busy_timeout = 5000;"), process.platform !== "win32")
+    if (fs5.mkdirSync(dataDir, { recursive: !0, mode: 448 }), this.dbPath = path4.join(dataDir, "tracker.sqlite"), this.db = new DatabaseSync2(this.dbPath), this.db.exec("PRAGMA journal_mode = WAL;"), this.db.exec("PRAGMA foreign_keys = ON;"), this.db.exec("PRAGMA busy_timeout = 5000;"), process.platform !== "win32")
       for (let [target, mode] of [
         [dataDir, 448],
         [this.dbPath, 384],
@@ -7746,7 +7333,7 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         [`${this.dbPath}-shm`, 384]
       ])
         try {
-          fs9.existsSync(target) && fs9.chmodSync(target, mode);
+          fs5.existsSync(target) && fs5.chmodSync(target, mode);
         } catch {
         }
     this.migrate(), this.syncDefaultPricing();
@@ -7791,6 +7378,16 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         cache_read_tokens INTEGER NOT NULL DEFAULT 0,
         output_tokens INTEGER NOT NULL DEFAULT 0,
         peak_context_tokens INTEGER NOT NULL DEFAULT 0,
+        telemetry_source TEXT NOT NULL DEFAULT 'transcript',
+        context_limit_tokens INTEGER,
+        peak_live_context_tokens INTEGER NOT NULL DEFAULT 0,
+        peak_fill_ratio REAL NOT NULL DEFAULT 0,
+        thinking_tokens INTEGER,
+        response_tokens INTEGER,
+        compaction_count INTEGER NOT NULL DEFAULT 0,
+        run_status TEXT NOT NULL DEFAULT 'idle',
+        db_mtime_ms REAL NOT NULL DEFAULT 0,
+        db_wal_size INTEGER NOT NULL DEFAULT 0,
         active_ms INTEGER NOT NULL DEFAULT 0,
         model_ms INTEGER NOT NULL DEFAULT 0,
         tool_wall_ms INTEGER NOT NULL DEFAULT 0,
@@ -7845,6 +7442,12 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         tool_call_count INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL,
         attributed_summary TEXT NOT NULL DEFAULT '',
+        live_context_tokens INTEGER,
+        context_limit_tokens INTEGER,
+        thinking_tokens INTEGER,
+        response_tokens INTEGER,
+        is_compaction INTEGER NOT NULL DEFAULT 0,
+        compacted_tokens INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (conversation_id, seq_index),
         FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
       );
@@ -7955,21 +7558,50 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
           tool_call_count INTEGER NOT NULL DEFAULT 0,
           status TEXT NOT NULL,
           attributed_summary TEXT NOT NULL DEFAULT '',
+          live_context_tokens INTEGER,
+          context_limit_tokens INTEGER,
+          thinking_tokens INTEGER,
+          response_tokens INTEGER,
+          is_compaction INTEGER NOT NULL DEFAULT 0,
+          compacted_tokens INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (conversation_id, seq_index),
           FOREIGN KEY (conversation_id) REFERENCES conversations(conversation_id) ON DELETE CASCADE
         );
         DELETE FROM indexed_files WHERE path LIKE '%transcript%';
       `);
-    let convCols = this.db.prepare("PRAGMA table_info(conversations)").all();
-    convCols.some((c) => c.name === "has_token_telemetry") || this.db.exec(
-      "ALTER TABLE conversations ADD COLUMN has_token_telemetry INTEGER NOT NULL DEFAULT 1;"
-    ), convCols.some((c) => c.name === "swarm_role") || this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_role TEXT;"), convCols.some((c) => c.name === "swarm_title") || this.db.exec("ALTER TABLE conversations ADD COLUMN swarm_title TEXT;"), convCols.some((c) => c.name === "swarm_tasks_json") || this.db.exec(
-      "ALTER TABLE conversations ADD COLUMN swarm_tasks_json TEXT NOT NULL DEFAULT '{}';"
-    ), convCols.some((c) => c.name === "title_source") || this.db.exec(
-      "ALTER TABLE conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'prompt';"
-    ), convCols.some((c) => c.name === "first_prompt_preview") || this.db.exec(
-      "ALTER TABLE conversations ADD COLUMN first_prompt_preview TEXT;"
-    ), this.db.prepare("PRAGMA table_info(tool_calls)").all().some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
+    let psCols = new Set(
+      this.db.prepare("PRAGMA table_info(planner_steps)").all().map((c) => c.name)
+    );
+    for (let [colName, colDef] of [
+      ["live_context_tokens", "INTEGER"],
+      ["context_limit_tokens", "INTEGER"],
+      ["thinking_tokens", "INTEGER"],
+      ["response_tokens", "INTEGER"],
+      ["is_compaction", "INTEGER NOT NULL DEFAULT 0"],
+      ["compacted_tokens", "INTEGER NOT NULL DEFAULT 0"]
+    ])
+      psCols.has(colName) || this.db.exec(`ALTER TABLE planner_steps ADD COLUMN ${colName} ${colDef};`);
+    let convCols = this.db.prepare("PRAGMA table_info(conversations)").all(), convColSet = new Set(convCols.map((c) => c.name));
+    for (let [colName, colDef] of [
+      ["has_token_telemetry", "INTEGER NOT NULL DEFAULT 1"],
+      ["swarm_role", "TEXT"],
+      ["swarm_title", "TEXT"],
+      ["swarm_tasks_json", "TEXT NOT NULL DEFAULT '{}'"],
+      ["title_source", "TEXT NOT NULL DEFAULT 'prompt'"],
+      ["first_prompt_preview", "TEXT"],
+      ["telemetry_source", "TEXT NOT NULL DEFAULT 'transcript'"],
+      ["context_limit_tokens", "INTEGER"],
+      ["peak_live_context_tokens", "INTEGER NOT NULL DEFAULT 0"],
+      ["peak_fill_ratio", "REAL NOT NULL DEFAULT 0"],
+      ["thinking_tokens", "INTEGER"],
+      ["response_tokens", "INTEGER"],
+      ["compaction_count", "INTEGER NOT NULL DEFAULT 0"],
+      ["run_status", "TEXT NOT NULL DEFAULT 'idle'"],
+      ["db_mtime_ms", "REAL NOT NULL DEFAULT 0"],
+      ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
+    ])
+      convColSet.has(colName) || this.db.exec(`ALTER TABLE conversations ADD COLUMN ${colName} ${colDef};`);
+    this.db.prepare("PRAGMA table_info(tool_calls)").all().some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
       "ALTER TABLE tool_calls ADD COLUMN child_conversation_ids_json TEXT NOT NULL DEFAULT '[]';"
     ), this.db.prepare("PRAGMA table_info(model_pricing)").all().some((c) => c.name === "retired") || this.db.exec("ALTER TABLE model_pricing ADD COLUMN retired INTEGER;");
     let versionRow = this.db.prepare("PRAGMA user_version").get();
@@ -8262,18 +7894,28 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       throw this.db.exec("ROLLBACK"), err;
     }
   }
-  getBillingPlan() {
-    let row = this.db.prepare("SELECT value FROM app_meta WHERE key = ?").get("billing_plan_id");
-    return isValidBillingPlanId(row?.value) ? row.value : "payg";
+  getAppMeta(key) {
+    let row = this.db.prepare("SELECT value FROM app_meta WHERE key = ?").get(key);
+    return typeof row?.value == "string" ? row.value : null;
   }
-  saveBillingPlan(plan) {
-    let safePlan = isValidBillingPlanId(plan) ? plan : "payg";
+  setAppMeta(key, value) {
     this.db.prepare(
       `
         INSERT INTO app_meta (key, value) VALUES (?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
       `
-    ).run("billing_plan_id", safePlan);
+    ).run(key, value);
+  }
+  getBillingPlan() {
+    let val = this.getAppMeta("billing_plan_id");
+    return isValidBillingPlanId(val) ? val : "payg";
+  }
+  saveBillingPlan(plan) {
+    let safePlan = isValidBillingPlanId(plan) ? plan : "payg";
+    this.setAppMeta("billing_plan_id", safePlan);
+  }
+  updateConversationRunStatus(conversationId, runStatus) {
+    this.db.prepare("UPDATE conversations SET run_status = ? WHERE conversation_id = ?").run(runStatus, conversationId);
   }
   upsertConversation(input) {
     this.db.exec("BEGIN");
@@ -8286,9 +7928,11 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
             started_at_ms, ended_at_ms, termination_reason,
             models_json, slash_commands_json, skills_used_json, has_live_hooks, has_token_telemetry,
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
+            telemetry_source, context_limit_tokens, peak_live_context_tokens, peak_fill_ratio,
+            thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             title = excluded.title,
             title_source = excluded.title_source,
@@ -8315,6 +7959,16 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
             cache_read_tokens = excluded.cache_read_tokens,
             output_tokens = excluded.output_tokens,
             peak_context_tokens = excluded.peak_context_tokens,
+            telemetry_source = excluded.telemetry_source,
+            context_limit_tokens = excluded.context_limit_tokens,
+            peak_live_context_tokens = excluded.peak_live_context_tokens,
+            peak_fill_ratio = excluded.peak_fill_ratio,
+            thinking_tokens = excluded.thinking_tokens,
+            response_tokens = excluded.response_tokens,
+            compaction_count = excluded.compaction_count,
+            run_status = excluded.run_status,
+            db_mtime_ms = excluded.db_mtime_ms,
+            db_wal_size = excluded.db_wal_size,
             active_ms = excluded.active_ms,
             model_ms = excluded.model_ms,
             tool_wall_ms = excluded.tool_wall_ms,
@@ -8352,6 +8006,16 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         input.cacheReadTokens,
         input.outputTokens,
         input.peakContextTokens,
+        input.telemetrySource ?? "transcript",
+        input.contextLimitTokens ?? null,
+        input.peakLiveContextTokens ?? 0,
+        input.peakFillRatio ?? 0,
+        input.thinkingTokens ?? null,
+        input.responseTokens ?? null,
+        input.compactionCount ?? 0,
+        input.runStatus ?? "idle",
+        input.dbMtimeMs ?? 0,
+        input.dbWalSize ?? 0,
         input.activeMs,
         input.modelMs,
         input.toolWallMs,
@@ -8414,8 +8078,10 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
           conversation_id, seq_index, step_index, turn_index, model, created_at_ms, completed_at_ms,
           model_duration_ms, input_tokens, cache_read_tokens, output_tokens, total_context_tokens,
           is_cache_miss, cache_miss_cause, thinking_chars, content_chars, tool_call_count,
-          status, attributed_summary
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          status, attributed_summary,
+          live_context_tokens, context_limit_tokens, thinking_tokens, response_tokens,
+          is_compaction, compacted_tokens
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       input.plannerSteps.forEach((s, seqIdx) => {
         insertPlanner.run(
@@ -8437,7 +8103,13 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
           s.contentChars,
           s.toolCallCount,
           s.status,
-          s.attributedSummary
+          s.attributedSummary,
+          s.liveContextTokens ?? null,
+          s.contextLimitTokens ?? null,
+          s.thinkingTokens ?? null,
+          s.responseTokens ?? null,
+          s.isCompaction ? 1 : 0,
+          s.compactedTokens ?? 0
         );
       });
       let insertTool = this.db.prepare(`
@@ -8530,7 +8202,13 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
         contentChars: Number(r.content_chars),
         toolCallCount: Number(r.tool_call_count),
         status: String(r.status),
-        attributedSummary: String(r.attributed_summary ?? "")
+        attributedSummary: String(r.attributed_summary ?? ""),
+        liveContextTokens: r.live_context_tokens !== null && r.live_context_tokens !== void 0 ? Number(r.live_context_tokens) : null,
+        contextLimitTokens: r.context_limit_tokens !== null && r.context_limit_tokens !== void 0 ? Number(r.context_limit_tokens) : null,
+        thinkingTokens: r.thinking_tokens !== null && r.thinking_tokens !== void 0 ? Number(r.thinking_tokens) : null,
+        responseTokens: r.response_tokens !== null && r.response_tokens !== void 0 ? Number(r.response_tokens) : null,
+        isCompaction: Number(r.is_compaction ?? 0) === 1,
+        compactedTokens: Number(r.compacted_tokens ?? 0)
       };
     });
   }
@@ -8675,7 +8353,7 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       if (!convId || isVirtualProjectPath(projectPath)) continue;
       let projectId = sidebarMeta.get(convId)?.projectId?.trim();
       if (!projectId || isStandaloneProjectId(projectId)) continue;
-      let weight = projectSource === "hook" || projectSource === "manual" ? 10 : projectSource === "parent" ? 5 : projectSource === "inferred" ? 2 : 1, bucket = votes.get(projectId);
+      let weight = projectSource === "hook" || projectSource === "manual" ? 10 : projectSource === "summary_db" ? 8 : projectSource === "parent" ? 5 : projectSource === "inferred" ? 2 : 1, bucket = votes.get(projectId);
       bucket || (bucket = /* @__PURE__ */ new Map(), votes.set(projectId, bucket)), bucket.set(projectPath, (bucket.get(projectPath) ?? 0) + weight);
     }
     for (let [projectId, bucket] of votes.entries()) {
@@ -8706,7 +8384,7 @@ var DatabaseSync = loadDatabaseSync(), TrackerDatabase = class {
       if (!projectId) continue;
       let nextPath = null, nextSource = null;
       if (isOutsideOfProjectId(projectId))
-        cur.projectSource !== "hook" && (nextPath = CONVERSATIONS_PROJECT_PATH, nextSource = "standalone");
+        cur.projectSource !== "hook" && cur.projectSource !== "summary_db" && (nextPath = CONVERSATIONS_PROJECT_PATH, nextSource = "standalone");
       else if (isDefaultCliProjectId(projectId))
         cur.projectSource === "unassigned" && (nextPath = CONVERSATIONS_PROJECT_PATH, nextSource = "standalone");
       else {
@@ -8773,6 +8451,16 @@ function mapStoredConversationRow(r) {
     cacheReadTokens: Number(r.cache_read_tokens),
     outputTokens: Number(r.output_tokens),
     peakContextTokens: Number(r.peak_context_tokens),
+    telemetrySource: r.telemetry_source === "db_only" ? "db_only" : "transcript",
+    contextLimitTokens: r.context_limit_tokens !== null && r.context_limit_tokens !== void 0 ? Number(r.context_limit_tokens) : null,
+    peakLiveContextTokens: Number(r.peak_live_context_tokens ?? 0),
+    peakFillRatio: Number(r.peak_fill_ratio ?? 0),
+    thinkingTokens: r.thinking_tokens !== null && r.thinking_tokens !== void 0 ? Number(r.thinking_tokens) : null,
+    responseTokens: r.response_tokens !== null && r.response_tokens !== void 0 ? Number(r.response_tokens) : null,
+    compactionCount: Number(r.compaction_count ?? 0),
+    runStatus: r.run_status === "running" || r.run_status === "killed" ? r.run_status : "idle",
+    dbMtimeMs: Number(r.db_mtime_ms ?? 0),
+    dbWalSize: Number(r.db_wal_size ?? 0),
     activeMs: Number(r.active_ms),
     modelMs: Number(r.model_ms),
     toolWallMs: Number(r.tool_wall_ms),
@@ -8794,10 +8482,1354 @@ function safeJsonParse(value, fallback) {
   }
 }
 
-// src/server/hostTheme.ts
+// src/server/hookIngestor.ts
+import crypto from "node:crypto";
+import fs6 from "node:fs";
+var DEFAULT_MAX_CHUNK_BYTES = 16 * 1024 * 1024;
+function ingestHookEvents(db, eventsPath, options = {}) {
+  if (!fs6.existsSync(eventsPath))
+    return { ingestedCount: 0, touchedConversationIds: [] };
+  if (process.platform !== "win32")
+    try {
+      fs6.chmodSync(eventsPath, 384);
+    } catch {
+    }
+  let stat = fs6.statSync(eventsPath);
+  if (stat.size === 0)
+    return { ingestedCount: 0, touchedConversationIds: [] };
+  let startOffset = db.getIndexedFile(eventsPath)?.lastOffset ?? 0;
+  if (startOffset > stat.size && (startOffset = 0), startOffset === stat.size)
+    return { ingestedCount: 0, touchedConversationIds: [] };
+  let maxChunkBytes = Math.max(
+    64,
+    options.maxChunkBytes ?? DEFAULT_MAX_CHUNK_BYTES
+  ), hardCapBytes = 64 * 1024 * 1024, windowBytes = Math.min(stat.size - startOffset, maxChunkBytes), fd = fs6.openSync(eventsPath, "r"), chunkBuf = Buffer.alloc(0), lastNewlineIdx = -1;
+  try {
+    for (; ; ) {
+      let buf = Buffer.alloc(windowBytes), bytesRead = fs6.readSync(fd, buf, 0, windowBytes, startOffset);
+      if (bytesRead <= 0)
+        return { ingestedCount: 0, touchedConversationIds: [] };
+      if (chunkBuf = buf.subarray(0, bytesRead), lastNewlineIdx = chunkBuf.lastIndexOf(10), lastNewlineIdx >= 0 || startOffset + bytesRead >= stat.size || windowBytes >= hardCapBytes)
+        break;
+      windowBytes = Math.min(stat.size - startOffset, windowBytes * 2, hardCapBytes);
+    }
+  } finally {
+    fs6.closeSync(fd);
+  }
+  if (lastNewlineIdx < 0)
+    return { ingestedCount: 0, touchedConversationIds: [] };
+  let completeBuf = chunkBuf.subarray(0, lastNewlineIdx + 1), newOffset = startOffset + lastNewlineIdx + 1, text = completeBuf.toString("utf8"), toInsert = [], touched = /* @__PURE__ */ new Set(), lines = text.split(`
+`);
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim();
+    if (!line) continue;
+    let raw;
+    try {
+      raw = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    let conversationId = typeof raw.conversationId == "string" ? raw.conversationId.trim() : "", hookEventName = typeof raw.hookEventName == "string" ? raw.hookEventName.trim() : "";
+    if (!conversationId || !hookEventName) continue;
+    touched.add(conversationId);
+    let workspacePaths = Array.isArray(raw.workspacePaths) ? raw.workspacePaths.filter((p) => typeof p == "string" && p.trim().length > 0) : [], toolCall = raw.toolCall && typeof raw.toolCall == "object" ? raw.toolCall : null, dedupKey = crypto.createHash("sha1").update(`${startOffset}:${i}:${line}`).digest("hex");
+    toInsert.push({
+      tsMs: typeof raw.tsMs == "number" ? raw.tsMs : Date.now(),
+      hookEventName,
+      conversationId,
+      workspacePaths,
+      transcriptPath: typeof raw.transcriptPath == "string" ? raw.transcriptPath : null,
+      modelName: typeof raw.modelName == "string" ? raw.modelName : null,
+      cwd: typeof raw.cwd == "string" ? raw.cwd : null,
+      stepIdx: typeof raw.stepIdx == "number" ? raw.stepIdx : null,
+      invocationNum: typeof raw.invocationNum == "number" ? raw.invocationNum : null,
+      terminationReason: typeof raw.terminationReason == "string" ? raw.terminationReason : null,
+      error: typeof raw.error == "string" ? sanitizePreviewText(raw.error, 300) : null,
+      lastUserInput: typeof raw.lastUserInput == "string" ? sanitizePreviewText(raw.lastUserInput, 500) : null,
+      toolCallId: toolCall && typeof toolCall.id == "string" ? toolCall.id : null,
+      toolName: toolCall && typeof toolCall.name == "string" ? toolCall.name : null,
+      argBytes: toolCall && typeof toolCall.argBytes == "number" ? toolCall.argBytes : null,
+      dedupKey
+    });
+  }
+  return db.insertHookEvents(toInsert), db.upsertIndexedFile({
+    path: eventsPath,
+    fileSize: stat.size,
+    mtimeMs: stat.mtimeMs,
+    lastOffset: newOffset,
+    updatedAtMs: Date.now()
+  }), {
+    ingestedCount: toInsert.length,
+    touchedConversationIds: Array.from(touched)
+  };
+}
+
+// src/server/scanner.ts
+var EMPTY_COMPANION_DB_SIG = {
+  dbPath: "",
+  exists: !1,
+  dbMtimeMs: 0,
+  walSize: 0,
+  walMtimeMs: 0
+}, IGNORED_PATH_PREFIXES = [
+  "/tmp/",
+  "/private/tmp/",
+  "/var/",
+  "/usr/",
+  "/bin/",
+  "/sbin/",
+  "/opt/",
+  "/System/",
+  "/Library/",
+  "/dev/",
+  "/etc/"
+], PROJECT_MARKERS = [
+  ".git",
+  "package.json",
+  "pyproject.toml",
+  "Cargo.toml",
+  "go.mod",
+  "pom.xml"
+];
+function defaultBrainRoots() {
+  let home = os2.homedir();
+  return [
+    { surface: "antigravity", dir: path5.join(home, ".gemini", "antigravity", "brain") },
+    { surface: "cli", dir: path5.join(home, ".gemini", "antigravity-cli", "brain") },
+    { surface: "ide", dir: path5.join(home, ".gemini", "antigravity-ide", "brain") }
+  ];
+}
+function inferSurfaceFromPath(filePath) {
+  let norm = filePath.replace(/\\/g, "/");
+  return norm.includes("/antigravity-cli/") ? "cli" : norm.includes("/antigravity-ide/") ? "ide" : norm.includes("/antigravity/") ? "antigravity" : "unknown";
+}
+function isIgnoredSystemPath(p, homeOverride) {
+  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os2.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
+  if (lower === geminiLower || lower.startsWith(`${geminiLower}/`) || norm === "/tmp" || lower === homeLower) return !0;
+  let tmpDirNorm = os2.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return tmpDirNorm && (lower === tmpDirNorm || lower.startsWith(`${tmpDirNorm}/`)) || /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata|perflogs|\$recycle\.bin)(?:\/|$)/i.test(
+    norm
+  ) || lower.includes("/appdata/local/temp/") || lower.endsWith("/appdata/local/temp") ? !0 : IGNORED_PATH_PREFIXES.some((prefix) => norm.startsWith(prefix));
+}
+var UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function resolveWorktreeMainRoot(repoDir, options = {}) {
+  if (!(!!options.readFileFn || !options.existsFn && !options.isFileFn)) return repoDir;
+  let isFileFn = options.isFileFn ?? ((p) => {
+    try {
+      return fs7.existsSync(p) && fs7.statSync(p).isFile();
+    } catch {
+      return !1;
+    }
+  }), readFileFn = options.readFileFn ?? ((p) => {
+    try {
+      return fs7.existsSync(p) && fs7.statSync(p).isFile() ? fs7.readFileSync(p, "utf8") : null;
+    } catch {
+      return null;
+    }
+  }), dotGit = pathJoin(repoDir, ".git");
+  if (!isFileFn(dotGit)) return repoDir;
+  let pointer = readFileFn(dotGit);
+  if (!pointer) return repoDir;
+  let gitDirMatch = pointer.match(/^gitdir:\s*(.+)$/im);
+  if (!gitDirMatch || !gitDirMatch[1].trim()) return repoDir;
+  let rawTarget = gitDirMatch[1].trim(), resolveLocal = (baseDir, relTarget) => isAbsoluteLocalPath(relTarget) ? relTarget : isWindowsPath(baseDir) ? path5.win32.resolve(baseDir, relTarget) : path5.posix.resolve(baseDir, relTarget), resolvedGitDir = resolveLocal(repoDir, rawTarget), commonDirText = readFileFn(pathJoin(resolvedGitDir, "commondir"));
+  if (commonDirText && commonDirText.trim()) {
+    let commonRaw = commonDirText.trim(), cleanedCommon = resolveLocal(resolvedGitDir, commonRaw).replace(/[\\/]+$/, "");
+    if (pathBaseName(cleanedCommon).toLowerCase() === ".git") {
+      let parent = pathDirName(cleanedCommon);
+      if (parent && parent !== ".") return parent;
+    }
+  }
+  let wtMatch = resolvedGitDir.replace(/[\\/]+$/, "").match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
+  return wtMatch && wtMatch[1] ? wtMatch[1] : repoDir;
+}
+function findProjectRootForPath(rawCandidatePath, options = {}) {
+  let candidatePath = unwrapFileUri(rawCandidatePath);
+  if (!candidatePath || !isAbsoluteLocalPath(candidatePath)) return null;
+  let home = options.homeDir ?? os2.homedir();
+  if (isIgnoredSystemPath(candidatePath, home)) return null;
+  let existsFn = options.existsFn ?? ((p) => fs7.existsSync(p)), isFileFn = options.isFileFn ?? ((p) => {
+    try {
+      return fs7.existsSync(p) && fs7.statSync(p).isFile();
+    } catch {
+      return !1;
+    }
+  }), winMode = isWindowsPath(candidatePath), samePath = (a, b) => {
+    let na = a.replace(/[\\/]+$/, ""), nb = b.replace(/[\\/]+$/, "");
+    return winMode ? na.toLowerCase() === nb.toLowerCase() : na === nb;
+  }, dir = candidatePath;
+  try {
+    isFileFn(candidatePath) ? dir = pathDirName(candidatePath) : !existsFn(candidatePath) && pathExtName(candidatePath) && (dir = pathDirName(candidatePath));
+  } catch {
+    dir = pathDirName(candidatePath);
+  }
+  let fallbackCandidate = null;
+  for (let depth = 0; depth < 12 && !(!dir || dir === "/" || /^[a-zA-Z]:[\\/]?$/.test(dir) || samePath(dir, home)); depth++) {
+    for (let marker of PROJECT_MARKERS)
+      try {
+        if (existsFn(pathJoin(dir, marker))) {
+          if (marker === ".git") return resolveWorktreeMainRoot(dir, options);
+          fallbackCandidate || (fallbackCandidate = dir);
+        }
+      } catch {
+      }
+    let parent = pathDirName(dir);
+    if (parent === dir || parent === ".") break;
+    dir = parent;
+  }
+  if (fallbackCandidate) return fallbackCandidate;
+  let normHome = home.replace(/\\/g, "/").replace(/\/+$/, ""), normCand = candidatePath.replace(/\\/g, "/");
+  if (winMode ? normCand.toLowerCase().startsWith(`${normHome.toLowerCase()}/`) : normCand.startsWith(`${normHome}/`)) {
+    let segs = normCand.slice(normHome.length + 1).split("/").filter(Boolean);
+    if (segs.length >= 2 && ["git", "projects", "Projects", "src", "workspace", "workspaces", "code", "dev", "repos"].includes(
+      segs[0]
+    ))
+      return pathJoin(pathJoin(home, segs[0]), segs[1]);
+  }
+  return null;
+}
+function inferProjectFromPaths(candidatePaths) {
+  let votes = /* @__PURE__ */ new Map();
+  for (let p of candidatePaths) {
+    let root = findProjectRootForPath(p);
+    if (!root) continue;
+    let hasGit = fs7.existsSync(path5.join(root, ".git"));
+    votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
+  }
+  if (votes.size === 0) return null;
+  let bestRoot = null, bestScore = -1;
+  for (let [root, score] of votes.entries())
+    score > bestScore && (bestScore = score, bestRoot = root);
+  return bestRoot;
+}
+function getSwarmMetaMtimeMs(convDir) {
+  let swarmDir = path5.join(convDir, ".system_generated", "swarm");
+  try {
+    if (!fs7.existsSync(swarmDir) || !fs7.statSync(swarmDir).isDirectory()) return 0;
+    let maxMtime = 0;
+    for (let entry of fs7.readdirSync(swarmDir, { withFileTypes: !0 })) {
+      if (!entry.isFile() || !/\.(?:json|jsonl)$/i.test(entry.name)) continue;
+      let st = fs7.statSync(path5.join(swarmDir, entry.name));
+      st.mtimeMs > maxMtime && (maxMtime = st.mtimeMs);
+    }
+    return maxMtime;
+  } catch {
+    return 0;
+  }
+}
+function collectRosterLinksFromObject(node, selfConversationId, out, depth = 0) {
+  if (!node || typeof node != "object" || depth > 6) return;
+  if (Array.isArray(node)) {
+    for (let item of node)
+      collectRosterLinksFromObject(item, selfConversationId, out, depth + 1);
+    return;
+  }
+  let obj = node, idCand = obj.conversationId ?? obj.conversation_id ?? obj.convId ?? obj.conv_id ?? obj.id;
+  if (typeof idCand == "string" && UUID_EXACT_RE.test(idCand.trim()) && idCand.trim() !== selfConversationId) {
+    let cid = idCand.trim(), roleCand = typeof obj.name == "string" && obj.name.trim() ? obj.name.trim() : typeof obj.role == "string" && obj.role.trim() ? obj.role.trim() : typeof obj.worker == "string" && obj.worker.trim() ? obj.worker.trim() : typeof obj.roster_name == "string" && obj.roster_name.trim() ? obj.roster_name.trim() : null;
+    (!out.has(cid) || roleCand && !out.get(cid).role) && out.set(cid, {
+      conversationId: cid,
+      role: roleCand ? sanitizePreviewText(roleCand, 40) : null,
+      typeName: "swarm"
+    });
+  }
+  for (let val of Object.values(obj))
+    val && typeof val == "object" && collectRosterLinksFromObject(val, selfConversationId, out, depth + 1);
+}
+function readSwarmDirMetadata(convDir, selfConversationId) {
+  if (!convDir) return null;
+  let swarmDir = path5.join(convDir, ".system_generated", "swarm");
+  try {
+    if (!fs7.existsSync(swarmDir) || !fs7.statSync(swarmDir).isDirectory())
+      return null;
+  } catch {
+    return null;
+  }
+  let hasPlan = !1, planTitle = null, tasks = {}, rosterMap = /* @__PURE__ */ new Map(), latestMtimeMs = 0, entries;
+  try {
+    entries = fs7.readdirSync(swarmDir, { withFileTypes: !0 });
+  } catch {
+    return null;
+  }
+  let MAX_META_BYTES = 1024 * 1024, extraFilesScanned = 0;
+  for (let entry of entries) {
+    if (!entry.isFile()) continue;
+    let fullPath = path5.join(swarmDir, entry.name), st;
+    try {
+      st = fs7.statSync(fullPath);
+    } catch {
+      continue;
+    }
+    if (st.mtimeMs > latestMtimeMs && (latestMtimeMs = st.mtimeMs), !(st.size === 0 || st.size > MAX_META_BYTES)) {
+      if (entry.name.toLowerCase() === "plan.json") {
+        try {
+          let parsed = JSON.parse(fs7.readFileSync(fullPath, "utf8"));
+          if (hasPlan = !0, typeof parsed?.goal?.title == "string" && parsed.goal.title.trim() && (planTitle = sanitizePreviewText(parsed.goal.title.trim(), 80)), parsed?.tasks && typeof parsed.tasks == "object" && !Array.isArray(parsed.tasks))
+            for (let [workerKey, desc] of Object.entries(parsed.tasks))
+              typeof desc == "string" && desc.trim() && (tasks[workerKey] = sanitizePreviewText(desc.trim(), 120));
+        } catch {
+        }
+        continue;
+      }
+      if (!(!/\.(?:json|jsonl)$/i.test(entry.name) || extraFilesScanned >= 8)) {
+        extraFilesScanned += 1;
+        try {
+          let text = fs7.readFileSync(fullPath, "utf8");
+          if (entry.name.toLowerCase().endsWith(".jsonl"))
+            for (let line of text.split(/\r?\n/)) {
+              let trimmed = line.trim();
+              if (trimmed)
+                try {
+                  collectRosterLinksFromObject(
+                    JSON.parse(trimmed),
+                    selfConversationId,
+                    rosterMap
+                  );
+                } catch {
+                }
+            }
+          else
+            collectRosterLinksFromObject(
+              JSON.parse(text),
+              selfConversationId,
+              rosterMap
+            );
+        } catch {
+        }
+      }
+    }
+  }
+  return {
+    hasPlan,
+    planTitle,
+    tasks,
+    rosterLinks: Array.from(rosterMap.values()),
+    latestMtimeMs
+  };
+}
+function inferConvDirFromTranscriptPath(transcriptPath) {
+  let idx = transcriptPath.replace(/\\/g, "/").lastIndexOf("/.system_generated/logs/");
+  return idx > 0 ? transcriptPath.slice(0, idx) : path5.dirname(transcriptPath);
+}
+function discoverTranscripts(roots, db) {
+  let byConv = /* @__PURE__ */ new Map();
+  for (let root of roots) {
+    if (!fs7.existsSync(root.dir)) continue;
+    let entries;
+    try {
+      entries = fs7.readdirSync(root.dir, { withFileTypes: !0 });
+    } catch {
+      continue;
+    }
+    for (let entry of entries) {
+      if (!entry.isDirectory()) continue;
+      let convId = entry.name, convDir = path5.join(root.dir, convId), candidates = [
+        path5.join(convDir, ".system_generated", "logs", "transcript_full.jsonl"),
+        path5.join(convDir, ".system_generated", "logs", "transcript.jsonl"),
+        path5.join(convDir, "transcript_full.jsonl"),
+        path5.join(convDir, "transcript.jsonl")
+      ];
+      for (let candidate of candidates)
+        try {
+          if (!fs7.existsSync(candidate)) continue;
+          let st = fs7.statSync(candidate);
+          if (!st.isFile() || st.size === 0) continue;
+          byConv.has(convId) || byConv.set(convId, {
+            conversationId: convId,
+            transcriptPath: candidate,
+            convDir,
+            surface: root.surface,
+            size: st.size,
+            mtimeMs: st.mtimeMs,
+            swarmMetaMtimeMs: getSwarmMetaMtimeMs(convDir)
+          });
+          break;
+        } catch {
+        }
+    }
+  }
+  for (let hk of db.getHookTranscriptPaths()) {
+    if (byConv.has(hk.conversationId)) continue;
+    let candidate = hk.transcriptPath;
+    if (/[\\/]transcript\.jsonl$/i.test(candidate)) {
+      let sep = candidate.endsWith("\\transcript.jsonl") ? "\\" : "/", fullVariant = candidate.slice(0, -16) + "transcript_full.jsonl";
+      sep && fs7.existsSync(fullVariant) && (candidate = fullVariant);
+    }
+    try {
+      if (!fs7.existsSync(candidate)) continue;
+      let st = fs7.statSync(candidate);
+      if (!st.isFile() || st.size === 0) continue;
+      let convDir = inferConvDirFromTranscriptPath(candidate);
+      byConv.set(hk.conversationId, {
+        conversationId: hk.conversationId,
+        transcriptPath: candidate,
+        convDir,
+        surface: inferSurfaceFromPath(candidate),
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        swarmMetaMtimeMs: convDir ? getSwarmMetaMtimeMs(convDir) : 0
+      });
+    } catch {
+    }
+  }
+  return Array.from(byConv.values());
+}
+function deriveAntigravityRoots(brainRoots) {
+  let roots = [], seenKeys = /* @__PURE__ */ new Set(), normalizeWorkspacePath = (p) => resolveWorktreeMainRoot(p);
+  for (let root of brainRoots) {
+    let cleanDir = root.dir.replace(/[\\/]+$/, "");
+    if (path5.basename(cleanDir) !== "brain") continue;
+    let rootDir = path5.dirname(cleanDir), dedupKey = path5.resolve(rootDir);
+    seenKeys.has(dedupKey) || (seenKeys.add(dedupKey), roots.push({
+      surface: root.surface,
+      rootDir,
+      summaries: readConversationSummaries(rootDir, normalizeWorkspacePath)
+    }));
+  }
+  return roots;
+}
+function findInRoots(roots, preferredSurface, lookup) {
+  if (preferredSurface && preferredSurface !== "unknown")
+    for (let root of roots) {
+      if (root.surface !== preferredSurface) continue;
+      let hit = lookup(root);
+      if (hit !== null) return hit;
+    }
+  for (let root of roots) {
+    let hit = lookup(root);
+    if (hit !== null) return hit;
+  }
+  return null;
+}
+function findSummaryRecord(roots, conversationId, preferredSurface) {
+  return findInRoots(
+    roots,
+    preferredSurface,
+    (root) => root.summaries.get(conversationId) ?? null
+  );
+}
+function getCompanionDbSigForConversation(roots, conversationId, preferredSurface) {
+  return findInRoots(roots, preferredSurface, (root) => {
+    let candidate = path5.join(root.rootDir, "conversations", `${conversationId}.db`);
+    return fs7.existsSync(candidate) ? getCompanionDbSignature(candidate) : null;
+  }) ?? EMPTY_COMPANION_DB_SIG;
+}
+function isCompanionDbUnchanged(sig, existingConv) {
+  return sig.exists ? existingConv ? Math.abs(existingConv.dbMtimeMs - sig.dbMtimeMs) < 1 && existingConv.dbWalSize === sig.walSize : !1 : !0;
+}
+function canSkipByCommonSignals(db, conversationId, existingConv, companionSig, touchedByHooks, needsEnrichmentBackfill) {
+  if (!existingConv || needsEnrichmentBackfill || !isCompanionDbUnchanged(companionSig, existingConv)) return !1;
+  let latestHookTs = db.getLatestHookTsForConversation(conversationId);
+  if (!(!touchedByHooks.has(conversationId) && latestHookTs <= existingConv.indexedAtMs)) return !1;
+  let override = db.getProjectOverride(conversationId);
+  return !override || override.updatedAtMs <= existingConv.indexedAtMs;
+}
+function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord) {
+  return summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
+}
+function mergeSummarySubagentLinks(roots, subagentLinks) {
+  for (let root of roots)
+    for (let summary of root.summaries.values()) {
+      if (!summary.parentConversationId || summary.parentConversationId === summary.conversationId)
+        continue;
+      let existing = subagentLinks.get(summary.conversationId), summaryRole = summary.subagentRole || summary.agentName || null, summaryType = summary.agentName && summary.agentName !== summaryRole ? summary.agentName : null;
+      if (!existing)
+        subagentLinks.set(summary.conversationId, {
+          parentConversationId: summary.parentConversationId,
+          role: summaryRole,
+          typeName: summaryType
+        });
+      else {
+        let nextRole = existing.role || summaryRole, nextType = existing.typeName === "swarm" ? "swarm" : existing.typeName || (summary.agentName && summary.agentName !== nextRole ? summary.agentName : null);
+        subagentLinks.set(summary.conversationId, {
+          parentConversationId: existing.parentConversationId || summary.parentConversationId,
+          role: nextRole,
+          typeName: nextType
+        });
+      }
+    }
+}
+function updateProjectIdSiblingMap(projectIdToPath, conversationId, projectPath, projectSource, sidebarTitles) {
+  let itemSidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
+  itemSidebarProjectId && !isStandaloneProjectId(itemSidebarProjectId) && !isVirtualProjectPath(projectPath) && (projectSource === "hook" || projectSource === "manual" || projectSource === "summary_db" || !projectIdToPath.has(itemSidebarProjectId)) && projectIdToPath.set(itemSidebarProjectId, projectPath);
+}
+function resolveConversationTitles(conversationId, isSubagent, sidebarTitles, summaryRecord) {
+  let sidebarEntry = sidebarTitles.get(conversationId), customTitle = sidebarEntry?.isCustomTitle && sidebarEntry.title.trim() ? sidebarEntry.title.trim() : null, summaryTitle = summaryRecord?.title?.trim() ? sanitizePreviewText(summaryRecord.title.trim(), 120) : null, subagentSummaryRole = isSubagent && !summaryTitle && summaryRecord?.subagentRole?.trim() ? sanitizePreviewText(summaryRecord.subagentRole.trim(), 120) : null, nonCustomSidebarTitle = !isSubagent && !sidebarEntry?.isCustomTitle && sidebarEntry?.title.trim() ? sidebarEntry.title.trim() : null;
+  return {
+    customTitle,
+    summaryTitle,
+    subagentSummaryRole,
+    nonCustomSidebarTitle
+  };
+}
+function buildEffectiveSyncTitles(sidebarTitles, roots, subagentLinks) {
+  let merged = /* @__PURE__ */ new Map();
+  for (let [convId, entry] of sidebarTitles.entries()) {
+    if (entry.isCustomTitle && entry.title.trim()) {
+      merged.set(convId, entry);
+      continue;
+    }
+    let summaryTitle = findSummaryRecord(roots, convId)?.title?.trim();
+    summaryTitle ? merged.set(convId, {
+      ...entry,
+      title: sanitizePreviewText(summaryTitle, 120)
+    }) : merged.set(convId, entry);
+  }
+  for (let root of roots)
+    for (let summary of root.summaries.values()) {
+      if (summary.parentConversationId || subagentLinks.has(summary.conversationId))
+        continue;
+      let cleanSummaryTitle = summary.title.trim();
+      !cleanSummaryTitle || merged.has(summary.conversationId) || merged.set(summary.conversationId, {
+        title: sanitizePreviewText(cleanSummaryTitle, 120),
+        isCustomTitle: !1
+      });
+    }
+  return merged;
+}
+function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, sidebarTitles, projectIdToPath, summaryWorkspacePaths = []) {
+  let link = subagentLinks.get(conversationId) ?? null, parentConversationId = link?.parentConversationId ?? null, subagentRole = link?.role ?? null, subagentType = link?.typeName ?? null, manual = db.getProjectOverride(conversationId);
+  if (manual)
+    return {
+      projectPath: manual.projectPath,
+      projectSource: "manual",
+      parentConversationId,
+      subagentRole,
+      subagentType
+    };
+  if (parentConversationId) {
+    let parentOverride = db.getProjectOverride(parentConversationId);
+    if (parentOverride)
+      return {
+        projectPath: parentOverride.projectPath,
+        projectSource: "parent",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+    let parentRow = db.getConversationRecord(parentConversationId);
+    if (parentRow && parentRow.projectPath && parentRow.projectPath !== UNASSIGNED_PROJECT_PATH)
+      return {
+        projectPath: parentRow.projectPath,
+        projectSource: "parent",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+  }
+  for (let ev of hookEvents) {
+    for (let wp of ev.workspacePaths)
+      if (wp) {
+        let normalizedWp = resolveWorktreeMainRoot(wp);
+        if (!isIgnoredSystemPath(normalizedWp))
+          return {
+            projectPath: normalizedWp,
+            projectSource: "hook",
+            parentConversationId,
+            subagentRole,
+            subagentType
+          };
+      }
+    if (ev.cwd) {
+      let normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
+      if (!isIgnoredSystemPath(normalizedCwd))
+        return {
+          projectPath: normalizedCwd,
+          projectSource: "hook",
+          parentConversationId,
+          subagentRole,
+          subagentType
+        };
+    }
+  }
+  for (let wp of summaryWorkspacePaths)
+    if (wp) {
+      let normalizedWp = resolveWorktreeMainRoot(wp);
+      if (!isIgnoredSystemPath(normalizedWp))
+        return {
+          projectPath: normalizedWp,
+          projectSource: "summary_db",
+          parentConversationId,
+          subagentRole,
+          subagentType
+        };
+    }
+  let sidebarProjectId = sidebarTitles.get(conversationId)?.projectId?.trim() ?? "";
+  if (isOutsideOfProjectId(sidebarProjectId))
+    return {
+      projectPath: CONVERSATIONS_PROJECT_PATH,
+      projectSource: "standalone",
+      parentConversationId,
+      subagentRole,
+      subagentType
+    };
+  if (sidebarProjectId && !isStandaloneProjectId(sidebarProjectId)) {
+    let siblingPath = projectIdToPath.get(sidebarProjectId);
+    if (siblingPath)
+      return {
+        projectPath: siblingPath,
+        projectSource: "sidebar",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+  }
+  if (parsed) {
+    let inferred = inferProjectFromPaths(parsed.candidatePaths);
+    if (inferred)
+      return {
+        projectPath: inferred,
+        projectSource: "inferred",
+        parentConversationId,
+        subagentRole,
+        subagentType
+      };
+  }
+  return isDefaultCliProjectId(sidebarProjectId) ? {
+    projectPath: CONVERSATIONS_PROJECT_PATH,
+    projectSource: "standalone",
+    parentConversationId,
+    subagentRole,
+    subagentType
+  } : {
+    projectPath: UNASSIGNED_PROJECT_PATH,
+    projectSource: "unassigned",
+    parentConversationId,
+    subagentRole,
+    subagentType
+  };
+}
+var inFlightScans = /* @__PURE__ */ new Map();
+function runScan(options) {
+  let key = options.db.dbPath, existing = inFlightScans.get(key);
+  if (existing) return existing;
+  let promise = runScanInternal(options).finally(() => {
+    inFlightScans.delete(key);
+  });
+  return inFlightScans.set(key, promise), promise;
+}
+async function runScanInternal(options) {
+  let { db, dataDir } = options, eventsPath = options.eventsPath ?? path5.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
+    () => /* @__PURE__ */ new Map()
+  ), antigravityRoots = deriveAntigravityRoots(brainRoots), needsEnrichmentBackfill = db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION, hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], companionSigByConvId = /* @__PURE__ */ new Map(), skipped = 0, runStatusUpdated = 0;
+  for (let item of discovered) {
+    let indexed = db.getIndexedFile(item.transcriptPath), existingConv = db.getConversationRecord(item.conversationId), companionSig = getCompanionDbSigForConversation(
+      antigravityRoots,
+      item.conversationId,
+      item.surface
+    );
+    if (companionSigByConvId.set(item.conversationId, companionSig), indexed !== null && indexed.fileSize === item.size && Math.abs(indexed.mtimeMs - item.mtimeMs) < 1 && (!existingConv || item.swarmMetaMtimeMs <= existingConv.indexedAtMs) && canSkipByCommonSignals(
+      db,
+      item.conversationId,
+      existingConv,
+      companionSig,
+      touchedByHooks,
+      needsEnrichmentBackfill
+    )) {
+      maybeSyncSkippedRunStatus(
+        db,
+        item.conversationId,
+        existingConv,
+        findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+      ) && (runStatusUpdated += 1), skipped += 1;
+      continue;
+    }
+    toProcess.push(item);
+  }
+  let transcriptConvIds = new Set(discovered.map((d) => d.conversationId)), seenDbOnlyIds = /* @__PURE__ */ new Set(), dbOnlyToProcess = [], dbOnlyDiscoveredCount = 0;
+  for (let root of antigravityRoots) {
+    let convDbDir = path5.join(root.rootDir, "conversations");
+    if (!fs7.existsSync(convDbDir)) continue;
+    let entries;
+    try {
+      entries = fs7.readdirSync(convDbDir, { withFileTypes: !0 });
+    } catch {
+      continue;
+    }
+    for (let entry of entries) {
+      if (!entry.isFile() || entry.name.startsWith(".") || !entry.name.toLowerCase().endsWith(".db")) continue;
+      let convId = entry.name.slice(0, -3);
+      if (!convId || transcriptConvIds.has(convId) || seenDbOnlyIds.has(convId))
+        continue;
+      seenDbOnlyIds.add(convId);
+      let dbPath = path5.join(convDbDir, entry.name), companionSig = getCompanionDbSignature(dbPath);
+      if (!companionSig.exists) continue;
+      let existingConv = db.getConversationRecord(convId);
+      if (canSkipByCommonSignals(
+        db,
+        convId,
+        existingConv,
+        companionSig,
+        touchedByHooks,
+        needsEnrichmentBackfill
+      )) {
+        maybeSyncSkippedRunStatus(
+          db,
+          convId,
+          existingConv,
+          findSummaryRecord(antigravityRoots, convId, root.surface)
+        ) && (runStatusUpdated += 1), dbOnlyDiscoveredCount += 1, skipped += 1;
+        continue;
+      }
+      dbOnlyToProcess.push({
+        conversationId: convId,
+        dbPath,
+        surface: root.surface,
+        companionSig
+      });
+    }
+  }
+  let swarmMetaMap = /* @__PURE__ */ new Map();
+  for (let item of discovered)
+    if (item.swarmMetaMtimeMs > 0 || item.convDir) {
+      let meta = readSwarmDirMetadata(item.convDir, item.conversationId);
+      meta && swarmMetaMap.set(item.conversationId, meta);
+    }
+  let parsedMap = /* @__PURE__ */ new Map();
+  for (let item of toProcess)
+    try {
+      let parsed = await parseTranscriptFile(
+        item.transcriptPath,
+        item.conversationId
+      );
+      parsedMap.set(item.conversationId, parsed);
+    } catch {
+    }
+  let subagentLinks = db.getSubagentLinkMap();
+  for (let [convId, parsed] of parsedMap.entries())
+    for (let tc of parsed.toolCalls) {
+      let links = tc.childLinks && tc.childLinks.length > 0 ? tc.childLinks : tc.childConversationId ? [{ conversationId: tc.childConversationId, role: null, typeName: null }] : [];
+      if (links.length === 0) continue;
+      let roleMatch = tc.argsPreview.match(/Role:\s*([^|]+)/i), typeMatch = tc.argsPreview.match(/Type:\s*([^|]+)/i), fallbackRole = roleMatch ? roleMatch[1].trim() : null, fallbackType = typeMatch ? typeMatch[1].trim() : null;
+      for (let link of links)
+        subagentLinks.set(link.conversationId, {
+          parentConversationId: convId,
+          role: link.role ?? fallbackRole,
+          typeName: link.typeName ?? fallbackType
+        });
+    }
+  for (let [convId, swarmMeta] of swarmMetaMap.entries())
+    for (let link of swarmMeta.rosterLinks) {
+      let existing = subagentLinks.get(link.conversationId);
+      existing ? !existing.role && link.role && subagentLinks.set(link.conversationId, {
+        ...existing,
+        role: link.role,
+        typeName: existing.typeName ?? "swarm"
+      }) : subagentLinks.set(link.conversationId, {
+        parentConversationId: convId,
+        role: link.role,
+        typeName: "swarm"
+      });
+    }
+  mergeSummarySubagentLinks(antigravityRoots, subagentLinks);
+  let swarmParentsSet = /* @__PURE__ */ new Set();
+  for (let link of subagentLinks.values())
+    link.typeName === "swarm" && swarmParentsSet.add(link.parentConversationId);
+  let sortByParentFirst = (items) => {
+    items.sort((a, b) => {
+      let aSummary = findSummaryRecord(antigravityRoots, a.conversationId, a.surface), bSummary = findSummaryRecord(antigravityRoots, b.conversationId, b.surface), aDepth = aSummary && aSummary.nestingDepth > 0 ? aSummary.nestingDepth : subagentLinks.has(a.conversationId) ? 1 : 0, bDepth = bSummary && bSummary.nestingDepth > 0 ? bSummary.nestingDepth : subagentLinks.has(b.conversationId) ? 1 : 0;
+      return aDepth - bDepth;
+    });
+  };
+  sortByParentFirst(toProcess), sortByParentFirst(dbOnlyToProcess);
+  let projectIdToPath = db.buildProjectIdPathMap(sidebarTitles), indexedCount = 0;
+  for (let item of toProcess) {
+    let parsed = parsedMap.get(item.conversationId);
+    if (parsed)
+      try {
+        let summaryRecord = findSummaryRecord(
+          antigravityRoots,
+          item.conversationId,
+          item.surface
+        ), companionSig = companionSigByConvId.get(item.conversationId) ?? EMPTY_COMPANION_DB_SIG, genMetadata = companionSig.exists ? readConversationGenMetadata(companionSig.dbPath) : void 0, hookEvents = db.getHookEventsForConversation(item.conversationId), meta = resolveProject(
+          item.conversationId,
+          parsed,
+          hookEvents,
+          db,
+          subagentLinks,
+          sidebarTitles,
+          projectIdToPath,
+          summaryRecord?.workspacePaths ?? []
+        );
+        updateProjectIdSiblingMap(
+          projectIdToPath,
+          item.conversationId,
+          meta.projectPath,
+          meta.projectSource,
+          sidebarTitles
+        );
+        let swarmMeta = swarmMetaMap.get(item.conversationId), swarmRole = meta.subagentType === "swarm" || parsed.detectedSwarmRole === "worker" ? "worker" : swarmMeta?.hasPlan || swarmParentsSet.has(item.conversationId) || parsed.detectedSwarmRole === "coordinator" ? "coordinator" : null, swarmTitle = parsed.swarmTitle || swarmMeta?.planTitle || null, swarmTasks = swarmMeta?.tasks && Object.keys(swarmMeta.tasks).length > 0 ? swarmMeta.tasks : void 0, isSubagent = !!meta.parentConversationId, titleChoice = resolveConversationTitles(
+          item.conversationId,
+          isSubagent,
+          sidebarTitles,
+          summaryRecord
+        ), sidebarTitleForAnalyze = isSubagent ? null : titleChoice.customTitle ?? titleChoice.summaryTitle ?? titleChoice.nonCustomSidebarTitle ?? null, analyzed = analyzeConversation(parsed, hookEvents, {
+          surface: item.surface,
+          ...meta,
+          sidebarTitle: sidebarTitleForAnalyze,
+          swarmRole,
+          swarmTitle,
+          swarmTasks,
+          genMetadata,
+          telemetrySource: "transcript",
+          runStatus: summaryRecord?.runStatus ?? "idle",
+          dbMtimeMs: companionSig.dbMtimeMs,
+          dbWalSize: companionSig.walSize,
+          autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+        });
+        if (isSubagent) {
+          let subagentTitleOverride = titleChoice.customTitle ?? titleChoice.summaryTitle ?? titleChoice.subagentSummaryRole;
+          subagentTitleOverride && (analyzed.title = subagentTitleOverride, (titleChoice.customTitle || titleChoice.summaryTitle) && (analyzed.titleSource = "sidebar"));
+        }
+        db.upsertConversation(analyzed), db.upsertIndexedFile({
+          path: item.transcriptPath,
+          fileSize: item.size,
+          mtimeMs: item.mtimeMs,
+          lastOffset: item.size,
+          updatedAtMs: Date.now()
+        }), indexedCount += 1;
+      } catch (err) {
+        process.stderr.write(
+          `[flight-recorder] skip conversation ${item.conversationId}: ${err instanceof Error ? err.message : String(err)}
+`
+        );
+      }
+  }
+  for (let item of dbOnlyToProcess)
+    try {
+      let genMetadata = readConversationGenMetadata(item.dbPath);
+      if (genMetadata.length === 0)
+        continue;
+      dbOnlyDiscoveredCount += 1;
+      let summaryRecord = findSummaryRecord(
+        antigravityRoots,
+        item.conversationId,
+        item.surface
+      ), trajectoryMeta = readTrajectoryMetadataBlob(item.dbPath), hookEvents = db.getHookEventsForConversation(item.conversationId), summaryWorkspaceCandidates = summaryRecord && summaryRecord.workspacePaths.length > 0 ? [...summaryRecord.workspacePaths, ...trajectoryMeta?.workspacePaths ?? []] : trajectoryMeta?.workspacePaths ?? [], meta = resolveProject(
+        item.conversationId,
+        null,
+        hookEvents,
+        db,
+        subagentLinks,
+        sidebarTitles,
+        projectIdToPath,
+        summaryWorkspaceCandidates
+      );
+      updateProjectIdSiblingMap(
+        projectIdToPath,
+        item.conversationId,
+        meta.projectPath,
+        meta.projectSource,
+        sidebarTitles
+      );
+      let isSubagent = !!meta.parentConversationId, titleChoice = resolveConversationTitles(
+        item.conversationId,
+        isSubagent,
+        sidebarTitles,
+        summaryRecord
+      ), resolvedTitle = titleChoice.customTitle ?? titleChoice.summaryTitle ?? titleChoice.subagentSummaryRole ?? (isSubagent && meta.subagentRole ? sanitizePreviewText(meta.subagentRole, 120) : null) ?? titleChoice.nonCustomSidebarTitle ?? "", startedAtMs = trajectoryMeta?.startedAtMs ?? 0, endedAtMs = Math.max(
+        summaryRecord?.lastModifiedMs ?? 0,
+        item.companionSig.walMtimeMs,
+        item.companionSig.dbMtimeMs
+      ), analyzed = analyzeDbOnlyConversation({
+        conversationId: item.conversationId,
+        surface: item.surface,
+        projectPath: meta.projectPath,
+        projectSource: meta.projectSource,
+        title: resolvedTitle,
+        parentConversationId: meta.parentConversationId,
+        subagentRole: meta.subagentRole,
+        subagentType: meta.subagentType,
+        runStatus: summaryRecord?.runStatus ?? "idle",
+        startedAtMs,
+        endedAtMs,
+        dbPath: item.dbPath,
+        dbMtimeMs: item.companionSig.dbMtimeMs,
+        dbWalSize: item.companionSig.walSize,
+        genMetadata,
+        autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
+      });
+      db.upsertConversation(analyzed), indexedCount += 1;
+    } catch (err) {
+      process.stderr.write(
+        `[flight-recorder] skip db-only conversation ${item.conversationId}: ${err instanceof Error ? err.message : String(err)}
+`
+      );
+    }
+  for (let [childId, link] of subagentLinks.entries()) {
+    let childRow = db.getConversationRecord(childId), parentRow = db.getConversationRecord(link.parentConversationId);
+    if (!childRow || !parentRow) continue;
+    let needsLinkUpdate = childRow.parentConversationId !== link.parentConversationId || link.role !== null && childRow.subagentRole !== link.role || link.typeName !== null && childRow.subagentType !== link.typeName, needsProjectInherit = childRow.projectSource !== "manual" && parentRow.projectPath !== "Unassigned" && childRow.projectPath !== parentRow.projectPath, needsTitleUpdate = (childRow.title === childId.slice(0, 8) || !childRow.title) && !!(link.role || link.typeName), needsSwarmWorkerRole = link.typeName === "swarm" && childRow.swarmRole !== "worker";
+    (needsLinkUpdate || needsProjectInherit || needsTitleUpdate || needsSwarmWorkerRole) && db.db.prepare(`
+          UPDATE conversations
+          SET parent_conversation_id = ?,
+              subagent_role = COALESCE(?, subagent_role),
+              subagent_type = COALESCE(?, subagent_type),
+              swarm_role = CASE WHEN ? = 'swarm' THEN 'worker' ELSE swarm_role END,
+              title = CASE WHEN title = ? OR title = '' THEN COALESCE(?, ?, title) ELSE title END,
+              project_path = CASE WHEN project_source != 'manual' AND ? != 'Unassigned' THEN ? ELSE project_path END,
+              project_source = CASE WHEN project_source != 'manual' AND ? != 'Unassigned' THEN 'parent' ELSE project_source END
+          WHERE conversation_id = ?
+        `).run(
+      link.parentConversationId,
+      link.role,
+      link.typeName,
+      link.typeName ?? "",
+      childId.slice(0, 8),
+      link.role,
+      link.typeName,
+      parentRow.projectPath,
+      parentRow.projectPath,
+      parentRow.projectPath,
+      childId
+    ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
+  }
+  let effectiveTitlesForSync = buildEffectiveSyncTitles(
+    sidebarTitles,
+    antigravityRoots,
+    subagentLinks
+  ), titlesUpdated = effectiveTitlesForSync.size > 0 ? db.syncSidebarTitles(effectiveTitlesForSync) : 0, projectsUpdated = sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
+  return needsEnrichmentBackfill && db.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION), {
+    hookEventsIngested: hookResult.ingestedCount,
+    transcriptsDiscovered: discovered.length + dbOnlyDiscoveredCount,
+    transcriptsIndexed: indexedCount,
+    transcriptsSkipped: skipped,
+    titlesUpdated,
+    projectsUpdated,
+    runStatusUpdated
+  };
+}
+
+// src/server/updateCheck.ts
+import fs8 from "node:fs";
+import path6 from "node:path";
+
+// src/shared/updateCheck.ts
+var SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i;
+function parseSemver(raw) {
+  let match = SEMVER_RE.exec(raw.trim());
+  if (!match) return null;
+  let major = Number(match[1]), minor = Number(match[2]), patch = Number(match[3]);
+  return !Number.isSafeInteger(major) || !Number.isSafeInteger(minor) || !Number.isSafeInteger(patch) ? null : {
+    major,
+    minor,
+    patch,
+    prerelease: match[4] ?? null
+  };
+}
+function comparePrerelease(a, b) {
+  let aParts = a.split("."), bParts = b.split("."), len = Math.max(aParts.length, bParts.length);
+  for (let i = 0; i < len; i++) {
+    let ap = aParts[i], bp = bParts[i];
+    if (ap === void 0) return -1;
+    if (bp === void 0) return 1;
+    if (ap === bp) continue;
+    let aNum = /^\d+$/.test(ap), bNum = /^\d+$/.test(bp);
+    if (aNum && bNum) {
+      let diff = Number(ap) - Number(bp);
+      if (diff !== 0) return diff < 0 ? -1 : 1;
+    } else return aNum !== bNum ? aNum ? -1 : 1 : ap < bp ? -1 : 1;
+  }
+  return 0;
+}
+function compareSemver(a, b) {
+  let pa = parseSemver(a), pb = parseSemver(b);
+  return !pa || !pb ? null : pa.major !== pb.major ? pa.major < pb.major ? -1 : 1 : pa.minor !== pb.minor ? pa.minor < pb.minor ? -1 : 1 : pa.patch !== pb.patch ? pa.patch < pb.patch ? -1 : 1 : pa.prerelease === pb.prerelease ? 0 : pa.prerelease === null ? 1 : pb.prerelease === null ? -1 : comparePrerelease(pa.prerelease, pb.prerelease);
+}
+function buildGitPullCommand(pluginRoot, platform = process.platform) {
+  return platform === "win32" ? `git -C "${pluginRoot.replace(/"/g, '\\"')}" pull` : /^[a-zA-Z0-9._/~-]+$/.test(pluginRoot) ? `git -C ${pluginRoot} pull` : `git -C '${pluginRoot.replace(/'/g, "'\\''")}' pull`;
+}
+
+// src/server/updateCheck.ts
+var FALLBACK_PLUGIN_VERSION = "0.8.4", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
+function readInstalledVersion(pluginRoot) {
+  if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
+  try {
+    let manifestPath = path6.join(pluginRoot, "plugin.json");
+    if (!fs8.existsSync(manifestPath)) return FALLBACK_PLUGIN_VERSION;
+    let raw = JSON.parse(fs8.readFileSync(manifestPath, "utf8"));
+    if (typeof raw.version == "string" && parseSemver(raw.version))
+      return raw.version.trim().replace(/^v/i, "");
+  } catch {
+  }
+  return FALLBACK_PLUGIN_VERSION;
+}
+function detectInstallMethod(pluginRoot) {
+  if (!pluginRoot) return "zip";
+  try {
+    if (fs8.existsSync(path6.join(pluginRoot, ".git")))
+      return "git";
+    let dirName = path6.basename(pluginRoot);
+    if (/^-?\d{10,}$/.test(dirName))
+      return "marketplace";
+    for (let marker of [
+      ".marketplace",
+      ".antigravity-marketplace",
+      "install_metadata.json"
+    ])
+      if (fs8.existsSync(path6.join(pluginRoot, marker)))
+        return "marketplace";
+    let manifestPath = path6.join(pluginRoot, "plugin.json");
+    if (fs8.existsSync(manifestPath)) {
+      let raw = JSON.parse(fs8.readFileSync(manifestPath, "utf8"));
+      if (typeof raw.source == "string" && /(?:marketplace|antigravity-plugins-)/i.test(raw.source))
+        return "marketplace";
+    }
+    return "zip";
+  } catch {
+    return "zip";
+  }
+}
+async function readBoundedJson(res) {
+  let contentLength = Number(res.headers.get("content-length") || "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES)
+    return { ok: !1, message: "Remote manifest exceeded expected size." };
+  let rawText = await res.text();
+  if (Buffer.byteLength(rawText, "utf8") > MAX_RESPONSE_BYTES)
+    return { ok: !1, message: "Remote manifest exceeded expected size." };
+  try {
+    let parsed = JSON.parse(rawText);
+    return !parsed || typeof parsed != "object" || Array.isArray(parsed) ? { ok: !1, message: "Remote manifest did not contain a valid version." } : { ok: !0, data: parsed };
+  } catch {
+    return { ok: !1, message: "Remote manifest did not contain a valid version." };
+  }
+}
+function sanitizeReleaseUrl(candidate, tagName) {
+  return typeof candidate == "string" && candidate.startsWith(`${REPO_URL}/`) ? candidate : `${REPO_URL}/releases/tag/${encodeURIComponent(tagName)}`;
+}
+async function fetchLatestVersionInfo(fetchImpl, timeoutMs) {
+  let relRes = await fetchImpl(REMOTE_RELEASE_URL, {
+    headers: {
+      "User-Agent": "flight-recorder",
+      Accept: "application/vnd.github+json"
+    },
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+  if (relRes.ok) {
+    let body = await readBoundedJson(relRes);
+    if (!body.ok) return body;
+    let d = body.data;
+    if (typeof d.tag_name == "string" && d.draft !== !0 && d.prerelease !== !0 && parseSemver(d.tag_name)) {
+      let cleanTag = d.tag_name.trim();
+      return {
+        ok: !0,
+        latestVersion: cleanTag.replace(/^v/i, ""),
+        releaseUrl: sanitizeReleaseUrl(d.html_url, cleanTag),
+        source: "github_release"
+      };
+    }
+    return { ok: !1, message: "Remote release did not contain a valid version." };
+  }
+  if (relRes.status === 404 || relRes.status === 403 || relRes.status === 429) {
+    let manRes = await fetchImpl(REMOTE_MANIFEST_URL, {
+      headers: {
+        "User-Agent": "flight-recorder",
+        Accept: "application/json"
+      },
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!manRes.ok)
+      return { ok: !1, message: `GitHub returned HTTP ${manRes.status}.` };
+    let body = await readBoundedJson(manRes);
+    if (!body.ok) return body;
+    let d = body.data;
+    return d.name !== "flight-recorder" || typeof d.version != "string" || !parseSemver(d.version) ? {
+      ok: !1,
+      message: "Remote manifest did not contain a valid version."
+    } : {
+      ok: !0,
+      latestVersion: d.version.trim().replace(/^v/i, ""),
+      releaseUrl: REPO_URL,
+      source: "manifest"
+    };
+  }
+  return { ok: !1, message: `GitHub returned HTTP ${relRes.status}.` };
+}
+async function checkForUpdate(opts = {}) {
+  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2, cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, nowMs = opts.nowMs ?? Date.now(), useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
+  if (useCache) {
+    let cached = checkCache.get(cacheKey);
+    if (cached && nowMs < cached.expiresAtMs)
+      return cached.result;
+  }
+  let currentVersion = readInstalledVersion(pluginRoot), installMethod = detectInstallMethod(pluginRoot), updateCommand = installMethod === "git" && pluginRoot ? buildGitPullCommand(pluginRoot, platform) : null, baseResult = {
+    currentVersion,
+    installMethod,
+    pluginRoot,
+    updateCommand,
+    repoUrl: REPO_URL,
+    checkedAtMs: nowMs
+  };
+  try {
+    let fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
+    if (!fetched.ok)
+      return {
+        ...baseResult,
+        status: "error",
+        latestVersion: null,
+        message: fetched.message
+      };
+    let cmp = compareSemver(currentVersion, fetched.latestVersion);
+    if (cmp === null)
+      return {
+        ...baseResult,
+        status: "error",
+        latestVersion: null,
+        message: "Unable to compare installed and remote versions."
+      };
+    let result = {
+      ...baseResult,
+      status: cmp < 0 ? "update_available" : "up_to_date",
+      latestVersion: fetched.latestVersion,
+      releaseUrl: fetched.releaseUrl,
+      source: fetched.source
+    };
+    return useCache && checkCache.set(cacheKey, {
+      expiresAtMs: nowMs + cacheTtlMs,
+      result
+    }), result;
+  } catch (err) {
+    let name = err instanceof Error ? err.name : "";
+    return {
+      ...baseResult,
+      status: "error",
+      latestVersion: null,
+      message: name === "TimeoutError" || name === "AbortError" ? "Request timed out." : "Could not reach GitHub (offline or blocked)."
+    };
+  }
+}
+
+// src/server/appService.ts
+var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
+  id: external_exports.string().min(1).max(160),
+  pattern: external_exports.string().min(1).max(160),
+  label: external_exports.string().min(1).max(160),
+  inputPer1M: external_exports.number().finite().min(0).max(1e5),
+  cacheReadPer1M: external_exports.number().finite().min(0).max(1e5),
+  outputPer1M: external_exports.number().finite().min(0).max(1e5),
+  enabled: external_exports.boolean(),
+  retired: external_exports.boolean().optional()
+}), dashboardQueryShape = {
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema,
+  skipScan: external_exports.boolean().optional()
+}, DashboardQuerySchema = external_exports.object(dashboardQueryShape), projectDetailQueryShape = {
+  projectPath: external_exports.string().min(1).max(2048),
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, ProjectDetailQuerySchema = external_exports.object(projectDetailQueryShape), chatDetailQueryShape = {
+  conversationId: external_exports.string().min(1).max(256)
+}, ChatDetailQuerySchema = external_exports.object(chatDetailQueryShape), rescanQueryShape = {
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema,
+  onlyIfChanged: external_exports.boolean().optional()
+}, RescanQuerySchema = external_exports.object(rescanQueryShape), updatePricingShape = {
+  rules: external_exports.array(pricingRuleSchema).max(100),
+  billingPlan: billingPlanSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, UpdatePricingSchema = external_exports.object(updatePricingShape), assignProjectShape = {
+  conversationId: external_exports.string().min(1).max(128),
+  projectPath: external_exports.string().max(1024),
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, AssignProjectSchema = external_exports.object(assignProjectShape), AppServiceError = class extends Error {
+  statusCode;
+  constructor(message, statusCode = 400) {
+    super(message), this.name = "AppServiceError", this.statusCode = statusCode;
+  }
+};
+function readUiHtml(uiHtmlPath) {
+  let overridePath = process.env.FLIGHT_RECORDER_APP_HTML, target = overridePath && overridePath.trim() ? overridePath.trim() : uiHtmlPath;
+  if (fs9.existsSync(target)) {
+    let html = fs9.readFileSync(target, "utf8");
+    if (html.trim().length > 0) return html;
+  }
+  return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Flight Recorder</h3><p>UI bundle not found at ${target}. Run <code>npm run build</code>.</p></body></html>`;
+}
+function createTrackerAppService(ctx) {
+  let scanNow = async () => runScan({
+    db: ctx.db,
+    dataDir: ctx.dataDir,
+    brainRoots: ctx.brainRoots,
+    eventsPath: ctx.eventsPath,
+    fetchSidebarTitles: ctx.fetchSidebarTitles
+  });
+  return {
+    scanNow,
+    async getDashboardData(input = {}) {
+      return input.skipScan || await scanNow(), buildDashboardData(ctx.db, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      });
+    },
+    async getProjectDetail(input) {
+      let detail = buildProjectDetail(ctx.db, input.projectPath, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      });
+      if (detail || (await scanNow(), detail = buildProjectDetail(ctx.db, input.projectPath, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      })), !detail)
+        throw new AppServiceError(`Project not found: ${input.projectPath}`, 404);
+      return detail;
+    },
+    async getChatDetail(input) {
+      let detail = buildConversationDetail(ctx.db, input.conversationId);
+      if (detail || (await scanNow(), detail = buildConversationDetail(ctx.db, input.conversationId)), !detail)
+        throw new AppServiceError(
+          `Conversation not found: ${input.conversationId}`,
+          404
+        );
+      return detail;
+    },
+    async rescanAll(input = {}) {
+      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0;
+      if (input.onlyIfChanged && !changed)
+        return {
+          stats,
+          changed: !1,
+          scannedAtMs
+        };
+      let dashboard = buildDashboardData(ctx.db, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      });
+      return {
+        stats,
+        changed,
+        scannedAtMs,
+        dashboard
+      };
+    },
+    async updatePricing(input) {
+      return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: buildDashboardData(ctx.db, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      }) };
+    },
+    async assignProject(input) {
+      ctx.db.setProjectOverride(
+        input.conversationId,
+        input.projectPath.trim() || "Unassigned"
+      );
+      let dashboard = buildDashboardData(ctx.db, {
+        preset: input.timeRange,
+        sinceMs: input.sinceMs
+      }), chatDetail = buildConversationDetail(ctx.db, input.conversationId);
+      return {
+        dashboard,
+        chatDetail
+      };
+    },
+    async checkUpdate() {
+      return checkForUpdate({ pluginRoot: ctx.pluginRoot });
+    }
+  };
+}
+
+// src/server/dataDir.ts
 import fs10 from "node:fs";
-import os4 from "node:os";
+import os3 from "node:os";
 import path7 from "node:path";
+var UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/;
+function isValidExpandedPath(raw) {
+  if (typeof raw != "string") return !1;
+  let trimmed = raw.trim();
+  return !(!trimmed || UNEXPANDED_TEMPLATE_RE.test(trimmed));
+}
+function parseCliDataDir(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    let arg = argv[i];
+    if (arg.startsWith("--data-dir=")) {
+      let val = arg.slice(11).trim();
+      if (isValidExpandedPath(val)) return val;
+    } else if (arg === "--data-dir" && argv[i + 1]) {
+      let val = argv[i + 1].trim();
+      if (isValidExpandedPath(val)) return val;
+    }
+  }
+  return null;
+}
+function deriveAppDataRootFromSidecarDir(sidecarDataDir) {
+  let idx = sidecarDataDir.replace(/\\/g, "/").lastIndexOf("/sidecar_data/");
+  return idx <= 0 ? null : sidecarDataDir.slice(0, idx);
+}
+function newestTelemetryMtimeMs(dirPath) {
+  let newest = 0;
+  for (let filename of ["tracker.sqlite", "events.jsonl"]) {
+    let filePath = path7.join(dirPath, filename);
+    try {
+      if (!fs10.existsSync(filePath)) continue;
+      let st = fs10.statSync(filePath);
+      st.isFile() && st.mtimeMs > newest && (newest = st.mtimeMs);
+    } catch {
+    }
+  }
+  return newest;
+}
+function directoryExists(dirPath) {
+  try {
+    return fs10.existsSync(dirPath) && fs10.statSync(dirPath).isDirectory();
+  } catch {
+    return !1;
+  }
+}
+function discoverSharedPluginDataDir(opts) {
+  let pluginDirNames = /* @__PURE__ */ new Set(["flight-recorder"]);
+  if (opts.pluginRoot) {
+    let base = path7.basename(opts.pluginRoot).trim();
+    base && pluginDirNames.add(base);
+  }
+  let pluginDataCandidates = [], sidecarExecDir = opts.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  if (isValidExpandedPath(sidecarExecDir)) {
+    let appDataRoot = deriveAppDataRootFromSidecarDir(sidecarExecDir);
+    if (appDataRoot)
+      for (let name of pluginDirNames)
+        pluginDataCandidates.push(path7.join(appDataRoot, "plugin_data", name));
+  }
+  for (let name of pluginDirNames)
+    pluginDataCandidates.push(
+      path7.join(opts.homeDir, ".gemini", "antigravity", "plugin_data", name)
+    );
+  let fallbackSharedDir = path7.join(opts.homeDir, ".gemini", "flight-recorder-data"), allCandidates = Array.from(
+    /* @__PURE__ */ new Set([...pluginDataCandidates, fallbackSharedDir])
+  ), bestDir = null, bestMtime = 0;
+  for (let candidate of allCandidates) {
+    let mtime = newestTelemetryMtimeMs(candidate);
+    mtime > bestMtime && (bestMtime = mtime, bestDir = candidate);
+  }
+  if (bestDir) return bestDir;
+  for (let candidate of Array.from(new Set(pluginDataCandidates)))
+    if (directoryExists(candidate))
+      return candidate;
+  return null;
+}
+function resolveDataDir(options = {}) {
+  let argv = options.argv ?? [], env = options.env ?? process.env, homeDir = options.homeDir ?? os3.homedir(), cliDir = parseCliDataDir(argv);
+  if (cliDir) return cliDir;
+  if (isValidExpandedPath(env.FLIGHT_RECORDER_DATA_DIR))
+    return env.FLIGHT_RECORDER_DATA_DIR.trim();
+  if (isValidExpandedPath(env.PLUGIN_DATA))
+    return env.PLUGIN_DATA.trim();
+  if (options.preferSharedPluginData) {
+    let shared = discoverSharedPluginDataDir({
+      env,
+      pluginRoot: options.pluginRoot,
+      homeDir
+    });
+    if (shared) return shared;
+    if (isValidExpandedPath(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR))
+      return env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
+  }
+  return path7.join(homeDir, ".gemini", "flight-recorder-data");
+}
+
+// src/server/hostTheme.ts
+import fs11 from "node:fs";
+import os4 from "node:os";
+import path8 from "node:path";
 var BUILT_IN_THEMES = {
   light: {
     "Default Light": { background: "#F9F9F9", foreground: "#101010", primary: "#007acc" },
@@ -8828,7 +9860,7 @@ var BUILT_IN_THEMES = {
 };
 function defaultAppStoragePath(platform = process.platform, homeDir = os4.homedir(), env = process.env) {
   if (platform === "darwin")
-    return path7.join(
+    return path8.join(
       homeDir,
       "Library",
       "Application Support",
@@ -8836,16 +9868,16 @@ function defaultAppStoragePath(platform = process.platform, homeDir = os4.homedi
       "app_storage.json"
     );
   if (platform === "win32") {
-    let appData = env.APPDATA || path7.join(homeDir, "AppData", "Roaming");
-    return path7.join(appData, "Antigravity", "app_storage.json");
+    let appData = env.APPDATA || path8.join(homeDir, "AppData", "Roaming");
+    return path8.join(appData, "Antigravity", "app_storage.json");
   }
-  let xdg = env.XDG_CONFIG_HOME || path7.join(homeDir, ".config");
-  return path7.join(xdg, "Antigravity", "app_storage.json");
+  let xdg = env.XDG_CONFIG_HOME || path8.join(homeDir, ".config");
+  return path8.join(xdg, "Antigravity", "app_storage.json");
 }
 function readJsonFileSafe(filePath) {
   try {
-    if (!fs10.existsSync(filePath)) return null;
-    let raw = fs10.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""), parsed = JSON.parse(raw);
+    if (!fs11.existsSync(filePath)) return null;
+    let raw = fs11.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""), parsed = JSON.parse(raw);
     if (parsed && typeof parsed == "object" && !Array.isArray(parsed))
       return parsed;
   } catch {
@@ -8930,7 +9962,7 @@ function resolvePaletteForMode(mode, userSettings, storage, highContrast) {
   } : { presetName: presetName || null, cssVariables: {} };
 }
 function resolveHostTheme(options = {}) {
-  let homeDir = options.homeDir ?? os4.homedir(), configPath = options.configJsonPath ?? path7.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
+  let homeDir = options.homeDir ?? os4.homedir(), configPath = options.configJsonPath ?? path8.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
   rawMode === 1 || rawMode === "1" || rawMode === "THEME_MODE_LIGHT" || rawMode === "light" || rawMode === "hcLight" ? mode = "light" : (rawMode === 2 || rawMode === "2" || rawMode === "THEME_MODE_DARK" || rawMode === "dark" || rawMode === "hcDark") && (mode = "dark");
   let rawContrast = userSettings.contrast ?? storage?.["jetski.contrast"], highContrast = rawContrast === 2 || rawContrast === "2" || rawContrast === "CONTRAST_HIGH" || rawMode === "hcDark" || rawMode === "hcLight", darkPalette = resolvePaletteForMode("dark", userSettings, storage, highContrast), lightPalette = resolvePaletteForMode("light", userSettings, storage, highContrast);
   return mode === "dark" ? {
@@ -9039,7 +10071,7 @@ function verifySidecarToken(provided, expected) {
   let a = Buffer.from(provided, "utf8"), b = Buffer.from(expected, "utf8");
   return a.length !== b.length ? !1 : crypto2.timingSafeEqual(a, b);
 }
-function resolveInitialHostTheme(configJsonPath = path8.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
+function resolveInitialHostTheme(configJsonPath = path9.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
   return resolveHostTheme({ configJsonPath, appStoragePath }).mode;
 }
 function serializeCssVars(vars) {
@@ -9471,7 +10503,7 @@ function watchLanguageServerLifecycle(onLost, options = {}) {
   return { active: !0, stop };
 }
 async function startSidecarMain(argv = process.argv.slice(2)) {
-  let uiHtmlPath = path8.resolve(import.meta.dirname, "..", "ui", "index.html"), pluginRoot = path8.resolve(import.meta.dirname, "..", ".."), dataDir = resolveDataDir({
+  let uiHtmlPath = path9.resolve(import.meta.dirname, "..", "ui", "index.html"), pluginRoot = path9.resolve(import.meta.dirname, "..", ".."), dataDir = resolveDataDir({
     argv,
     pluginRoot,
     preferSharedPluginData: !0
@@ -9504,7 +10536,7 @@ async function startSidecarMain(argv = process.argv.slice(2)) {
   };
   return lsWatcher = watchLanguageServerLifecycle(shutdown), process.on("SIGINT", shutdown), process.on("SIGTERM", shutdown), handle;
 }
-var isDirectEntry = !!process.argv[1] && pathToFileURL(path8.resolve(process.argv[1])).href === import.meta.url;
+var isDirectEntry = !!process.argv[1] && pathToFileURL(path9.resolve(process.argv[1])).href === import.meta.url;
 isDirectEntry && process.env.NODE_ENV !== "test" && startSidecarMain().catch((err) => {
   process.stderr.write(
     `[flight-recorder-sidecar] fatal error: ${err instanceof Error ? err.stack ?? err.message : String(err)}
