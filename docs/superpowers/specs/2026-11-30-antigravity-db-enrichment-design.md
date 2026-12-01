@@ -17,7 +17,7 @@ Today, Flight Recorder relies exclusively on `brain/<id>/.system_generated/logs/
 3. **Opaque output tokens:** `transcript.jsonl` only logs combined `output_tokens` and `thinking` character counts, hiding how much of expensive output spend is reasoning (`thinkingTokens`) vs. final output (`responseTokens`).
 4. **Offline metadata & live state gaps:** Without LS RPC env vars, titles, workspaces (`workspace_uris`), subagent parent/role links, and live running status are harder to resolve accurately.
 
-Antigravity already writes all of these authoritative fields locally into `~/.gemini/{antigravity,antigravity-ide,antigravity-cli}/conversation_summaries.db` and `conversations/<id>.db` (`gen_metadata`). Because Flight Recorder already runs on Node `>= 22.15` with built-in `node:sqlite`, it can read these local SQLite databases directly in-process with zero external binaries, zero network calls, and zero VS Code dependencies.
+Antigravity already writes all of these authoritative fields locally into `~/.gemini/{antigravity,antigravity-cli}/conversation_summaries.db` and `conversations/<id>.db` (`gen_metadata`). Because Flight Recorder already runs on Node `>= 22.15` with built-in `node:sqlite`, it can read these local SQLite databases directly in-process with zero external binaries, zero network calls, and zero VS Code dependencies.
 
 ---
 
@@ -58,7 +58,7 @@ Antigravity already writes all of these authoritative fields locally into `~/.ge
 
 ### Approach B (Rejected): Enrichment Only (No `.db`-Only Fallback)
 - Ignore `conversations/<id>.db` whenever `transcript.jsonl` is absent.
-- **Why rejected:** Native Antigravity IDE or in-flight/early sessions that write `conversations/<id>.db` before or without `transcript.jsonl` would stay invisible, even though `gen_metadata` + `conversation_summaries.db` already give clean token/context telemetry for minimal extra code.
+- **Why rejected:** In-flight or early sessions that write `conversations/<id>.db` before or without `transcript.jsonl` would stay invisible, even though `gen_metadata` + `conversation_summaries.db` already give clean token/context telemetry for minimal extra code.
 
 ### Approach C (Rejected): Replace `transcript.jsonl` with Full SQLite `steps` Protobuf Decoding
 - Drop `transcript.jsonl` parsing and decode every tool call, file read, and skill load from `conversations/<id>.db`'s `steps` blobs.
@@ -71,7 +71,7 @@ Antigravity already writes all of these authoritative fields locally into `~/.ge
 ### 4.1 Native Antigravity SQLite Reader (`src/server/antigravityDb.ts`)
 
 **Discovery roots:**
-Derive the Antigravity root directories directly from `brainRoots` (each `<root>/brain` maps to parent `<root>`, covering `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, and `~/.gemini/antigravity-cli` — never VS Code paths):
+Derive the Antigravity root directories directly from `brainRoots` (each `<root>/brain` maps to parent `<root>`, covering `~/.gemini/antigravity` and `~/.gemini/antigravity-cli` — never VS Code paths):
 - `<root>/conversation_summaries.db`
 - `<root>/conversations/<conversationId>.db` (and companion `-wal` file for change detection)
 

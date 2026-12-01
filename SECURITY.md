@@ -30,7 +30,7 @@ Flight Recorder reads only local Antigravity metadata on your machine:
 
 1. **Conversation transcripts (`read-only`):**
    - `~/.gemini/antigravity/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl` (and `transcript.jsonl`)
-   - `~/.gemini/antigravity-cli/brain/...` and `~/.gemini/antigravity-ide/brain/...`
+   - `~/.gemini/antigravity-cli/brain/...`
    - Any transcript path explicitly provided by Antigravity's passive lifecycle hook payload
 2. **Installed plugin metadata (`read-only`):**
    - `~/.gemini/config/plugins/*` and `~/.gemini/antigravity/builtin/plugins/*` (`plugin.json`, `mcp_config.json`, `skills/*/SKILL.md`, and `bin/`/`scripts/` filenames) to roll up sub-skills, MCP tools, and CLIs under their parent plugin name.

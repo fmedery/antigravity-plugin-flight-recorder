@@ -2,7 +2,7 @@
 
 **See which plugins, skills, MCP servers, tools, and models drive your tokens, prompt-cache carry, active agent time, and quota burn or estimated USD in Google Antigravity — and pinpoint concrete bottlenecks across projects and chats.**
 
-Flight Recorder is a **local-first Antigravity plugin with an interactive dashboard and chat tools** — all transcript parsing and SQLite indexing stay on your machine, with zero background network calls or telemetry. Choose **Pay-as-you-go / AI Credits** for estimated API-equivalent USD, or switch to a **Quota plan** (`Free`, `AI Pro`, `Ultra 5x`, `Ultra 20x`) to hide dollar guesses and measure **exact transcript-derived token shares** (`Window Share`, `Project Share`, `Context Share`) and **Fresh + Output** workload across **Antigravity 2.x (Hub)**, **Antigravity IDE**, and **Antigravity CLI (`agy`)** on **Windows, macOS, and Linux**.
+Flight Recorder is a **local-first Antigravity plugin with an interactive dashboard and chat tools** — all transcript parsing and SQLite indexing stay on your machine, with zero background network calls or telemetry. Choose **Pay-as-you-go / AI Credits** for estimated API-equivalent USD, or switch to a **Quota plan** (`Free`, `AI Pro`, `Ultra 5x`, `Ultra 20x`) to hide dollar guesses and measure **exact transcript-derived token shares** (`Window Share`, `Project Share`, `Context Share`) and **Fresh + Output** workload across **Antigravity 2.x (Hub)** and **Antigravity CLI (`agy`)** on **Windows, macOS, and Linux**.
 
 [Install](#installation--setup) · [Dashboard](#using-the-dashboard) · [Quota vs PAYG](#2-quota-plans-vs-pay-as-you-go) · [Asking in Chat](#asking-in-chat) · [Pricing](#pricing--rate-sources) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting) · [Updating](#updating--uninstalling)
 
@@ -20,7 +20,7 @@ Flight Recorder is a **local-first Antigravity plugin with an interactive dashbo
 
 ### Prerequisites
 
-- **Antigravity 2.x (Hub)**, Antigravity IDE, or Antigravity CLI (`agy`)
+- **Antigravity 2.x (Hub)** or **Antigravity CLI (`agy`)**
 - **Node.js `>= 22.15`** on your `PATH` (check with `node -v`) — required for the built-in `node:sqlite` module
 
 > **Zero build steps required:** prebuilt, self-contained server and UI bundles (`dist/`) are committed to the repository — **no `npm install`, TypeScript build, or Python is needed.**
@@ -219,7 +219,7 @@ flowchart LR
     DB --> C["Chat tools<br/>(ask the agent)"]
 ```
 
-- **Sources:** transcripts from `~/.gemini/antigravity/brain`, `~/.gemini/antigravity-ide/brain`, and `~/.gemini/antigravity-cli/brain` (plus any transcript paths reported by hooks), enriched read-only via Node's built-in `node:sqlite` from `conversation_summaries.db` and `conversations/<id>.db` (zero external binaries, zero VS Code dependencies).
+- **Sources:** transcripts from `~/.gemini/antigravity/brain` and `~/.gemini/antigravity-cli/brain` (plus any transcript paths reported by hooks), enriched read-only via Node's built-in `node:sqlite` from `conversation_summaries.db` and `conversations/<id>.db` (zero external binaries, zero VS Code dependencies).
 - **Calibrated telemetry & `.db`-only fallback:** local Antigravity SQLite telemetry supplies authoritative per-step live context, calibrated compaction ceilings (`ctxLimit`), thinking vs. reply tokens, live `Running`/`Killed` status, and clean fallback coverage for chats that only have a conversation `.db` on disk.
 - **History included:** existing chats are backfilled on the first scan, so you see past projects immediately.
 - **Shared local index:** both the dashboard and chat tools query the same local SQLite database.

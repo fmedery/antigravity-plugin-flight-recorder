@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Node.js `>= 22.15` with built-in `node:sqlite`; **zero external npm dependencies** and **zero external `sqlite3` CLI spawning**.
-- **Zero VS Code / VS Code Antigravity extension features:** never read `vscdb`, never scan VS Code paths, never add VS Code status bar / VSIX / CLI statusLine / storage deletion code. Only scan native Antigravity roots derived from `brainRoots` (`~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, `~/.gemini/antigravity-cli`).
+- **Zero VS Code / VS Code Antigravity extension features:** never read `vscdb`, never scan VS Code paths, never add VS Code status bar / VSIX / CLI statusLine / storage deletion code. Only scan native Antigravity roots derived from `brainRoots` (`~/.gemini/antigravity`, `~/.gemini/antigravity-cli`).
 - **Read-only, fail-open SQLite access:** open Antigravity DBs strictly read-only with `timeout: 250`, close in `finally`, introspect columns with `PRAGMA table_info`, never fail a scan on locked/missing/corrupt DBs.
 - **Clean interface & clear information:** replace stale `200k`/`256k` labels 1-for-1 instead of adding extra KPI cards; show `Running`/`Killed` pills only on active/killed rows (never `Idle`); hide thinking % completely when unavailable (zero `N/A` noise); keep one consistent `Peak` value across `ChatDetail`, `TokenBreakdownChart`, `ContextHealthSummary`, and `PeriodComparison`.
 - **Committed prebuilt bundles:** rebuild `dist/` with `npm run build` and keep `npm test` + `npm run version:check` passing.
