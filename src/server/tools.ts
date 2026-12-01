@@ -75,11 +75,20 @@ function fmtCost(usd: number | null, unpriced: string[]): string {
 
 function fmtContextHealth(ch: ContextHealthSummary): string | null {
   if (ch.measuredChatCount === 0) return null;
-  const underPct = Math.round(ch.under200kRatio * 100);
-  if (ch.cliff200kChats === 0 && ch.compactionEventCount === 0) {
-    return `${fmtK(ch.avgPeakContextTokens)} avg peak (${underPct}% <200k, max ${fmtK(ch.maxPeakContextTokens)})`;
+  const under80Ratio = ch.under80PctRatio ?? 0;
+  const warnChats = ch.warning80PctChats ?? 0;
+  const critChats = ch.critical95PctChats ?? 0;
+  const underPct = Math.round(under80Ratio * 100);
+  if (warnChats === 0 && critChats === 0 && ch.compactionEventCount === 0) {
+    return `${fmtK(ch.avgPeakContextTokens)} avg peak (${underPct}% <80% ceiling, max ${fmtK(ch.maxPeakContextTokens)})`;
   }
-  return `${fmtK(ch.avgPeakContextTokens)} avg peak (${underPct}% <200k, ${ch.cliff200kChats} ≥200k, ${ch.compaction256kChats} ≥256k, ${ch.compactionEventCount} reset${ch.compactionEventCount === 1 ? "" : "s"})`;
+  return `${fmtK(ch.avgPeakContextTokens)} avg peak (${underPct}% <80% ceiling, ${warnChats} ≥80%, ${critChats} ≥95%, ${ch.compactionEventCount} compaction${ch.compactionEventCount === 1 ? "" : "s"})`;
+}
+
+function fmtRunStatusTag(runStatus: string | undefined): string {
+  if (runStatus === "running") return " [Running]";
+  if (runStatus === "killed") return " [Killed]";
+  return "";
 }
 
 function fmtSignedPct(ratio: number | null): string | null {
@@ -137,12 +146,16 @@ function fmtModelBreakdownLines(
       m.totalTokens > 0 || hasAnyTokens
         ? `${Math.round(m.tokenShare * 100)}% tokens (${fmtK(m.totalTokens)}, ${Math.round(m.cacheHitRatio * 100)}% cache)`
         : `0 tokens (legacy)`;
+    const thinkingSegment =
+      m.hasThinkingTelemetry && m.outputTokens > 0
+        ? ` · ${Math.round((m.thinkingShare ?? 0) * 100)}% thinking (${fmtK(m.thinkingTokens ?? 0)} think / ${fmtK(m.responseTokens ?? 0)} reply)`
+        : "";
     const costSegment =
       m.estimatedCostUsd === null
         ? "Unpriced"
         : `$${m.estimatedCostUsd.toFixed(m.estimatedCostUsd < 0.1 ? 4 : 2)} est.`;
     const chatSegment = includeChats ? ` · ${m.chatCount} chats` : "";
-    return `  - \`${m.model}\`: ${tokSegment} · ${Math.round(m.stepShare * 100)}% steps (${m.steps}) · ${Math.round(m.timeShare * 100)}% model time (${fmtDur(m.modelDurationMs)})${chatSegment} · ${costSegment}`;
+    return `  - \`${m.model}\`: ${tokSegment}${thinkingSegment} · ${Math.round(m.stepShare * 100)}% steps (${m.steps}) · ${Math.round(m.timeShare * 100)}% model time (${fmtDur(m.modelDurationMs)})${chatSegment} · ${costSegment}`;
   });
 }
 
@@ -325,6 +338,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const dash = buildDashboardData(ctx.db, { preset: timeRange });
       const list = dash.projects.slice(0, limit ?? 30);
 
+      const runningByProject = new Map<string, number>();
+      const sinceMs = dash.timeRange.sinceMs;
+      for (const r of ctx.db.getAllConversationRecords()) {
+        if (r.runStatus !== "running") continue;
+        const activityMs = r.endedAtMs > 0 ? r.endedAtMs : r.startedAtMs;
+        if (sinceMs !== null && activityMs < sinceMs) continue;
+        runningByProject.set(
+          r.projectPath,
+          (runningByProject.get(r.projectPath) ?? 0) + 1
+        );
+      }
+
       const lines = list.map((p) => {
         const sc = p.swarmCount ?? 0;
         const swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "";
@@ -333,7 +358,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           : isUnassignedProject(p.projectPath)
             ? "no workspace path"
             : `\`${p.projectPath}\``;
-        return `- **${p.projectName}** (${locationLabel}): ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        const runningCount = runningByProject.get(p.projectPath) ?? 0;
+        const runningTag =
+          runningCount === 1
+            ? " [Running]"
+            : runningCount > 1
+              ? ` [Running] (${runningCount})`
+              : "";
+        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       });
 
       const pluginSection =
@@ -406,18 +438,27 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           `  - ${m.category} \`${m.name}\`: ${m.calls} calls, ${fmtDur(m.totalDurationMs)}, +${fmtK(m.directTokens)} direct / +${fmtK(m.compoundedCacheTokens)} cache carry`
       );
       const topChats = detail.chats.slice(0, 10).map((c) => {
+        const statusTag =
+          c.runStatus === "running"
+            ? "[Running] "
+            : c.runStatus === "killed"
+              ? "[Killed] "
+              : "";
         const modeTag =
           c.swarmRole === "coordinator"
             ? "[Swarm] "
             : c.swarmRole === "worker" || c.subagentType === "swarm"
               ? `[Swarm Worker: ${c.subagentRole || "worker"}] `
               : "";
-        return `  - ${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
       });
 
       const ctxSummary = fmtContextHealth(s.contextHealth);
       const cmpSummary = fmtPeriodComparison(detail.periodComparison);
       const projSwarmCount = s.swarmCount ?? 0;
+      const projThinkingPart = s.tokens.hasThinkingTelemetry
+        ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
+        : "";
       const projectHeading = isStandaloneConversationsProject(s.projectPath)
         ? `# ${s.projectName} (outside of project)`
         : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
@@ -430,7 +471,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
         `- **Model Breakdown**:`,
         ...fmtModelBreakdownLines(s.modelBreakdown, true),
-        `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total (${fmtK(s.tokens.inputTokens)} new input, ${fmtK(s.tokens.cacheReadTokens)} cache read [${Math.round(s.tokens.cacheHitRatio * 100)}% hit], ${fmtK(s.tokens.outputTokens)} output), peak context ${fmtK(s.tokens.peakContextTokens)}` : "N/A (legacy transcripts without token counters)"}`,
+        `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total (${fmtK(s.tokens.inputTokens)} new input, ${fmtK(s.tokens.cacheReadTokens)} cache read [${Math.round(s.tokens.cacheHitRatio * 100)}% hit], ${fmtK(s.tokens.outputTokens)} output${projThinkingPart}), peak context ${fmtK(s.tokens.peakContextTokens)}` : "N/A (legacy transcripts without token counters)"}`,
         ...(ctxSummary ? [`- **Context Health**: ${ctxSummary}`] : []),
         ...(cmpSummary ? [`- **Period Trend**: ${cmpSummary}`] : []),
         `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
@@ -508,10 +549,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         (t) =>
           `  - Turn ${t.turnIndex + 1}${t.slashCommand ? ` (${t.slashCommand})` : ""}: "${t.promptPreview}" — ${fmtDur(t.activeMs)} active (${fmtDur(t.modelMs)} model, ${fmtDur(t.toolWallMs)} tools)${t.userIdleBeforeMs > 0 ? `, ${fmtDur(t.userIdleBeforeMs)} idle before` : ""}, ${s.tokens.hasTokenTelemetry ? `${fmtK(t.inputTokens)} new / ${fmtK(t.cacheReadTokens)} cache (${Math.round(t.cacheHitRatio * 100)}% hit)` : "N/A (legacy)"}`
       );
-      const stepLines = detail.plannerSteps.slice(0, 30).map(
-        (p) =>
-          `  - Step ${p.stepIndex} (${p.model}): ${s.tokens.hasTokenTelemetry ? `${fmtK(p.inputTokens)} in, ${fmtK(p.cacheReadTokens)} cache (${Math.round(p.cacheHitRatio * 100)}%), ${fmtK(p.outputTokens)} out` : "N/A (legacy)"}, ${fmtDur(p.modelDurationMs)}${p.isCacheMiss ? ` [CACHE MISS: ${p.cacheMissCause}]` : ""} — ${p.attributedSummary}`
-      );
+      const stepLines = detail.plannerSteps.slice(0, 30).map((p) => {
+        const outputStr = !s.tokens.hasTokenTelemetry
+          ? "N/A (legacy)"
+          : p.thinkingTokens !== null && p.thinkingTokens !== undefined
+            ? `${fmtK(p.inputTokens)} in, ${fmtK(p.cacheReadTokens)} cache (${Math.round(p.cacheHitRatio * 100)}%), ${fmtK(p.outputTokens)} out (${fmtK(p.thinkingTokens)} think / ${fmtK(p.responseTokens ?? Math.max(0, p.outputTokens - p.thinkingTokens))} reply)`
+            : `${fmtK(p.inputTokens)} in, ${fmtK(p.cacheReadTokens)} cache (${Math.round(p.cacheHitRatio * 100)}%), ${fmtK(p.outputTokens)} out`;
+        const missTag = p.isCacheMiss ? ` [CACHE MISS: ${p.cacheMissCause}]` : "";
+        const compactTag = p.isCompaction
+          ? ` [COMPACTION: -${fmtK(p.compactedTokens ?? 0)}]`
+          : "";
+        return `  - Step ${p.stepIndex} (${p.model}): ${outputStr}, ${fmtDur(p.modelDurationMs)}${missTag}${compactTag} — ${p.attributedSummary}`;
+      });
       const switchLines = detail.modelSwitches.slice(0, 20).map(
         (sw) =>
           `  - Step ${sw.stepIndex} (Turn ${sw.turnIndex + 1}): \`${sw.fromModel}\` → \`${sw.toModel}\` — ${sw.trigger}${sw.isCacheMiss ? ` [CACHE MISS, +${fmtK(sw.inputTokensAfter)} uncached]` : ""}`
@@ -536,11 +585,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         const isSwarmChild =
           sub.swarmRole === "worker" || sub.subagentType === "swarm";
         const swarmTag = isSwarmChild ? " `[swarm]`" : "";
+        const subStatusTag = fmtRunStatusTag(sub.runStatus);
         const taskDesc = sub.subagentRole
           ? detail.swarmTasks?.[sub.subagentRole]
           : undefined;
         const taskPart = taskDesc ? ` — ${taskDesc}` : "";
-        return `  - **${subLabel}**${swarmTag} (\`${sub.conversationId.slice(0, 8)}\`): ${subModels} · ${tokPart} tok · ${fmtDur(sub.time.activeMs)}${taskPart}`;
+        return `  - **${subLabel}**${swarmTag}${subStatusTag} (\`${sub.conversationId.slice(0, 8)}\`): ${subModels} · ${tokPart} tok · ${fmtDur(sub.time.activeMs)}${taskPart}`;
       });
 
       const modeLine = isSwarmCoordinator
@@ -563,9 +613,35 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const scopeLine = isStandaloneConversationsProject(s.projectPath)
         ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})`
         : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`;
+      const dbOnlyNoteLine =
+        s.telemetrySource === "db_only"
+          ? `- **Note**: Token & context telemetry only — no transcript log available for tool/plugin/turn attribution.`
+          : null;
+      const lastStep = detail.plannerSteps[detail.plannerSteps.length - 1];
+      const currentCtx = lastStep
+        ? (lastStep.liveContextTokens ?? lastStep.totalContextTokens)
+        : s.tokens.peakContextTokens;
+      const ceiling =
+        s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null;
+      const peakFillPct =
+        ceiling && ceiling > 0
+          ? Math.round(
+              (s.tokens.peakFillRatio && s.tokens.peakFillRatio > 0
+                ? s.tokens.peakFillRatio
+                : s.tokens.peakContextTokens / ceiling) * 100
+            )
+          : null;
+      const ceilingPart =
+        ceiling && ceiling > 0
+          ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill`
+          : "";
+      const chatThinkingPart = s.tokens.hasThinkingTelemetry
+        ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)`
+        : "";
       const textParts = [
-        `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)`,
+        `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
         scopeLine,
+        ...(dbOnlyNoteLine ? [dbOnlyNoteLine] : []),
         ...(modeLine ? [modeLine] : []),
         ...combinedSwarmLines,
         `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
@@ -593,7 +669,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         ...(detail.modelSwitches.length > 0
           ? [`- **Model Switches (${detail.modelSwitches.length})**:`, ...switchLines]
           : []),
-        `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total, peak context ${fmtK(s.tokens.peakContextTokens)}, ${Math.round(s.tokens.cacheHitRatio * 100)}% cache hit` : "N/A (legacy transcript without token counters)"}`,
+        `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total, peak context ${fmtK(s.tokens.peakContextTokens)}${ceilingPart}, ${Math.round(s.tokens.cacheHitRatio * 100)}% cache hit${chatThinkingPart}` : "N/A (legacy transcript without token counters)"}`,
         `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
         `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tool wall @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents) · ${fmtDur(s.time.userIdleMs)} user idle`,
         `- **Turns (${detail.turns.length})**:`,

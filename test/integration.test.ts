@@ -1799,3 +1799,363 @@ test("upgrade backfill re-indexes unchanged transcripts once when enrichment_ver
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("MCP tools report calibrated ceilings, true compactions, thinking tokens, live status, and .db-only note", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-mcp-calibrated-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const healthyRunningId = "66666666-aaaa-bbbb-cccc-000000000001";
+  const subKilledId = "66666666-aaaa-bbbb-cccc-000000000002";
+  const compactedKilledId = "66666666-aaaa-bbbb-cccc-000000000003";
+  const dbOnlyId = "66666666-aaaa-bbbb-cccc-000000000004";
+  const legacyNoThinkId = "66666666-aaaa-bbbb-cccc-000000000005";
+
+  // 1. Healthy running Gemini 4 chat at 260k liveCtx on 512k ceiling (~51%, <80% ceiling — NO false 200k/256k alarm)
+  //    Spawns a killed subagent.
+  writeTranscriptJsonl(brainDir, healthyRunningId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:00Z",
+      content: "<USER_REQUEST>\nAnalyze large codebase\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 10_000,
+      cache_read_tokens: 40_000,
+      output_tokens: 1_500,
+      tool_calls: [
+        {
+          id: "sub-1",
+          name: "invoke_subagent",
+          args: { TypeName: "research", Role: "Repo Explorer" }
+        }
+      ]
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:02Z",
+      content: `Created At: 2026-12-01T15:00:02Z\nCompleted At: 2026-12-01T15:00:05Z\nLaunched ${subKilledId}`
+    }
+  ]);
+
+  writeTranscriptJsonl(brainDir, subKilledId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:02Z",
+      content: "<USER_REQUEST>\nExplore repo\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:00:03Z",
+      model: "gemini-4-neon",
+      input_tokens: 4_000,
+      cache_read_tokens: 0,
+      output_tokens: 200
+    }
+  ]);
+
+  // 2. Compacted killed Gemini 4 chat: 495k (~97% of 512k) -> 31k (true compaction -464.0k)
+  writeTranscriptJsonl(brainDir, compactedKilledId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:00Z",
+      content: "<USER_REQUEST>\nLong refactor\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:01Z",
+      model: "gemini-4-neon",
+      input_tokens: 25_000,
+      cache_read_tokens: 150_000,
+      output_tokens: 1_500
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T15:10:10Z",
+      model: "gemini-4-neon",
+      input_tokens: 12_000,
+      cache_read_tokens: 19_000,
+      output_tokens: 1_000
+    }
+  ]);
+
+  // 3. Separate project with non-thinking chat to verify thinking split is cleanly omitted
+  writeTranscriptJsonl(brainDir, legacyNoThinkId, [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:00Z",
+      content: "<USER_REQUEST>\nPlain chat\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T14:00:01Z",
+      model: "gemini-2.5-flash",
+      input_tokens: 5_000,
+      cache_read_tokens: 0,
+      output_tokens: 300
+    }
+  ]);
+
+  createSummariesDb(fakeRoot, [
+    {
+      conversationId: healthyRunningId,
+      title: "Healthy 260k Running Chat",
+      workspaceUris: ["file:///Users/dev/mcp-calibrated-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: subKilledId,
+      title: "",
+      parentConversationId: healthyRunningId,
+      nestingDepth: 1,
+      agentName: "research",
+      rawSummary: encodeRawSummaryRole("Repo Explorer"),
+      status: "CASCADE_RUN_STATUS_IDLE",
+      killed: 1
+    },
+    {
+      conversationId: compactedKilledId,
+      title: "Compacted 464k Killed Chat",
+      workspaceUris: ["file:///Users/dev/mcp-calibrated-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE",
+      killed: 1
+    },
+    {
+      conversationId: dbOnlyId,
+      title: "DB Only Inspection Chat",
+      lastModifiedTime: "2026-12-01T15:20:00.000Z",
+      workspaceUris: ["file:///Users/dev/db-only-mcp-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: legacyNoThinkId,
+      title: "Plain Flash Chat",
+      workspaceUris: ["file:///Users/dev/plain-no-think-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    }
+  ]);
+
+  createConversationDb(fakeRoot, healthyRunningId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 10_000,
+      cached: 40_000,
+      output: 1_500,
+      thinking: 1_200,
+      response: 300,
+      liveCtx: 260_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 500_000_000
+    })
+  ]);
+
+  createConversationDb(fakeRoot, compactedKilledId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 25_000,
+      cached: 150_000,
+      output: 1_500,
+      thinking: 1_200,
+      response: 300,
+      liveCtx: 495_000,
+      ctxLimit: 512_000,
+      durationSecs: 3,
+      durationNanos: 0
+    }),
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 12_000,
+      cached: 19_000,
+      output: 1_000,
+      thinking: 800,
+      response: 200,
+      liveCtx: 31_000,
+      ctxLimit: 512_000,
+      durationSecs: 2,
+      durationNanos: 0
+    })
+  ]);
+
+  createConversationDb(fakeRoot, dbOnlyId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 8_000,
+      cached: 32_000,
+      output: 900,
+      thinking: 600,
+      response: 300,
+      liveCtx: 120_000,
+      ctxLimit: 512_000,
+      durationSecs: 4,
+      durationNanos: 0
+    })
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-calibrated-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    try {
+      // Group 1: list_projects + get_project_summary
+      const listRes = await client.callTool({ name: "list_projects", arguments: {} });
+      const listText = (listRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(listText, /% <80% ceiling/);
+      assert.match(listText, /≥80%/);
+      assert.match(listText, /≥95%/);
+      assert.match(listText, /1 compaction\b/);
+      assert.equal(/% <200k/.test(listText), false);
+      assert.match(listText, /\*\*mcp-calibrated-proj\*\*.*\[Running\]/);
+      assert.equal(/\[Idle\]/.test(listText), false);
+
+      const projRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/mcp-calibrated-proj" }
+      });
+      const projText = (projRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(projText, /\*\*Context Health\*\*:.*% <80% ceiling/);
+      assert.match(projText, /1 ≥80%, 1 ≥95%, 1 compaction\b/);
+      assert.equal(/<200k/.test(projText), false);
+      assert.match(projText, /3\.2k thinking \/ 800 reply/);
+      assert.match(projText, /76% thinking \(3\.2k think \/ 800 reply\)/);
+      assert.match(projText, /\[Running\] \[Healthy 260k Running Chat\]/);
+      assert.match(projText, /\[Killed\] \[Compacted 464k Killed Chat\]/);
+      assert.equal(/\[Idle\]/.test(projText), false);
+
+      // Non-thinking project omits thinking/reply cleanly (no N/A)
+      const plainProjRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/plain-no-think-proj" }
+      });
+      const plainProjText = (plainProjRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.equal(/thinking|reply/i.test(plainProjText), false);
+      assert.equal(/N\/A/.test(plainProjText), false);
+
+      // Group 2: get_chat_analysis (running chat with killed subagent, ceiling/headroom, thinking split, compaction chat, .db-only note)
+      const runningChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: healthyRunningId }
+      });
+      const runningChatText =
+        (runningChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(runningChatText, /^# Chat:.*\[Running\]/m);
+      assert.match(runningChatText, /ceiling 512\.0k \(headroom 252\.0k\)/);
+      assert.match(runningChatText, /51% peak fill/);
+      assert.match(runningChatText, /1\.2k thinking \/ 300 reply/);
+      assert.match(runningChatText, /1\.2k think \/ 300 reply/);
+      assert.match(runningChatText, /Repo Explorer.*\[Killed\]/);
+      assert.equal(/\[Idle\]/.test(runningChatText), false);
+
+      const compactedChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: compactedKilledId }
+      });
+      const compactedChatText =
+        (compactedChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(compactedChatText, /^# Chat:.*\[Killed\]/m);
+      assert.match(compactedChatText, /ceiling 512\.0k \(headroom 481\.0k\)/);
+      assert.match(compactedChatText, /\[COMPACTION: -464\.0k\]/);
+
+      const dbOnlyChatRes = await client.callTool({
+        name: "get_chat_analysis",
+        arguments: { conversationId: dbOnlyId }
+      });
+      const dbOnlyChatText =
+        (dbOnlyChatRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(
+        dbOnlyChatText,
+        /- \*\*Note\*\*: Token & context telemetry only — no transcript log available for tool\/plugin\/turn attribution\./
+      );
+      assert.match(dbOnlyChatText, /ceiling 512\.0k \(headroom 392\.0k\)/);
+      assert.match(dbOnlyChatText, /600 thinking \/ 300 reply/);
+      assert.equal(/\[Idle\]/.test(dbOnlyChatText), false);
+
+      // Group 3: explain_bottlenecks (Gemini 4 260k no false alarm + true -464.0k compaction)
+      const healthyBottlenecksRes = await client.callTool({
+        name: "explain_bottlenecks",
+        arguments: { conversationId: healthyRunningId }
+      });
+      const healthyBottlenecksText =
+        (healthyBottlenecksRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      const healthySc = (healthyBottlenecksRes.structuredContent ?? {}) as {
+        findings?: Array<{ category: string }>;
+      };
+      assert.equal(
+        (healthySc.findings ?? []).filter((f) => f.category === "compaction_cliff").length,
+        0,
+        "Gemini 4 at 260k / 512k (~51%) must NOT trigger compaction_cliff false alarm"
+      );
+      assert.equal(/200k|256k/i.test(healthyBottlenecksText), false);
+
+      const compactedBottlenecksRes = await client.callTool({
+        name: "explain_bottlenecks",
+        arguments: { conversationId: compactedKilledId }
+      });
+      const compactedBottlenecksText =
+        (compactedBottlenecksRes.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+      assert.match(compactedBottlenecksText, /-464\.0k/);
+      assert.match(compactedBottlenecksText, /512k ceiling/);
+      assert.equal(/200k|256k/i.test(compactedBottlenecksText), false);
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
