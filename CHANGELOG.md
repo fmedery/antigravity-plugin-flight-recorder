@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
+### Added
+
+- **mcp:** make MCP chat tools and flight-recorder skill honor active billing plan
+- **ui:** align plan selector copy and KPI help with Google AI Plans and Business / Gemini Enterprise
+- **pricing:** streamline billing plans to PAYG, Google AI Plans, and Business / Enterprise with legacy migration
+
+### Fixed
+
+- **mcp:** guard empty quota windows from N/A (legacy) and align structuredContent plugin/child order
+
+### Documentation
+
+- **readme:** document 3 billing modes and rebuild dist bundles
+- remove Antigravity IDE references from documentation
+
 ## [0.9.0] - 2026-12-01
 
 ### Added
@@ -168,7 +185,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.4...v0.9.0
 [0.8.4]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.2...v0.8.3
