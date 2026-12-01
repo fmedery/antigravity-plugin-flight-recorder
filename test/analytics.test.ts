@@ -314,33 +314,43 @@ test("pricing returns Unpriced (null) for unknown models and accurate USD for kn
 });
 
 test("project inference finds .git roots and ignores ~/.gemini and /tmp paths", () => {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "agy-proj-infer-"));
-  const repoDir = path.join(tmpRoot, "my-git-project");
-  const nestedFile = path.join(repoDir, "src", "index.ts");
-  fs.mkdirSync(path.join(repoDir, ".git"), { recursive: true });
-  fs.mkdirSync(path.dirname(nestedFile), { recursive: true });
-  fs.writeFileSync(nestedFile, "export {};\n", "utf8");
+  assert.equal(
+    findProjectRootForPath(path.join(os.homedir(), ".gemini", "antigravity", "SKILL.md")),
+    null
+  );
+  assert.equal(findProjectRootForPath("/tmp/scratch.txt"), null);
+  assert.equal(inferProjectFromPaths(["/tmp/a.txt", "/var/log/b.log"]), null);
 
-  try {
-    // Note: /tmp is normally ignored as system temp, so test findProjectRootForPath
-    // on non-/tmp paths OR test a repo inside os.homedir if needed?
-    // Wait: os.tmpdir() on macOS is /var/folders/... which is in IGNORED_PATH_PREFIXES!
-    // Let's verify /var/folders/... and ~/.gemini are ignored as expected:
-    assert.equal(
-      findProjectRootForPath(path.join(os.homedir(), ".gemini", "antigravity", "SKILL.md")),
-      null
-    );
-    assert.equal(findProjectRootForPath("/tmp/scratch.txt"), null);
-    assert.equal(inferProjectFromPaths(["/tmp/a.txt", "/var/log/b.log"]), null);
-    assert.equal(
-      findProjectRootForPath(
-        path.resolve(import.meta.dirname, "..", "..", "src", "server", "db.ts")
-      ),
-      path.resolve(import.meta.dirname, "..", "..")
-    );
-  } finally {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  // Standard .git directory inference (independent of os.tmpdir() ignore prefixes)
+  assert.equal(
+    findProjectRootForPath("/Users/test-home/projects/my-git-project/src/index.ts", {
+      homeDir: "/Users/test-home",
+      existsFn: (p) => p === "/Users/test-home/projects/my-git-project/.git",
+      isFileFn: () => false
+    }),
+    "/Users/test-home/projects/my-git-project"
+  );
+
+  // Real checkout check (handles both standard .git dirs and git worktrees)
+  const repoCheckoutRoot = path.resolve(import.meta.dirname, "..", "..");
+  const dotGitPath = path.join(repoCheckoutRoot, ".git");
+  let expectedRoot = repoCheckoutRoot;
+  if (fs.existsSync(dotGitPath) && fs.statSync(dotGitPath).isFile()) {
+    const gitdirMatch = fs.readFileSync(dotGitPath, "utf8").match(/^gitdir:\s*(.+)$/im);
+    if (gitdirMatch?.[1]) {
+      const resolvedGitDir = path.resolve(repoCheckoutRoot, gitdirMatch[1].trim());
+      const wtMatch = resolvedGitDir
+        .replace(/[\\/]+$/, "")
+        .match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
+      if (wtMatch?.[1]) {
+        expectedRoot = wtMatch[1];
+      }
+    }
   }
+  assert.equal(
+    findProjectRootForPath(path.join(repoCheckoutRoot, "src", "server", "db.ts")),
+    expectedRoot
+  );
 });
 
 test("TrackerDatabase persists conversations containing duplicate planner step_index values", () => {

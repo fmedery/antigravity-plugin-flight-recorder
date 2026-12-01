@@ -675,12 +675,12 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     assert.match(uiHtml, /kpi-status-pill/);
     assert.match(uiHtml, /kpi-scale-legend/);
     assert.match(uiHtml, /forced-colors/);
-    assert.match(uiHtml, /Under-200k color scale/);
+    assert.match(uiHtml, /Under-80% ceiling color scale/);
     assert.match(uiHtml, /Cache hit color scale/);
     assert.match(uiHtml, /High risk/);
     assert.match(uiHtml, /Prompt Cache Hit/);
     assert.match(uiHtml, /Show color scale/);
-    assert.match(uiHtml, /stayed under 200k peak context/);
+    assert.match(uiHtml, /stayed under 80% of calibrated ceiling/);
     assert.match(uiHtml, /\.badge\.kpi-status-pill\b/);
     assert.match(uiHtml, /\.badge\.kpi-status-pop-badge\b/);
     const baseBadgeIdx = uiHtml.indexOf(".badge{");
