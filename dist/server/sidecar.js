@@ -14,7 +14,7 @@ import os5 from "node:os";
 import path9 from "node:path";
 import { pathToFileURL } from "node:url";
 
-// node_modules/zod/v3/external.js
+// ../../node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
   BRAND: () => BRAND,
@@ -126,7 +126,7 @@ __export(external_exports, {
   void: () => voidType
 });
 
-// node_modules/zod/v3/helpers/util.js
+// ../../node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
   util2.assertEqual = (_) => {
@@ -216,7 +216,7 @@ var ZodParsedType = util.arrayToEnum([
   }
 };
 
-// node_modules/zod/v3/ZodError.js
+// ../../node_modules/zod/v3/ZodError.js
 var ZodIssueCode = util.arrayToEnum([
   "invalid_type",
   "invalid_literal",
@@ -299,7 +299,7 @@ var ZodIssueCode = util.arrayToEnum([
 };
 ZodError.create = (issues) => new ZodError(issues);
 
-// node_modules/zod/v3/locales/en.js
+// ../../node_modules/zod/v3/locales/en.js
 var errorMap = (issue, _ctx) => {
   let message;
   switch (issue.code) {
@@ -357,7 +357,7 @@ var errorMap = (issue, _ctx) => {
   return { message };
 }, en_default = errorMap;
 
-// node_modules/zod/v3/errors.js
+// ../../node_modules/zod/v3/errors.js
 var overrideErrorMap = en_default;
 function setErrorMap(map) {
   overrideErrorMap = map;
@@ -366,7 +366,7 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 
-// node_modules/zod/v3/helpers/parseUtil.js
+// ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
   let { data, path: path10, errorMaps, issueData } = params, fullPath = [...path10, ...issueData.path || []], fullIssue = {
     ...issueData,
@@ -449,13 +449,13 @@ var ParseStatus = class _ParseStatus {
   status: "aborted"
 }), DIRTY = (value) => ({ status: "dirty", value }), OK = (value) => ({ status: "valid", value }), isAborted = (x) => x.status === "aborted", isDirty = (x) => x.status === "dirty", isValid = (x) => x.status === "valid", isAsync = (x) => typeof Promise < "u" && x instanceof Promise;
 
-// node_modules/zod/v3/helpers/errorUtil.js
+// ../../node_modules/zod/v3/helpers/errorUtil.js
 var errorUtil;
 (function(errorUtil2) {
   errorUtil2.errToObj = (message) => typeof message == "string" ? { message } : message || {}, errorUtil2.toString = (message) => typeof message == "string" ? message : message?.message;
 })(errorUtil || (errorUtil = {}));
 
-// node_modules/zod/v3/types.js
+// ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
   constructor(parent, value, path10, key) {
     this._cachedPath = [], this.parent = parent, this.data = value, this._path = path10, this._key = key;
@@ -2952,13 +2952,12 @@ var NEVER = INVALID;
 // src/server/appService.ts
 import fs9 from "node:fs";
 
-// src/server/analytics.ts
-import fs4 from "node:fs";
-import path3 from "node:path";
-
 // src/shared/pricing.ts
 function isValidBillingPlanId(raw) {
-  return raw === "payg" || raw === "free" || raw === "pro" || raw === "ultra_5x" || raw === "ultra_20x";
+  return raw === "payg" || raw === "google_ai" || raw === "enterprise";
+}
+function normalizeBillingPlanId(raw) {
+  return isValidBillingPlanId(raw) ? raw : raw === "free" || raw === "pro" || raw === "ultra_5x" || raw === "ultra_20x" ? "google_ai" : "payg";
 }
 var MODEL_INACTIVE_THRESHOLD_MS = 720 * 60 * 60 * 1e3, PRICING_CATALOG_VERIFIED_DATE = "2026-11-28", GEMINI_PRICING_DOCS_URL = "https://ai.google.dev/gemini-api/docs/pricing", ANTHROPIC_PRICING_DOCS_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
 function isUnpriceablePlaceholderModel(model) {
@@ -3408,6 +3407,10 @@ function aggregateCosts(steps, rules) {
     unpricedModels: Array.from(unpricedSet).sort()
   };
 }
+
+// src/server/analytics.ts
+import fs4 from "node:fs";
+import path3 from "node:path";
 
 // src/shared/paths.ts
 function safeDecodePercent(raw) {
@@ -7908,10 +7911,10 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
   }
   getBillingPlan() {
     let val = this.getAppMeta("billing_plan_id");
-    return isValidBillingPlanId(val) ? val : "payg";
+    return normalizeBillingPlanId(val);
   }
   saveBillingPlan(plan) {
-    let safePlan = isValidBillingPlanId(plan) ? plan : "payg";
+    let safePlan = normalizeBillingPlanId(plan);
     this.setAppMeta("billing_plan_id", safePlan);
   }
   updateConversationRunStatus(conversationId, runStatus) {
@@ -9600,7 +9603,7 @@ async function checkForUpdate(opts = {}) {
 }
 
 // src/server/appService.ts
-var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
+var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "google_ai", "enterprise", "free", "pro", "ultra_5x", "ultra_20x"]).transform((val) => normalizeBillingPlanId(val)).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
   id: external_exports.string().min(1).max(160),
   pattern: external_exports.string().min(1).max(160),
   label: external_exports.string().min(1).max(160),

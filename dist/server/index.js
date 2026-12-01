@@ -26,9 +26,9 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
-// node_modules/ajv/dist/compile/codegen/code.js
+// ../../node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
-  "node_modules/ajv/dist/compile/codegen/code.js"(exports) {
+  "../../node_modules/ajv/dist/compile/codegen/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.regexpCode = exports.getEsmExportName = exports.getProperty = exports.safeStringify = exports.stringify = exports.strConcat = exports.addCodeArg = exports.str = exports._ = exports.nil = exports._Code = exports.Name = exports.IDENTIFIER = exports._CodeOrName = void 0;
@@ -152,9 +152,9 @@ var require_code = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/codegen/scope.js
+// ../../node_modules/ajv/dist/compile/codegen/scope.js
 var require_scope = __commonJS({
-  "node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
+  "../../node_modules/ajv/dist/compile/codegen/scope.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.ValueScope = exports.ValueScopeName = exports.Scope = exports.varKinds = exports.UsedValueState = void 0;
@@ -275,9 +275,9 @@ var require_scope = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/codegen/index.js
+// ../../node_modules/ajv/dist/compile/codegen/index.js
 var require_codegen = __commonJS({
-  "node_modules/ajv/dist/compile/codegen/index.js"(exports) {
+  "../../node_modules/ajv/dist/compile/codegen/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.or = exports.and = exports.not = exports.CodeGen = exports.operators = exports.varKinds = exports.ValueScopeName = exports.ValueScope = exports.Scope = exports.Name = exports.regexpCode = exports.stringify = exports.getProperty = exports.nil = exports.strConcat = exports.str = exports._ = void 0;
@@ -833,9 +833,9 @@ var require_codegen = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/util.js
+// ../../node_modules/ajv/dist/compile/util.js
 var require_util = __commonJS({
-  "node_modules/ajv/dist/compile/util.js"(exports) {
+  "../../node_modules/ajv/dist/compile/util.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.checkStrictMode = exports.getErrorPath = exports.Type = exports.useFunc = exports.setEvaluated = exports.evaluatedPropsToName = exports.mergeEvaluated = exports.eachItem = exports.unescapeJsonPointer = exports.escapeJsonPointer = exports.escapeFragment = exports.unescapeFragment = exports.schemaRefOrVal = exports.schemaHasRulesButRef = exports.schemaHasRules = exports.checkUnknownRules = exports.alwaysValidSchema = exports.toHash = void 0;
@@ -978,9 +978,9 @@ var require_util = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/names.js
+// ../../node_modules/ajv/dist/compile/names.js
 var require_names = __commonJS({
-  "node_modules/ajv/dist/compile/names.js"(exports) {
+  "../../node_modules/ajv/dist/compile/names.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), names = {
@@ -1016,9 +1016,9 @@ var require_names = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/errors.js
+// ../../node_modules/ajv/dist/compile/errors.js
 var require_errors = __commonJS({
-  "node_modules/ajv/dist/compile/errors.js"(exports) {
+  "../../node_modules/ajv/dist/compile/errors.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.extendErrors = exports.resetErrorsCount = exports.reportExtraError = exports.reportError = exports.keyword$DataError = exports.keywordError = void 0;
@@ -1096,9 +1096,9 @@ var require_errors = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/boolSchema.js
+// ../../node_modules/ajv/dist/compile/validate/boolSchema.js
 var require_boolSchema = __commonJS({
-  "node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/boolSchema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.boolOrEmptySchema = exports.topBoolOrEmptySchema = void 0;
@@ -1131,9 +1131,9 @@ var require_boolSchema = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/rules.js
+// ../../node_modules/ajv/dist/compile/rules.js
 var require_rules = __commonJS({
-  "node_modules/ajv/dist/compile/rules.js"(exports) {
+  "../../node_modules/ajv/dist/compile/rules.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.getRules = exports.isJSONType = void 0;
@@ -1161,9 +1161,9 @@ var require_rules = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/applicability.js
+// ../../node_modules/ajv/dist/compile/validate/applicability.js
 var require_applicability = __commonJS({
-  "node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/applicability.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.shouldUseRule = exports.shouldUseGroup = exports.schemaHasRulesForType = void 0;
@@ -1184,9 +1184,9 @@ var require_applicability = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/dataType.js
+// ../../node_modules/ajv/dist/compile/validate/dataType.js
 var require_dataType = __commonJS({
-  "node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/dataType.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.reportTypeError = exports.checkDataTypes = exports.checkDataType = exports.coerceAndCheckDataType = exports.getJSONTypes = exports.getSchemaTypes = exports.DataType = void 0;
@@ -1332,9 +1332,9 @@ var require_dataType = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/defaults.js
+// ../../node_modules/ajv/dist/compile/validate/defaults.js
 var require_defaults = __commonJS({
-  "node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/defaults.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.assignDefaults = void 0;
@@ -1362,9 +1362,9 @@ var require_defaults = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/code.js
+// ../../node_modules/ajv/dist/vocabularies/code.js
 var require_code2 = __commonJS({
-  "node_modules/ajv/dist/vocabularies/code.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/code.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.validateUnion = exports.validateArray = exports.usePattern = exports.callValidateCode = exports.schemaProperties = exports.allSchemaProperties = exports.noPropertyInData = exports.propertyInData = exports.isOwnProperty = exports.hasPropFunc = exports.reportMissingProp = exports.checkMissingProp = exports.checkReportMissingProp = void 0;
@@ -1475,9 +1475,9 @@ var require_code2 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/keyword.js
+// ../../node_modules/ajv/dist/compile/validate/keyword.js
 var require_keyword = __commonJS({
-  "node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/keyword.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.validateKeywordUsage = exports.validSchemaType = exports.funcKeywordCode = exports.macroKeywordCode = void 0;
@@ -1568,9 +1568,9 @@ var require_keyword = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/subschema.js
+// ../../node_modules/ajv/dist/compile/validate/subschema.js
 var require_subschema = __commonJS({
-  "node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/subschema.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.extendSubschemaMode = exports.extendSubschemaData = exports.getSubschema = void 0;
@@ -1628,9 +1628,9 @@ var require_subschema = __commonJS({
   }
 });
 
-// node_modules/fast-deep-equal/index.js
+// ../../node_modules/fast-deep-equal/index.js
 var require_fast_deep_equal = __commonJS({
-  "node_modules/fast-deep-equal/index.js"(exports, module) {
+  "../../node_modules/fast-deep-equal/index.js"(exports, module) {
     "use strict";
     module.exports = function equal(a, b) {
       if (a === b) return !0;
@@ -1660,9 +1660,9 @@ var require_fast_deep_equal = __commonJS({
   }
 });
 
-// node_modules/json-schema-traverse/index.js
+// ../../node_modules/json-schema-traverse/index.js
 var require_json_schema_traverse = __commonJS({
-  "node_modules/json-schema-traverse/index.js"(exports, module) {
+  "../../node_modules/json-schema-traverse/index.js"(exports, module) {
     "use strict";
     var traverse = module.exports = function(schema, opts, cb) {
       typeof opts == "function" && (cb = opts, opts = {}), cb = opts.cb || cb;
@@ -1739,9 +1739,9 @@ var require_json_schema_traverse = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/resolve.js
+// ../../node_modules/ajv/dist/compile/resolve.js
 var require_resolve = __commonJS({
-  "node_modules/ajv/dist/compile/resolve.js"(exports) {
+  "../../node_modules/ajv/dist/compile/resolve.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.getSchemaRefs = exports.resolveUrl = exports.normalizeId = exports._getFullPath = exports.getFullPath = exports.inlineRef = void 0;
@@ -1851,9 +1851,9 @@ var require_resolve = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/validate/index.js
+// ../../node_modules/ajv/dist/compile/validate/index.js
 var require_validate = __commonJS({
-  "node_modules/ajv/dist/compile/validate/index.js"(exports) {
+  "../../node_modules/ajv/dist/compile/validate/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.getData = exports.KeywordCxt = exports.validateFunctionCode = void 0;
@@ -2167,9 +2167,9 @@ var require_validate = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/runtime/validation_error.js
+// ../../node_modules/ajv/dist/runtime/validation_error.js
 var require_validation_error = __commonJS({
-  "node_modules/ajv/dist/runtime/validation_error.js"(exports) {
+  "../../node_modules/ajv/dist/runtime/validation_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var ValidationError = class extends Error {
@@ -2181,9 +2181,9 @@ var require_validation_error = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/ref_error.js
+// ../../node_modules/ajv/dist/compile/ref_error.js
 var require_ref_error = __commonJS({
-  "node_modules/ajv/dist/compile/ref_error.js"(exports) {
+  "../../node_modules/ajv/dist/compile/ref_error.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var resolve_1 = require_resolve(), MissingRefError = class extends Error {
@@ -2195,9 +2195,9 @@ var require_ref_error = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/compile/index.js
+// ../../node_modules/ajv/dist/compile/index.js
 var require_compile = __commonJS({
-  "node_modules/ajv/dist/compile/index.js"(exports) {
+  "../../node_modules/ajv/dist/compile/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.resolveSchema = exports.getCompilingSchema = exports.resolveRef = exports.compileSchema = exports.SchemaEnv = void 0;
@@ -2352,9 +2352,9 @@ var require_compile = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/refs/data.json
+// ../../node_modules/ajv/dist/refs/data.json
 var require_data = __commonJS({
-  "node_modules/ajv/dist/refs/data.json"(exports, module) {
+  "../../node_modules/ajv/dist/refs/data.json"(exports, module) {
     module.exports = {
       $id: "https://raw.githubusercontent.com/ajv-validator/ajv/master/lib/refs/data.json#",
       description: "Meta-schema for $data reference (JSON AnySchema extension proposal)",
@@ -2371,9 +2371,9 @@ var require_data = __commonJS({
   }
 });
 
-// node_modules/fast-uri/lib/utils.js
+// ../../node_modules/fast-uri/lib/utils.js
 var require_utils = __commonJS({
-  "node_modules/fast-uri/lib/utils.js"(exports, module) {
+  "../../node_modules/fast-uri/lib/utils.js"(exports, module) {
     "use strict";
     var isUUID = RegExp.prototype.test.bind(/^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu), isIPv4 = RegExp.prototype.test.bind(/^(?:(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d{2}|[1-9]\d|\d)$/u), isPort = RegExp.prototype.test.bind(/^\d*$/u), isHexPair = RegExp.prototype.test.bind(/^[\da-f]{2}$/iu), isUnreserved = RegExp.prototype.test.bind(/^[\da-z\-._~]$/iu), isPathCharacter = RegExp.prototype.test.bind(/^[A-Za-z0-9\-._~!$&'()*+,;=:@/]$/u), isQueryFragmentCharacter = RegExp.prototype.test.bind(/^[A-Za-z0-9\-._~!$&'()*+,;=:@/?]$/u), isUserinfoCharacter = RegExp.prototype.test.bind(/^[A-Za-z0-9\-._~!$&'()*+,;=:]$/u), BYTE_HEX = new Array(256);
     {
@@ -2741,9 +2741,9 @@ var require_utils = __commonJS({
   }
 });
 
-// node_modules/fast-uri/lib/schemes.js
+// ../../node_modules/fast-uri/lib/schemes.js
 var require_schemes = __commonJS({
-  "node_modules/fast-uri/lib/schemes.js"(exports, module) {
+  "../../node_modules/fast-uri/lib/schemes.js"(exports, module) {
     "use strict";
     var { isUUID } = require_utils(), URN_REG = /^([\da-z][\d\-a-z]{0,31}):((?:[\w!$'()*+,\-./:;=@]|%[\da-f]{2})+)$/iu, supportedSchemeNames = (
       /** @type {const} */
@@ -2889,9 +2889,9 @@ var require_schemes = __commonJS({
   }
 });
 
-// node_modules/fast-uri/index.js
+// ../../node_modules/fast-uri/index.js
 var require_fast_uri = __commonJS({
-  "node_modules/fast-uri/index.js"(exports, module) {
+  "../../node_modules/fast-uri/index.js"(exports, module) {
     "use strict";
     var { normalizeIPv6, removeDotSegments, removeDotSegmentsRelative, recomposeAuthority, normalizePercentEncoding, normalizePathEncoding, serializePathEncoding, normalizeQueryFragmentEncoding, encodeQuery, encodeFragment, reescapeHostDelimiters, isIPv4, nonSimpleDomain } = require_utils(), { SCHEMES, getSchemeHandler } = require_schemes(), VALID_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*$/u, MALFORMED_SCHEME_ERROR = "URI scheme is malformed.", MALFORMED_HOST_ERROR = "URI host is malformed.", FORBIDDEN_DOMAIN_HOST_CHARACTER = /[\0-\x20"#/:<>?@[\\\]^`{|}\x7F]/u;
     function validateScheme(scheme) {
@@ -3119,9 +3119,9 @@ var require_fast_uri = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/runtime/uri.js
+// ../../node_modules/ajv/dist/runtime/uri.js
 var require_uri = __commonJS({
-  "node_modules/ajv/dist/runtime/uri.js"(exports) {
+  "../../node_modules/ajv/dist/runtime/uri.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var uri = require_fast_uri();
@@ -3130,9 +3130,9 @@ var require_uri = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/core.js
+// ../../node_modules/ajv/dist/core.js
 var require_core = __commonJS({
-  "node_modules/ajv/dist/core.js"(exports) {
+  "../../node_modules/ajv/dist/core.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = void 0;
@@ -3579,9 +3579,9 @@ var require_core = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/core/id.js
+// ../../node_modules/ajv/dist/vocabularies/core/id.js
 var require_id = __commonJS({
-  "node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/core/id.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var def = {
@@ -3594,9 +3594,9 @@ var require_id = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/core/ref.js
+// ../../node_modules/ajv/dist/vocabularies/core/ref.js
 var require_ref = __commonJS({
-  "node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/core/ref.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.callRef = exports.getValidate = void 0;
@@ -3686,9 +3686,9 @@ var require_ref = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/core/index.js
+// ../../node_modules/ajv/dist/vocabularies/core/index.js
 var require_core2 = __commonJS({
-  "node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/core/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var id_1 = require_id(), ref_1 = require_ref(), core = [
@@ -3705,9 +3705,9 @@ var require_core2 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/limitNumber.js
+// ../../node_modules/ajv/dist/vocabularies/validation/limitNumber.js
 var require_limitNumber = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/limitNumber.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), ops = codegen_1.operators, KWDs = {
@@ -3733,9 +3733,9 @@ var require_limitNumber = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/multipleOf.js
+// ../../node_modules/ajv/dist/vocabularies/validation/multipleOf.js
 var require_multipleOf = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/multipleOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), error2 = {
@@ -3756,9 +3756,9 @@ var require_multipleOf = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/runtime/ucs2length.js
+// ../../node_modules/ajv/dist/runtime/ucs2length.js
 var require_ucs2length = __commonJS({
-  "node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
+  "../../node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     function ucs2length(str) {
@@ -3772,9 +3772,9 @@ var require_ucs2length = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/limitLength.js
+// ../../node_modules/ajv/dist/vocabularies/validation/limitLength.js
 var require_limitLength = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/limitLength.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), ucs2length_1 = require_ucs2length(), error2 = {
@@ -3798,9 +3798,9 @@ var require_limitLength = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/pattern.js
+// ../../node_modules/ajv/dist/vocabularies/validation/pattern.js
 var require_pattern = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/pattern.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var code_1 = require_code2(), util_1 = require_util(), codegen_1 = require_codegen(), error2 = {
@@ -3827,9 +3827,9 @@ var require_pattern = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/limitProperties.js
+// ../../node_modules/ajv/dist/vocabularies/validation/limitProperties.js
 var require_limitProperties = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/limitProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), error2 = {
@@ -3853,9 +3853,9 @@ var require_limitProperties = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/required.js
+// ../../node_modules/ajv/dist/vocabularies/validation/required.js
 var require_required = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/required.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var code_1 = require_code2(), codegen_1 = require_codegen(), util_1 = require_util(), error2 = {
@@ -3913,9 +3913,9 @@ var require_required = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/limitItems.js
+// ../../node_modules/ajv/dist/vocabularies/validation/limitItems.js
 var require_limitItems = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/limitItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), error2 = {
@@ -3939,9 +3939,9 @@ var require_limitItems = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/runtime/equal.js
+// ../../node_modules/ajv/dist/runtime/equal.js
 var require_equal = __commonJS({
-  "node_modules/ajv/dist/runtime/equal.js"(exports) {
+  "../../node_modules/ajv/dist/runtime/equal.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var equal = require_fast_deep_equal();
@@ -3950,9 +3950,9 @@ var require_equal = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
+// ../../node_modules/ajv/dist/vocabularies/validation/uniqueItems.js
 var require_uniqueItems = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/uniqueItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var dataType_1 = require_dataType(), codegen_1 = require_codegen(), util_1 = require_util(), equal_1 = require_equal(), error2 = {
@@ -3997,9 +3997,9 @@ var require_uniqueItems = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/const.js
+// ../../node_modules/ajv/dist/vocabularies/validation/const.js
 var require_const = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/const.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), equal_1 = require_equal(), error2 = {
@@ -4018,9 +4018,9 @@ var require_const = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/enum.js
+// ../../node_modules/ajv/dist/vocabularies/validation/enum.js
 var require_enum = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/enum.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), equal_1 = require_equal(), error2 = {
@@ -4058,9 +4058,9 @@ var require_enum = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/validation/index.js
+// ../../node_modules/ajv/dist/vocabularies/validation/index.js
 var require_validation = __commonJS({
-  "node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/validation/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var limitNumber_1 = require_limitNumber(), multipleOf_1 = require_multipleOf(), limitLength_1 = require_limitLength(), pattern_1 = require_pattern(), limitProperties_1 = require_limitProperties(), required_1 = require_required(), limitItems_1 = require_limitItems(), uniqueItems_1 = require_uniqueItems(), const_1 = require_const(), enum_1 = require_enum(), validation = [
@@ -4086,9 +4086,9 @@ var require_validation = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/additionalItems.js
 var require_additionalItems = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/additionalItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.validateAdditionalItems = void 0;
@@ -4131,9 +4131,9 @@ var require_additionalItems = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/items.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/items.js
 var require_items = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/items.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.validateTuple = void 0;
@@ -4173,9 +4173,9 @@ var require_items = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/prefixItems.js
 var require_prefixItems = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/prefixItems.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var items_1 = require_items(), def = {
@@ -4189,9 +4189,9 @@ var require_prefixItems = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/items2020.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/items2020.js
 var require_items2020 = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/items2020.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), code_1 = require_code2(), additionalItems_1 = require_additionalItems(), error2 = {
@@ -4212,9 +4212,9 @@ var require_items2020 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/contains.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/contains.js
 var require_contains = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/contains.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), error2 = {
@@ -4270,9 +4270,9 @@ var require_contains = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/dependencies.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/dependencies.js
 var require_dependencies = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/dependencies.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.validateSchemaDeps = exports.validatePropertyDeps = exports.error = void 0;
@@ -4347,9 +4347,9 @@ var require_dependencies = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/propertyNames.js
 var require_propertyNames = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/propertyNames.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), error2 = {
@@ -4382,9 +4382,9 @@ var require_propertyNames = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js
 var require_additionalProperties = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/additionalProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var code_1 = require_code2(), codegen_1 = require_codegen(), names_1 = require_names(), util_1 = require_util(), error2 = {
@@ -4456,9 +4456,9 @@ var require_additionalProperties = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/properties.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/properties.js
 var require_properties = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/properties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var validate_1 = require_validate(), code_1 = require_code2(), util_1 = require_util(), additionalProperties_1 = require_additionalProperties(), def = {
@@ -4494,9 +4494,9 @@ var require_properties = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/patternProperties.js
 var require_patternProperties = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/patternProperties.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var code_1 = require_code2(), codegen_1 = require_codegen(), util_1 = require_util(), util_2 = require_util(), def = {
@@ -4538,9 +4538,9 @@ var require_patternProperties = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/not.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/not.js
 var require_not = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/not.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var util_1 = require_util(), def = {
@@ -4567,9 +4567,9 @@ var require_not = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/anyOf.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/anyOf.js
 var require_anyOf = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/anyOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var code_1 = require_code2(), def = {
@@ -4583,9 +4583,9 @@ var require_anyOf = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/oneOf.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/oneOf.js
 var require_oneOf = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/oneOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), error2 = {
@@ -4622,9 +4622,9 @@ var require_oneOf = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/allOf.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/allOf.js
 var require_allOf = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/allOf.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var util_1 = require_util(), def = {
@@ -4647,9 +4647,9 @@ var require_allOf = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/if.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/if.js
 var require_if = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/if.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), util_1 = require_util(), error2 = {
@@ -4697,9 +4697,9 @@ var require_if = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/thenElse.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/thenElse.js
 var require_thenElse = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/thenElse.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var util_1 = require_util(), def = {
@@ -4713,9 +4713,9 @@ var require_thenElse = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/applicator/index.js
+// ../../node_modules/ajv/dist/vocabularies/applicator/index.js
 var require_applicator = __commonJS({
-  "node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/applicator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var additionalItems_1 = require_additionalItems(), prefixItems_1 = require_prefixItems(), items_1 = require_items(), items2020_1 = require_items2020(), contains_1 = require_contains(), dependencies_1 = require_dependencies(), propertyNames_1 = require_propertyNames(), additionalProperties_1 = require_additionalProperties(), properties_1 = require_properties(), patternProperties_1 = require_patternProperties(), not_1 = require_not(), anyOf_1 = require_anyOf(), oneOf_1 = require_oneOf(), allOf_1 = require_allOf(), if_1 = require_if(), thenElse_1 = require_thenElse();
@@ -4741,9 +4741,9 @@ var require_applicator = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/format/format.js
+// ../../node_modules/ajv/dist/vocabularies/format/format.js
 var require_format = __commonJS({
-  "node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/format/format.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), error2 = {
@@ -4813,9 +4813,9 @@ var require_format = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/format/index.js
+// ../../node_modules/ajv/dist/vocabularies/format/index.js
 var require_format2 = __commonJS({
-  "node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/format/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var format_1 = require_format(), format = [format_1.default];
@@ -4823,9 +4823,9 @@ var require_format2 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/metadata.js
+// ../../node_modules/ajv/dist/vocabularies/metadata.js
 var require_metadata = __commonJS({
-  "node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/metadata.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.contentVocabulary = exports.metadataVocabulary = void 0;
@@ -4846,9 +4846,9 @@ var require_metadata = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/draft7.js
+// ../../node_modules/ajv/dist/vocabularies/draft7.js
 var require_draft7 = __commonJS({
-  "node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/draft7.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var core_1 = require_core2(), validation_1 = require_validation(), applicator_1 = require_applicator(), format_1 = require_format2(), metadata_1 = require_metadata(), draft7Vocabularies = [
@@ -4863,9 +4863,9 @@ var require_draft7 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/discriminator/types.js
+// ../../node_modules/ajv/dist/vocabularies/discriminator/types.js
 var require_types = __commonJS({
-  "node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/discriminator/types.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.DiscrError = void 0;
@@ -4876,9 +4876,9 @@ var require_types = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/vocabularies/discriminator/index.js
+// ../../node_modules/ajv/dist/vocabularies/discriminator/index.js
 var require_discriminator = __commonJS({
-  "node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
+  "../../node_modules/ajv/dist/vocabularies/discriminator/index.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var codegen_1 = require_codegen(), types_1 = require_types(), compile_1 = require_compile(), ref_error_1 = require_ref_error(), util_1 = require_util(), error2 = {
@@ -4955,9 +4955,9 @@ var require_discriminator = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/refs/json-schema-draft-07.json
+// ../../node_modules/ajv/dist/refs/json-schema-draft-07.json
 var require_json_schema_draft_07 = __commonJS({
-  "node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
+  "../../node_modules/ajv/dist/refs/json-schema-draft-07.json"(exports, module) {
     module.exports = {
       $schema: "http://json-schema.org/draft-07/schema#",
       $id: "http://json-schema.org/draft-07/schema#",
@@ -5112,9 +5112,9 @@ var require_json_schema_draft_07 = __commonJS({
   }
 });
 
-// node_modules/ajv/dist/ajv.js
+// ../../node_modules/ajv/dist/ajv.js
 var require_ajv = __commonJS({
-  "node_modules/ajv/dist/ajv.js"(exports, module) {
+  "../../node_modules/ajv/dist/ajv.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.MissingRefError = exports.ValidationError = exports.CodeGen = exports.Name = exports.nil = exports.stringify = exports.str = exports._ = exports.KeywordCxt = exports.Ajv = void 0;
@@ -5171,9 +5171,9 @@ var require_ajv = __commonJS({
   }
 });
 
-// node_modules/ajv-formats/dist/formats.js
+// ../../node_modules/ajv-formats/dist/formats.js
 var require_formats = __commonJS({
-  "node_modules/ajv-formats/dist/formats.js"(exports) {
+  "../../node_modules/ajv-formats/dist/formats.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.formatNames = exports.fastFormats = exports.fullFormats = void 0;
@@ -5340,9 +5340,9 @@ var require_formats = __commonJS({
   }
 });
 
-// node_modules/ajv-formats/dist/limit.js
+// ../../node_modules/ajv-formats/dist/limit.js
 var require_limit = __commonJS({
-  "node_modules/ajv-formats/dist/limit.js"(exports) {
+  "../../node_modules/ajv-formats/dist/limit.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     exports.formatLimitDefinition = void 0;
@@ -5398,9 +5398,9 @@ var require_limit = __commonJS({
   }
 });
 
-// node_modules/ajv-formats/dist/index.js
+// ../../node_modules/ajv-formats/dist/index.js
 var require_dist = __commonJS({
-  "node_modules/ajv-formats/dist/index.js"(exports, module) {
+  "../../node_modules/ajv-formats/dist/index.js"(exports, module) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: !0 });
     var formats_1 = require_formats(), limit_1 = require_limit(), codegen_1 = require_codegen(), fullName = new codegen_1.Name("fullFormats"), fastName = new codegen_1.Name("fastFormats"), formatsPlugin = (ajv, opts = { keywords: !0 }) => {
@@ -5427,10 +5427,10 @@ var require_dist = __commonJS({
   }
 });
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 import process2 from "node:process";
 
-// node_modules/zod/v4/core/core.js
+// ../../node_modules/zod/v4/core/core.js
 var NEVER = Object.freeze({
   status: "aborted"
 });
@@ -5471,7 +5471,7 @@ function config(newConfig) {
   return newConfig && Object.assign(globalConfig, newConfig), globalConfig;
 }
 
-// node_modules/zod/v4/core/util.js
+// ../../node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -5876,7 +5876,7 @@ var Class = class {
   }
 };
 
-// node_modules/zod/v4/core/errors.js
+// ../../node_modules/zod/v4/core/errors.js
 var initializer = (inst, def) => {
   inst.name = "$ZodError", Object.defineProperty(inst, "_zod", {
     value: inst._zod,
@@ -5925,7 +5925,7 @@ function formatError(error2, _mapper) {
   return processError(error2), fieldErrors;
 }
 
-// node_modules/zod/v4/core/parse.js
+// ../../node_modules/zod/v4/core/parse.js
 var _parse = (_Err) => (schema, value, _ctx, _params) => {
   let ctx = _ctx ? Object.assign(_ctx, { async: !1 }) : { async: !1 }, result = schema._zod.run({ value, issues: [] }, ctx);
   if (result instanceof Promise)
@@ -5958,7 +5958,7 @@ var _parse = (_Err) => (schema, value, _ctx, _params) => {
   } : { success: !0, data: result.value };
 }, safeParseAsync = /* @__PURE__ */ _safeParseAsync($ZodRealError);
 
-// node_modules/zod/v4/core/regexes.js
+// ../../node_modules/zod/v4/core/regexes.js
 var cuid = /^[cC][^\s-]{8,}$/, cuid2 = /^[0-9a-z]+$/, ulid = /^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$/, xid = /^[0-9a-vA-V]{20}$/, ksuid = /^[A-Za-z0-9]{27}$/, nanoid = /^[a-zA-Z0-9_-]{21}$/, duration = /^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/;
 var guid = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/, uuid = (version2) => version2 ? new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${version2}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`) : /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000)$/;
 var email = /^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/;
@@ -5988,7 +5988,7 @@ var string = (params) => {
 var integer = /^\d+$/, number = /^-?\d+(?:\.\d+)?/i, boolean = /true|false/i, _null = /null/i;
 var lowercase = /^[^A-Z]*$/, uppercase = /^[^a-z]*$/;
 
-// node_modules/zod/v4/core/checks.js
+// ../../node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a;
   inst._zod ?? (inst._zod = {}), inst._zod.def = def, (_a = inst._zod).onattach ?? (_a.onattach = []);
@@ -6263,7 +6263,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// node_modules/zod/v4/core/doc.js
+// ../../node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = []) {
     this.content = [], this.indent = 0, this && (this.args = args);
@@ -6288,14 +6288,14 @@ var Doc = class {
   }
 };
 
-// node_modules/zod/v4/core/versions.js
+// ../../node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 0,
   patch: 0
 };
 
-// node_modules/zod/v4/core/schemas.js
+// ../../node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a;
   inst ?? (inst = {}), inst._zod.def = def, inst._zod.bag = inst._zod.bag || {}, inst._zod.version = version;
@@ -7095,7 +7095,7 @@ function handleRefineResult(result, payload, input, inst) {
   }
 }
 
-// node_modules/zod/v4/locales/en.js
+// ../../node_modules/zod/v4/locales/en.js
 var parsedType = (data) => {
   let t = typeof data;
   switch (t) {
@@ -7190,7 +7190,7 @@ function en_default() {
   };
 }
 
-// node_modules/zod/v4/core/registries.js
+// ../../node_modules/zod/v4/core/registries.js
 var $output = Symbol("ZodOutput"), $input = Symbol("ZodInput"), $ZodRegistry = class {
   constructor() {
     this._map = /* @__PURE__ */ new Map(), this._idmap = /* @__PURE__ */ new Map();
@@ -7228,7 +7228,7 @@ function registry() {
 }
 var globalRegistry = /* @__PURE__ */ registry();
 
-// node_modules/zod/v4/core/api.js
+// ../../node_modules/zod/v4/core/api.js
 function _string(Class2, params) {
   return new Class2({
     type: "string",
@@ -7663,7 +7663,7 @@ function _refine(Class2, fn, _params) {
   });
 }
 
-// node_modules/zod/v4/core/to-json-schema.js
+// ../../node_modules/zod/v4/core/to-json-schema.js
 var JSONSchemaGenerator = class {
   constructor(params) {
     this.counter = 0, this.metadataRegistry = params?.metadata ?? globalRegistry, this.target = params?.target ?? "draft-2020-12", this.unrepresentable = params?.unrepresentable ?? "throw", this.override = params?.override ?? (() => {
@@ -8178,7 +8178,7 @@ function isTransforming(_schema, _ctx) {
   throw new Error(`Unknown schema type: ${def.type}`);
 }
 
-// node_modules/zod/v4/classic/iso.js
+// ../../node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -8215,7 +8215,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// node_modules/zod/v4/classic/errors.js
+// ../../node_modules/zod/v4/classic/errors.js
 var initializer2 = (inst, issues) => {
   $ZodError.init(inst, issues), inst.name = "ZodError", Object.defineProperties(inst, {
     format: {
@@ -8245,10 +8245,10 @@ var initializer2 = (inst, issues) => {
   Parent: Error
 });
 
-// node_modules/zod/v4/classic/parse.js
+// ../../node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError), parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError), safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError), safeParseAsync2 = /* @__PURE__ */ _safeParseAsync(ZodRealError);
 
-// node_modules/zod/v4/classic/schemas.js
+// ../../node_modules/zod/v4/classic/schemas.js
 var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => ($ZodType.init(inst, def), inst.def = def, Object.defineProperty(inst, "_def", { value: def }), inst.check = (...checks) => inst.clone(
   {
     ...def,
@@ -8637,10 +8637,10 @@ function preprocess(fn, schema) {
   return pipe(transform(fn), schema);
 }
 
-// node_modules/zod/v4/classic/external.js
+// ../../node_modules/zod/v4/classic/external.js
 config(en_default());
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/types.js
 var LATEST_PROTOCOL_VERSION = "2025-11-25";
 var SUPPORTED_PROTOCOL_VERSIONS = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"], RELATED_TASK_META_KEY = "io.modelcontextprotocol/related-task", JSONRPC_VERSION = "2.0", AssertObjectSchema = custom((v) => v !== null && (typeof v == "object" || typeof v == "function")), ProgressTokenSchema = union([string2(), number2().int()]), CursorSchema = string2(), TaskCreationParamsSchema = looseObject({
   /**
@@ -9989,7 +9989,7 @@ var CompleteResultSchema = ResultSchema.extend({
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/shared/stdio.js
 var STDIO_DEFAULT_MAX_BUFFER_SIZE = 10 * 1024 * 1024, ReadBuffer = class {
   constructor(options) {
     this._maxBufferSize = options?.maxBufferSize ?? STDIO_DEFAULT_MAX_BUFFER_SIZE;
@@ -10021,7 +10021,7 @@ function serializeMessage(message) {
 `;
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js
 var StdioServerTransport = class {
   constructor(_stdin = process2.stdin, _stdout = process2.stdout, options) {
     this._stdin = _stdin, this._stdout = _stdout, this._started = !1, this._ondata = (chunk) => {
@@ -10171,8 +10171,50 @@ import { createRequire } from "node:module";
 import path2 from "node:path";
 
 // src/shared/pricing.ts
+var BILLING_PLANS = [
+  {
+    id: "payg",
+    label: "Pay-as-you-go / API",
+    shortLabel: "PAYG / API",
+    pillLabel: "Pay-as-you-go",
+    kind: "payg",
+    description: "Consumption-based billing (API, Google Cloud / Gemini Enterprise Pay-as-you-go, AI credit overages, or token-billed third-party models) \u2014 estimates USD using the local rate table below."
+  },
+  {
+    id: "google_ai",
+    label: "Individual / Google AI Plans",
+    shortLabel: "Google AI",
+    pillLabel: "Google AI Plans",
+    kind: "subscription",
+    description: "Individual Free, Google AI Pro, and Google AI Ultra (5-hour & weekly quotas) \u2014 hides USD and shows exact token shares & fresh+output workload from transcripts."
+  },
+  {
+    id: "enterprise",
+    label: "Business / Gemini Enterprise",
+    shortLabel: "Business / Enterprise",
+    pillLabel: "Business / Enterprise",
+    kind: "subscription",
+    description: "Business plan via Google Cloud (Gemini Enterprise Standard & Plus with pooled seat credits) \u2014 hides USD and shows exact token shares & fresh+output workload from transcripts. Use Pay-as-you-go for consumption-based Cloud billing or token-billed partner models."
+  }
+];
 function isValidBillingPlanId(raw) {
-  return raw === "payg" || raw === "free" || raw === "pro" || raw === "ultra_5x" || raw === "ultra_20x";
+  return raw === "payg" || raw === "google_ai" || raw === "enterprise";
+}
+function normalizeBillingPlanId(raw) {
+  return isValidBillingPlanId(raw) ? raw : raw === "free" || raw === "pro" || raw === "ultra_5x" || raw === "ultra_20x" ? "google_ai" : "payg";
+}
+function getBillingPlanOption(planId) {
+  let normalized = normalizeBillingPlanId(planId);
+  return BILLING_PLANS.find((p) => p.id === normalized) ?? BILLING_PLANS[0];
+}
+function isQuotaBillingPlan(planId) {
+  return getBillingPlanOption(planId).kind === "subscription";
+}
+function formatTokenSharePct(partTokens, totalTokens) {
+  if (!Number.isFinite(partTokens) || !Number.isFinite(totalTokens) || totalTokens <= 0 || partTokens <= 0)
+    return "0%";
+  let pct = partTokens / totalTokens * 100;
+  return pct < 0.1 ? "<0.1%" : pct >= 99.95 ? "100%" : `${pct.toFixed(1)}%`;
 }
 var MODEL_INACTIVE_THRESHOLD_MS = 720 * 60 * 60 * 1e3, PRICING_CATALOG_VERIFIED_DATE = "2026-11-28", GEMINI_PRICING_DOCS_URL = "https://ai.google.dev/gemini-api/docs/pricing", ANTHROPIC_PRICING_DOCS_URL = "https://platform.claude.com/docs/en/about-claude/pricing";
 function isUnpriceablePlaceholderModel(model) {
@@ -11814,10 +11856,10 @@ var DatabaseSync = loadDatabaseSync(), ENRICHMENT_SCHEMA_VERSION = "2", TrackerD
   }
   getBillingPlan() {
     let val = this.getAppMeta("billing_plan_id");
-    return isValidBillingPlanId(val) ? val : "payg";
+    return normalizeBillingPlanId(val);
   }
   saveBillingPlan(plan) {
-    let safePlan = isValidBillingPlanId(plan) ? plan : "payg";
+    let safePlan = normalizeBillingPlanId(plan);
     this.setAppMeta("billing_plan_id", safePlan);
   }
   updateConversationRunStatus(conversationId, runStatus) {
@@ -16617,7 +16659,7 @@ async function runScanInternal(options) {
   };
 }
 
-// node_modules/zod/v3/external.js
+// ../../node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
   BRAND: () => BRAND,
@@ -16729,7 +16771,7 @@ __export(external_exports, {
   void: () => voidType
 });
 
-// node_modules/zod/v3/helpers/util.js
+// ../../node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
   util2.assertEqual = (_) => {
@@ -16819,7 +16861,7 @@ var ZodParsedType = util.arrayToEnum([
   }
 };
 
-// node_modules/zod/v3/ZodError.js
+// ../../node_modules/zod/v3/ZodError.js
 var ZodIssueCode = util.arrayToEnum([
   "invalid_type",
   "invalid_literal",
@@ -16902,7 +16944,7 @@ var ZodIssueCode = util.arrayToEnum([
 };
 ZodError2.create = (issues) => new ZodError2(issues);
 
-// node_modules/zod/v3/locales/en.js
+// ../../node_modules/zod/v3/locales/en.js
 var errorMap = (issue2, _ctx) => {
   let message;
   switch (issue2.code) {
@@ -16960,7 +17002,7 @@ var errorMap = (issue2, _ctx) => {
   return { message };
 }, en_default2 = errorMap;
 
-// node_modules/zod/v3/errors.js
+// ../../node_modules/zod/v3/errors.js
 var overrideErrorMap = en_default2;
 function setErrorMap(map) {
   overrideErrorMap = map;
@@ -16969,7 +17011,7 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 
-// node_modules/zod/v3/helpers/parseUtil.js
+// ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
   let { data, path: path9, errorMaps, issueData } = params, fullPath = [...path9, ...issueData.path || []], fullIssue = {
     ...issueData,
@@ -17052,13 +17094,13 @@ var ParseStatus = class _ParseStatus {
   status: "aborted"
 }), DIRTY = (value) => ({ status: "dirty", value }), OK = (value) => ({ status: "valid", value }), isAborted = (x) => x.status === "aborted", isDirty = (x) => x.status === "dirty", isValid = (x) => x.status === "valid", isAsync = (x) => typeof Promise < "u" && x instanceof Promise;
 
-// node_modules/zod/v3/helpers/errorUtil.js
+// ../../node_modules/zod/v3/helpers/errorUtil.js
 var errorUtil;
 (function(errorUtil2) {
   errorUtil2.errToObj = (message) => typeof message == "string" ? { message } : message || {}, errorUtil2.toString = (message) => typeof message == "string" ? message : message?.message;
 })(errorUtil || (errorUtil = {}));
 
-// node_modules/zod/v3/types.js
+// ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
   constructor(parent, value, path9, key) {
     this._cachedPath = [], this.parent = parent, this.data = value, this._path = path9, this._key = key;
@@ -19552,7 +19594,7 @@ var instanceOfType = (cls, params = {
 };
 var NEVER2 = INVALID;
 
-// node_modules/zod/v4/mini/schemas.js
+// ../../node_modules/zod/v4/mini/schemas.js
 var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
   if (!inst._zod)
     throw new Error("Uninitialized schema in ZodMiniType.");
@@ -19581,7 +19623,7 @@ function object2(shape, params) {
   return new ZodMiniObject(def);
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
 function isZ4Schema(s) {
   return !!s._zod;
 }
@@ -19683,12 +19725,12 @@ function getLiteralValue(schema) {
     return directValue;
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/interfaces.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/interfaces.js
 function isTerminal(status) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-// node_modules/zod-to-json-schema/dist/esm/Options.js
+// ../../node_modules/zod-to-json-schema/dist/esm/Options.js
 var ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
 var defaultOptions = {
   name: void 0,
@@ -19721,7 +19763,7 @@ var defaultOptions = {
   ...options
 };
 
-// node_modules/zod-to-json-schema/dist/esm/Refs.js
+// ../../node_modules/zod-to-json-schema/dist/esm/Refs.js
 var getRefs = (options) => {
   let _options = getDefaultOptions(options), currentPath = _options.name !== void 0 ? [..._options.basePath, _options.definitionPath, _options.name] : _options.basePath;
   return {
@@ -19741,7 +19783,7 @@ var getRefs = (options) => {
   };
 };
 
-// node_modules/zod-to-json-schema/dist/esm/errorMessages.js
+// ../../node_modules/zod-to-json-schema/dist/esm/errorMessages.js
 function addErrorMessage(res, key, errorMessage, refs) {
   refs?.errorMessages && errorMessage && (res.errorMessage = {
     ...res.errorMessage,
@@ -19752,7 +19794,7 @@ function setResponseValueAndErrors(res, key, value, errorMessage, refs) {
   res[key] = value, addErrorMessage(res, key, errorMessage, refs);
 }
 
-// node_modules/zod-to-json-schema/dist/esm/getRelativePath.js
+// ../../node_modules/zod-to-json-schema/dist/esm/getRelativePath.js
 var getRelativePath = (pathA, pathB) => {
   let i = 0;
   for (; i < pathA.length && i < pathB.length && pathA[i] === pathB[i]; i++)
@@ -19760,7 +19802,7 @@ var getRelativePath = (pathA, pathB) => {
   return [(pathA.length - i).toString(), ...pathB.slice(i)].join("/");
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/any.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/any.js
 function parseAnyDef(refs) {
   if (refs.target !== "openAi")
     return {};
@@ -19774,7 +19816,7 @@ function parseAnyDef(refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/array.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/array.js
 function parseArrayDef(def, refs) {
   let res = {
     type: "array"
@@ -19785,7 +19827,7 @@ function parseArrayDef(def, refs) {
   })), def.minLength && setResponseValueAndErrors(res, "minItems", def.minLength.value, def.minLength.message, refs), def.maxLength && setResponseValueAndErrors(res, "maxItems", def.maxLength.value, def.maxLength.message, refs), def.exactLength && (setResponseValueAndErrors(res, "minItems", def.exactLength.value, def.exactLength.message, refs), setResponseValueAndErrors(res, "maxItems", def.exactLength.value, def.exactLength.message, refs)), res;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/bigint.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/bigint.js
 function parseBigintDef(def, refs) {
   let res = {
     type: "integer",
@@ -19808,22 +19850,22 @@ function parseBigintDef(def, refs) {
   return res;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/boolean.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/boolean.js
 function parseBooleanDef() {
   return {
     type: "boolean"
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/branded.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/branded.js
 function parseBrandedDef(_def, refs) {
   return parseDef(_def.type._def, refs);
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/catch.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/catch.js
 var parseCatchDef = (def, refs) => parseDef(def.innerType._def, refs);
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/date.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/date.js
 function parseDateDef(def, refs, overrideDateStrategy) {
   let strategy = overrideDateStrategy ?? refs.dateStrategy;
   if (Array.isArray(strategy))
@@ -19879,7 +19921,7 @@ var integerDateParser = (def, refs) => {
   return res;
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/default.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/default.js
 function parseDefaultDef(_def, refs) {
   return {
     ...parseDef(_def.innerType._def, refs),
@@ -19887,12 +19929,12 @@ function parseDefaultDef(_def, refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/effects.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/effects.js
 function parseEffectsDef(_def, refs) {
   return refs.effectStrategy === "input" ? parseDef(_def.schema._def, refs) : parseAnyDef(refs);
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/enum.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/enum.js
 function parseEnumDef(def) {
   return {
     type: "string",
@@ -19900,7 +19942,7 @@ function parseEnumDef(def) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/intersection.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/intersection.js
 var isJsonSchema7AllOfType = (type) => "type" in type && type.type === "string" ? !1 : "allOf" in type;
 function parseIntersectionDef(def, refs) {
   let allOf = [
@@ -19931,7 +19973,7 @@ function parseIntersectionDef(def, refs) {
   } : void 0;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/literal.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/literal.js
 function parseLiteralDef(def, refs) {
   let parsedType2 = typeof def.value;
   return parsedType2 !== "bigint" && parsedType2 !== "number" && parsedType2 !== "boolean" && parsedType2 !== "string" ? {
@@ -19945,7 +19987,7 @@ function parseLiteralDef(def, refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/string.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/string.js
 var emojiRegex2, zodPatterns = {
   /**
    * `c` was changed to `[cC]` to replicate /i flag
@@ -20186,7 +20228,7 @@ function stringifyRegExpWithFlags(regex, refs) {
   return pattern;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/record.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/record.js
 function parseRecordDef(def, refs) {
   if (refs.target === "openAi" && console.warn("Warning: OpenAI may not support records in schemas! Try an array of key-value pairs instead."), refs.target === "openApi3" && def.keyType?._def.typeName === ZodFirstPartyTypeKind.ZodEnum)
     return {
@@ -20235,7 +20277,7 @@ function parseRecordDef(def, refs) {
   return schema;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/map.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/map.js
 function parseMapDef(def, refs) {
   if (refs.mapStrategy === "record")
     return parseRecordDef(def, refs);
@@ -20258,7 +20300,7 @@ function parseMapDef(def, refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/nativeEnum.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/nativeEnum.js
 function parseNativeEnumDef(def) {
   let object3 = def.values, actualValues = Object.keys(def.values).filter((key) => typeof object3[object3[key]] != "number").map((key) => object3[key]), parsedTypes = Array.from(new Set(actualValues.map((values) => typeof values)));
   return {
@@ -20267,7 +20309,7 @@ function parseNativeEnumDef(def) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/never.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/never.js
 function parseNeverDef(refs) {
   return refs.target === "openAi" ? void 0 : {
     not: parseAnyDef({
@@ -20277,7 +20319,7 @@ function parseNeverDef(refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/null.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/null.js
 function parseNullDef(refs) {
   return refs.target === "openApi3" ? {
     enum: ["null"],
@@ -20287,7 +20329,7 @@ function parseNullDef(refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/union.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/union.js
 var primitiveMappings = {
   ZodString: "string",
   ZodNumber: "number",
@@ -20352,7 +20394,7 @@ var asAnyOf = (def, refs) => {
   return anyOf.length ? { anyOf } : void 0;
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/nullable.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/nullable.js
 function parseNullableDef(def, refs) {
   if (["ZodString", "ZodNumber", "ZodBigInt", "ZodBoolean", "ZodNull"].includes(def.innerType._def.typeName) && (!def.innerType._def.checks || !def.innerType._def.checks.length))
     return refs.target === "openApi3" ? {
@@ -20378,7 +20420,7 @@ function parseNullableDef(def, refs) {
   return base && { anyOf: [base, { type: "null" }] };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/number.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/number.js
 function parseNumberDef(def, refs) {
   let res = {
     type: "number"
@@ -20403,7 +20445,7 @@ function parseNumberDef(def, refs) {
   return res;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/object.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/object.js
 function parseObjectDef(def, refs) {
   let forceOptionalIntoNullable = refs.target === "openAi", result = {
     type: "object",
@@ -20449,7 +20491,7 @@ function safeIsOptional(schema) {
   }
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/optional.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/optional.js
 var parseOptionalDef = (def, refs) => {
   if (refs.currentPath.toString() === refs.propertyPath?.toString())
     return parseDef(def.innerType._def, refs);
@@ -20467,7 +20509,7 @@ var parseOptionalDef = (def, refs) => {
   } : parseAnyDef(refs);
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/pipeline.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/pipeline.js
 var parsePipelineDef = (def, refs) => {
   if (refs.pipeStrategy === "input")
     return parseDef(def.in._def, refs);
@@ -20485,12 +20527,12 @@ var parsePipelineDef = (def, refs) => {
   };
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/promise.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/promise.js
 function parsePromiseDef(def, refs) {
   return parseDef(def.type._def, refs);
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/set.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/set.js
 function parseSetDef(def, refs) {
   let schema = {
     type: "array",
@@ -20503,7 +20545,7 @@ function parseSetDef(def, refs) {
   return def.minSize && setResponseValueAndErrors(schema, "minItems", def.minSize.value, def.minSize.message, refs), def.maxSize && setResponseValueAndErrors(schema, "maxItems", def.maxSize.value, def.maxSize.message, refs), schema;
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/tuple.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/tuple.js
 function parseTupleDef(def, refs) {
   return def.rest ? {
     type: "array",
@@ -20527,22 +20569,22 @@ function parseTupleDef(def, refs) {
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/undefined.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/undefined.js
 function parseUndefinedDef(refs) {
   return {
     not: parseAnyDef(refs)
   };
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/unknown.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/unknown.js
 function parseUnknownDef(refs) {
   return parseAnyDef(refs);
 }
 
-// node_modules/zod-to-json-schema/dist/esm/parsers/readonly.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parsers/readonly.js
 var parseReadonlyDef = (def, refs) => parseDef(def.innerType._def, refs);
 
-// node_modules/zod-to-json-schema/dist/esm/selectParser.js
+// ../../node_modules/zod-to-json-schema/dist/esm/selectParser.js
 var selectParser = (def, typeName, refs) => {
   switch (typeName) {
     case ZodFirstPartyTypeKind.ZodString:
@@ -20619,7 +20661,7 @@ var selectParser = (def, typeName, refs) => {
   }
 };
 
-// node_modules/zod-to-json-schema/dist/esm/parseDef.js
+// ../../node_modules/zod-to-json-schema/dist/esm/parseDef.js
 function parseDef(def, refs, forceResolution = !1) {
   let seenItem = refs.seen.get(def);
   if (refs.override) {
@@ -20653,7 +20695,7 @@ var get$ref = (item, refs) => {
   }
 }, addMeta = (def, refs, jsonSchema) => (def.description && (jsonSchema.description = def.description, refs.markdownDescription && (jsonSchema.markdownDescription = def.description)), jsonSchema);
 
-// node_modules/zod-to-json-schema/dist/esm/zodToJsonSchema.js
+// ../../node_modules/zod-to-json-schema/dist/esm/zodToJsonSchema.js
 var zodToJsonSchema = (schema, options) => {
   let refs = getRefs(options), definitions = typeof options == "object" && options.definitions ? Object.entries(options.definitions).reduce((acc, [name2, schema2]) => ({
     ...acc,
@@ -20693,7 +20735,7 @@ var zodToJsonSchema = (schema, options) => {
   return refs.target === "jsonSchema7" ? combined.$schema = "http://json-schema.org/draft-07/schema#" : (refs.target === "jsonSchema2019-09" || refs.target === "openAi") && (combined.$schema = "https://json-schema.org/draft/2019-09/schema#"), refs.target === "openAi" && ("anyOf" in combined || "oneOf" in combined || "allOf" in combined || "type" in combined && Array.isArray(combined.type)) && console.warn("Warning: OpenAI may not support schemas with unions as roots! Try wrapping it in an object property."), combined;
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-json-schema-compat.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-json-schema-compat.js
 function mapMiniTarget(t) {
   return !t || t === "jsonSchema7" || t === "draft-7" ? "draft-7" : t === "jsonSchema2019-09" || t === "draft-2020-12" ? "draft-2020-12" : "draft-7";
 }
@@ -20722,7 +20764,7 @@ function parseWithCompat(schema, data) {
   return result.data;
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js
 var DEFAULT_REQUEST_TIMEOUT_MSEC = 6e4, Protocol = class {
   constructor(_options) {
     this._options = _options, this._requestMessageId = 0, this._requestHandlers = /* @__PURE__ */ new Map(), this._requestHandlerAbortControllers = /* @__PURE__ */ new Map(), this._notificationHandlers = /* @__PURE__ */ new Map(), this._responseHandlers = /* @__PURE__ */ new Map(), this._progressHandlers = /* @__PURE__ */ new Map(), this._timeoutInfo = /* @__PURE__ */ new Map(), this._pendingDebouncedNotifications = /* @__PURE__ */ new Set(), this._taskProgressTokens = /* @__PURE__ */ new Map(), this._requestResolvers = /* @__PURE__ */ new Map(), this.setNotificationHandler(CancelledNotificationSchema, (notification) => {
@@ -21476,7 +21518,7 @@ function mergeCapabilities(base, additional) {
   return result;
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/validation/ajv-provider.js
 var import_ajv = __toESM(require_ajv(), 1), import_ajv_formats = __toESM(require_dist(), 1);
 function createDefaultAjvInstance() {
   let ajv = new import_ajv.default({
@@ -21534,7 +21576,7 @@ var AjvJsonSchemaValidator = class {
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/server.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/server.js
 var ExperimentalServerTasks = class {
   constructor(_server) {
     this._server = _server;
@@ -21734,7 +21776,7 @@ var ExperimentalServerTasks = class {
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/helpers.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/helpers.js
 function assertToolsCallTaskCapability(requests, method, entityName) {
   if (!requests)
     throw new Error(`${entityName} does not support task creation (required for ${method})`);
@@ -21764,7 +21806,7 @@ function assertClientRequestTaskCapability(requests, method, entityName) {
   }
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/index.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/index.js
 var Server = class extends Protocol {
   /**
    * Initializes this server with the given name and version information.
@@ -22058,7 +22100,7 @@ var Server = class extends Protocol {
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/completable.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/completable.js
 var COMPLETABLE_SYMBOL = Symbol.for("mcp.completable");
 function isCompletable(schema) {
   return !!schema && typeof schema == "object" && COMPLETABLE_SYMBOL in schema;
@@ -22071,7 +22113,7 @@ var McpZodTypeKind;
   McpZodTypeKind2.Completable = "McpCompletable";
 })(McpZodTypeKind || (McpZodTypeKind = {}));
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/shared/toolNameValidation.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/shared/toolNameValidation.js
 var TOOL_NAME_REGEX = /^[A-Za-z0-9._-]{1,128}$/;
 function validateToolName(name) {
   let warnings = [];
@@ -22110,7 +22152,7 @@ function validateAndWarnToolName(name) {
   return issueToolNameWarning(name, result.warnings), result.isValid;
 }
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/mcp-server.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/experimental/tasks/mcp-server.js
 var ExperimentalMcpServerTasks = class {
   constructor(_mcpServer) {
     this._mcpServer = _mcpServer;
@@ -22123,7 +22165,7 @@ var ExperimentalMcpServerTasks = class {
   }
 };
 
-// node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js
+// ../../node_modules/@modelcontextprotocol/sdk/dist/esm/server/mcp.js
 function toolInputElementCount(value, max) {
   let count = 0, stack = [value];
   for (; stack.length > 0; ) {
@@ -22894,7 +22936,7 @@ async function checkForUpdate(opts = {}) {
 }
 
 // src/server/appService.ts
-var SIDECAR_ID = "flight-recorder/dashboard", timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"]).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
+var SIDECAR_ID = "flight-recorder/dashboard", timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"]).optional(), billingPlanSchema = external_exports.enum(["payg", "google_ai", "enterprise", "free", "pro", "ultra_5x", "ultra_20x"]).transform((val) => normalizeBillingPlanId(val)).optional(), sinceMsSchema = external_exports.number().finite().positive().nullable().optional(), pricingRuleSchema = external_exports.object({
   id: external_exports.string().min(1).max(160),
   pattern: external_exports.string().min(1).max(160),
   label: external_exports.string().min(1).max(160),
@@ -23049,6 +23091,11 @@ function fmtCost(usd, unpriced) {
   let base = `$${usd.toFixed(usd < 0.1 ? 4 : 2)} est.`;
   return unpriced.length > 0 ? `${base} (+ ${unpriced.length} unpriced model)` : base;
 }
+function fmtFreshOutput(tokens, detailed = !1) {
+  if (!tokens.hasTokenTelemetry) return "N/A (legacy)";
+  let freshOut = tokens.inputTokens + tokens.outputTokens;
+  return detailed ? `${fmtK(freshOut)} (${fmtK(tokens.inputTokens)} uncached input + ${fmtK(tokens.outputTokens)} output)` : `${fmtK(freshOut)} fresh+out`;
+}
 function fmtContextHealth(ch) {
   if (ch.measuredChatCount === 0) return null;
   let under80Ratio = ch.under80PctRatio ?? 0, warnChats = ch.warning80PctChats ?? 0, critChats = ch.critical95PctChats ?? 0, underPct = Math.round(under80Ratio * 100);
@@ -23062,7 +23109,7 @@ function fmtSignedPct(ratio) {
   let pct = Math.round(ratio * 100);
   return pct > 999 ? ">+999%" : pct < -999 ? "<-999%" : pct > 0 ? `+${pct}%` : `${pct}%`;
 }
-function fmtPeriodComparison(cmp) {
+function fmtPeriodComparison(cmp, quotaMode = !1) {
   if (!cmp || !cmp.hasPriorActivity) return null;
   let parts = [], chats = fmtSignedPct(cmp.chatsDeltaPct);
   chats && parts.push(`${chats} chats`);
@@ -23072,9 +23119,13 @@ function fmtPeriodComparison(cmp) {
     parts.push(`${pp > 0 ? "+" : ""}${pp}pp cache`);
   }
   let active = fmtSignedPct(cmp.activeMsDeltaPct);
-  active && parts.push(`${active} active`);
-  let cost = fmtSignedPct(cmp.costDeltaPct);
-  cost && parts.push(`${cost} cost`);
+  if (active && parts.push(`${active} active`), quotaMode) {
+    let freshOut = fmtSignedPct(cmp.freshOutputDeltaPct ?? null);
+    freshOut && parts.push(`${freshOut} fresh+out`);
+  } else {
+    let cost = fmtSignedPct(cmp.costDeltaPct);
+    cost && parts.push(`${cost} cost`);
+  }
   let avgPeak = fmtSignedPct(cmp.avgPeakContextDeltaPct);
   return avgPeak && parts.push(`${avgPeak} avg peak`), parts.length > 0 ? `${cmp.label}: ${parts.join(", ")}` : null;
 }
@@ -23088,18 +23139,20 @@ function fmtModelMix(breakdown, maxItems = 4) {
   }), rest = sorted.length - visible.length;
   return rest > 0 && parts.push(`+${rest} more`), `${parts.join(", ")}${hasTokens ? "" : " (by steps)"}`;
 }
-function fmtModelBreakdownLines(breakdown, includeChats) {
+function fmtModelBreakdownLines(breakdown, includeChats, quotaMode = !1) {
   if (breakdown.length === 0) return ["  - unknown"];
   let hasAnyTokens = breakdown.some((m) => m.totalTokens > 0);
   return breakdown.map((m) => {
-    let tokSegment = m.totalTokens > 0 || hasAnyTokens ? `${Math.round(m.tokenShare * 100)}% tokens (${fmtK(m.totalTokens)}, ${Math.round(m.cacheHitRatio * 100)}% cache)` : "0 tokens (legacy)", thinkingSegment = m.hasThinkingTelemetry && m.outputTokens > 0 ? ` \xB7 ${Math.round((m.thinkingShare ?? 0) * 100)}% thinking (${fmtK(m.thinkingTokens ?? 0)} think / ${fmtK(m.responseTokens ?? 0)} reply)` : "", costSegment = m.estimatedCostUsd === null ? "Unpriced" : `$${m.estimatedCostUsd.toFixed(m.estimatedCostUsd < 0.1 ? 4 : 2)} est.`, chatSegment = includeChats ? ` \xB7 ${m.chatCount} chats` : "";
+    let tokSegment = m.totalTokens > 0 || hasAnyTokens ? `${Math.round(m.tokenShare * 100)}% tokens (${fmtK(m.totalTokens)}, ${Math.round(m.cacheHitRatio * 100)}% cache)` : "0 tokens (legacy)", thinkingSegment = m.hasThinkingTelemetry && m.outputTokens > 0 ? ` \xB7 ${Math.round((m.thinkingShare ?? 0) * 100)}% thinking (${fmtK(m.thinkingTokens ?? 0)} think / ${fmtK(m.responseTokens ?? 0)} reply)` : "", costSegment = quotaMode ? m.totalTokens > 0 || hasAnyTokens ? `${fmtK(m.inputTokens + m.outputTokens)} fresh+out (${fmtK(m.inputTokens)} in / ${fmtK(m.outputTokens)} out)` : "N/A (legacy)" : m.estimatedCostUsd === null ? "Unpriced" : `$${m.estimatedCostUsd.toFixed(m.estimatedCostUsd < 0.1 ? 4 : 2)} est.`, chatSegment = includeChats ? ` \xB7 ${m.chatCount} chats` : "";
     return `  - \`${m.model}\`: ${tokSegment}${thinkingSegment} \xB7 ${Math.round(m.stepShare * 100)}% steps (${m.steps}) \xB7 ${Math.round(m.timeShare * 100)}% model time (${fmtDur(m.modelDurationMs)})${chatSegment} \xB7 ${costSegment}`;
   });
 }
-function fmtPluginSkillLines(metrics, includeProjects) {
-  return metrics.slice(0, 12).map((m) => {
-    let scopePart = includeProjects && m.projectCount ? ` \xB7 ${m.projectCount} projects` : ` \xB7 ${m.chatCount} chats`, spendPart = m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.) \xB7 `.replace("$$", "$") : "", timePart = `${Math.round(m.timeShare * 100)}% active time (${fmtDur(m.drivenActiveMs)})`, childPart = m.children.length > 1 ? ` \xB7 ${m.children.length} sub-skills/tools` : ` \xB7 ${m.calls} calls`, errPart = m.errors > 0 ? ` \xB7 ${m.errors} err` : "", warnPart = m.warnings.length > 0 ? ` [${m.warnings.join(", ")}]` : "";
-    return `  - [${m.kind}] **${m.name}**: ${spendPart}${timePart} \xB7 +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
+function fmtPluginSkillLines(metrics, includeProjects, quotaMode = !1) {
+  return (quotaMode ? [...metrics].sort(
+    (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
+  ) : metrics).slice(0, 12).map((m) => {
+    let scopePart = includeProjects && m.projectCount ? ` \xB7 ${m.projectCount} projects` : ` \xB7 ${m.chatCount} chats`, leadPart = quotaMode ? `${Math.round(m.tokenShare * 100)}% context share \xB7 ` : m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.) \xB7 `.replace("$$", "$") : "", timePart = `${Math.round(m.timeShare * 100)}% active time (${fmtDur(m.drivenActiveMs)})`, childPart = m.children.length > 1 ? ` \xB7 ${m.children.length} sub-skills/tools` : ` \xB7 ${m.calls} calls`, errPart = m.errors > 0 ? ` \xB7 ${m.errors} err` : "", warnPart = m.warnings.length > 0 ? ` [${m.warnings.join(", ")}]` : "";
+    return `  - [${m.kind}] **${m.name}**: ${leadPart}${timePart} \xB7 +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
   });
 }
 function resolveProjectMatch(db, projectPath, projectName) {
@@ -23132,7 +23185,7 @@ function createTrackerMcpServer(ctx) {
     "open_flight_recorder",
     {
       title: "Flight Recorder",
-      description: "Scan latest telemetry and return a summary plus a sidecar:// link to open the interactive Flight Recorder dashboard (projects, chats, skills, tools, token/cache attribution, estimated USD costs, and timing waterfalls). All arguments are optional.",
+      description: "Scan latest telemetry and return a summary plus a sidecar:// link to open the interactive Flight Recorder dashboard (projects, chats, skills, tools, token/cache attribution, timing waterfalls, and estimated USD on Pay-as-you-go or exact Fresh + Output & token shares on Google AI Plans and Business / Gemini Enterprise). All arguments are optional.",
       inputSchema: {
         projectPath: external_exports.string().optional().describe("Optional absolute project workspace path to open directly."),
         conversationId: external_exports.string().optional().describe("Optional conversation UUID to open directly on a specific chat."),
@@ -23173,9 +23226,9 @@ function createTrackerMcpServer(ctx) {
           pluginSkillMetrics: slimPluginSkills,
           recentChats: dashboard.recentChats.slice(0, 20)
         }
-      }, globalMix = dashboard.totals.modelBreakdown.length > 0 ? `, model mix: ${fmtModelMix(dashboard.totals.modelBreakdown, 4)}` : "", ctxSummary = fmtContextHealth(dashboard.totals.contextHealth), cmpSummary = fmtPeriodComparison(dashboard.periodComparison), swarmCount = dashboard.totals.swarmCount ?? 0, swarmPart = swarmCount > 0 ? `, ${swarmCount} swarm${swarmCount === 1 ? "" : "s"}` : "";
+      }, billingPlan = dashboard.billingPlan ?? ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), globalMix = dashboard.totals.modelBreakdown.length > 0 ? `, model mix: ${fmtModelMix(dashboard.totals.modelBreakdown, 4)}` : "", ctxSummary = fmtContextHealth(dashboard.totals.contextHealth), cmpSummary = fmtPeriodComparison(dashboard.periodComparison, quotaMode), swarmCount = dashboard.totals.swarmCount ?? 0, swarmPart = swarmCount > 0 ? `, ${swarmCount} swarm${swarmCount === 1 ? "" : "s"}` : "", planPart = quotaMode ? `, plan: ${activePlan.label} (${fmtFreshOutput(dashboard.totals.tokens)})` : "";
       return {
-        content: [{ type: "text", text: `Flight Recorder loaded: ${dashboard.totals.projectCount} projects, ${dashboard.totals.chatCount} chats (+${dashboard.totals.subagentCount} subagents${swarmPart}), ${fmtK(dashboard.totals.tokens.inputTokens + dashboard.totals.tokens.cacheReadTokens + dashboard.totals.tokens.outputTokens)} total tokens (${Math.round(dashboard.totals.tokens.cacheHitRatio * 100)}% cache hit), ${fmtDur(dashboard.totals.time.activeMs)} active agent time${ctxSummary ? `, context health: ${ctxSummary}` : ""}${cmpSummary ? ` (${cmpSummary})` : ""}${globalMix}.
+        content: [{ type: "text", text: `Flight Recorder loaded: ${dashboard.totals.projectCount} projects, ${dashboard.totals.chatCount} chats (+${dashboard.totals.subagentCount} subagents${swarmPart}), ${fmtK(dashboard.totals.tokens.inputTokens + dashboard.totals.tokens.cacheReadTokens + dashboard.totals.tokens.outputTokens)} total tokens (${Math.round(dashboard.totals.tokens.cacheHitRatio * 100)}% cache hit), ${fmtDur(dashboard.totals.time.activeMs)} active agent time${planPart}${ctxSummary ? `, context health: ${ctxSummary}` : ""}${cmpSummary ? ` (${cmpSummary})` : ""}${globalMix}.
 
 Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
         structuredContent: structured
@@ -23185,7 +23238,7 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
     "list_projects",
     {
       title: "List Tracked Projects",
-      description: "List all Antigravity projects discovered from transcripts and live hooks with chat counts, per-model usage percentages, token usage, cache hit ratio, active time, and estimated USD cost.",
+      description: "List all Antigravity projects discovered from transcripts and live hooks with chat counts, per-model usage percentages, token usage, cache hit ratio, active time, and estimated USD cost (Pay-as-you-go) or exact window share & Fresh + Output (Google AI Plans / Business / Gemini Enterprise).",
       inputSchema: {
         limit: external_exports.number().int().min(1).max(100).optional(),
         timeRange: timeRangeSchema
@@ -23193,7 +23246,7 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
     },
     async ({ limit, timeRange }) => {
       await scanNow();
-      let dash = buildDashboardData(ctx.db, { preset: timeRange }), list = dash.projects.slice(0, limit ?? 30), runningByProject = /* @__PURE__ */ new Map(), sinceMs = dash.timeRange.sinceMs;
+      let dash = buildDashboardData(ctx.db, { preset: timeRange }), billingPlan = dash.billingPlan ?? ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), grandTokens = dash.totals.tokens.inputTokens + dash.totals.tokens.cacheReadTokens + dash.totals.tokens.outputTokens, list = dash.projects.slice(0, limit ?? 30), runningByProject = /* @__PURE__ */ new Map(), sinceMs = dash.timeRange.sinceMs;
       for (let r of ctx.db.getAllConversationRecords()) {
         if (r.runStatus !== "running") continue;
         let activityMs = r.endedAtMs > 0 ? r.endedAtMs : r.startedAtMs;
@@ -23203,13 +23256,16 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
         );
       }
       let lines = list.map((p) => {
-        let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "", locationLabel = isStandaloneConversationsProject(p.projectPath) ? "standalone chats, no project" : isUnassignedProject(p.projectPath) ? "no workspace path" : `\`${p.projectPath}\``, runningCount = runningByProject.get(p.projectPath) ?? 0, runningTag = runningCount === 1 ? " [Running]" : runningCount > 1 ? ` [Running] (${runningCount})` : "";
-        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels)}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "", locationLabel = isStandaloneConversationsProject(p.projectPath) ? "standalone chats, no project" : isUnassignedProject(p.projectPath) ? "no workspace path" : `\`${p.projectPath}\``, runningCount = runningByProject.get(p.projectPath) ?? 0, runningTag = runningCount === 1 ? " [Running]" : runningCount > 1 ? ` [Running] (${runningCount})` : "", pTok = p.tokens.inputTokens + p.tokens.cacheReadTokens + p.tokens.outputTokens, pFreshOut = p.tokens.inputTokens + p.tokens.outputTokens, costOrShare = quotaMode ? p.tokens.hasTokenTelemetry ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)` : "N/A (legacy)" : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
+        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       }), pluginSection = dash.pluginSkillMetrics.length > 0 ? `
 
 Most Token-Hungry Plugins & Skills (All Projects):
-${fmtPluginSkillLines(dash.pluginSkillMetrics, !0).join(`
-`)}` : "", ctxSummary = fmtContextHealth(dash.totals.contextHealth), cmpSummary = fmtPeriodComparison(dash.periodComparison), metaSummary = [
+${fmtPluginSkillLines(dash.pluginSkillMetrics, !0, quotaMode).join(`
+`)}` : "", ctxSummary = fmtContextHealth(dash.totals.contextHealth), cmpSummary = fmtPeriodComparison(dash.periodComparison, quotaMode), metaSummary = [
+        ...quotaMode ? [
+          `Billing Plan: ${activePlan.label} (exact token shares & Fresh + Output; USD hidden)`
+        ] : [],
         ...ctxSummary ? [`Context Health: ${ctxSummary}`] : [],
         ...cmpSummary ? [`Period Trend: ${cmpSummary}`] : []
       ], metaHeader = metaSummary.length > 0 ? `
@@ -23225,6 +23281,7 @@ ${lines.join(`
           }
         ],
         structuredContent: {
+          billingPlan,
           totals: dash.totals,
           periodComparison: dash.periodComparison,
           projects: list,
@@ -23236,7 +23293,7 @@ ${lines.join(`
     "get_project_summary",
     {
       title: "Get Project Summary",
-      description: "Get a full breakdown of what tasks, skills, tools, MCP servers, subagents, per-model usage breakdown, files, tokens, cache hits, estimated cost, and time built a project.",
+      description: "Get a full breakdown of what tasks, skills, tools, MCP servers, subagents, per-model usage breakdown, files, tokens, cache hits, time, and estimated cost (Pay-as-you-go) or Fresh + Output & exact token shares (Google AI Plans / Business / Gemini Enterprise) built a project.",
       inputSchema: {
         projectPath: external_exports.string().optional(),
         projectName: external_exports.string().optional(),
@@ -23257,28 +23314,33 @@ ${lines.join(`
             { type: "text", text: `Project not found: ${projectPath ?? projectName}` }
           ]
         };
-      let s = detail.summary, totalTok = s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens, topMetrics = detail.skillToolMetrics.slice(0, 10).map(
+      let billingPlan = ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), s = detail.summary, totalTok = s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens, topMetrics = detail.skillToolMetrics.slice(0, 10).map(
         (m) => `  - ${m.category} \`${m.name}\`: ${m.calls} calls, ${fmtDur(m.totalDurationMs)}, +${fmtK(m.directTokens)} direct / +${fmtK(m.compoundedCacheTokens)} cache carry`
       ), topChats = detail.chats.slice(0, 10).map((c) => {
-        let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "";
-        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
-      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
+        let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "", cTok = c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens, sharePart = quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0 ? `, ${formatTokenSharePct(cTok, totalTok)} project share` : "";
+        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", projectHeading = isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`, billingLines = quotaMode ? [
+        `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
+        `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, !0)}`
+      ] : [
+        `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
+      ];
       return {
         content: [{ type: "text", text: [
-          isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`,
+          projectHeading,
           `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
           ...projSwarmCount > 0 ? [`- **Swarm Runs**: ${projSwarmCount}`] : [],
           `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
           "- **Model Breakdown**:",
-          ...fmtModelBreakdownLines(s.modelBreakdown, !0),
+          ...fmtModelBreakdownLines(s.modelBreakdown, !0, quotaMode),
           `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total (${fmtK(s.tokens.inputTokens)} new input, ${fmtK(s.tokens.cacheReadTokens)} cache read [${Math.round(s.tokens.cacheHitRatio * 100)}% hit], ${fmtK(s.tokens.outputTokens)} output${projThinkingPart}), peak context ${fmtK(s.tokens.peakContextTokens)}` : "N/A (legacy transcripts without token counters)"}`,
           ...ctxSummary ? [`- **Context Health**: ${ctxSummary}`] : [],
           ...cmpSummary ? [`- **Period Trend**: ${cmpSummary}`] : [],
-          `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
+          ...billingLines,
           `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tools @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents), ${fmtDur(s.time.userIdleMs)} user idle excluded`,
           ...detail.pluginSkillMetrics.length > 0 ? [
             "- **Most Token-Hungry Plugins & Skills**:",
-            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1)
+            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1, quotaMode)
           ] : [],
           `- **MCP Servers**: ${s.mcpServers.join(", ") || "none"}`,
           "- **Top Tools & Skills**:",
@@ -23288,6 +23350,7 @@ ${lines.join(`
         ].join(`
 `) }],
         structuredContent: {
+          billingPlan,
           summary: detail.summary,
           periodComparison: detail.periodComparison,
           chats: detail.chats.slice(0, 25),
@@ -23326,7 +23389,7 @@ ${lines.join(`
             { type: "text", text: `Conversation not found: ${targetId}` }
           ]
         };
-      let s = detail.summary, totalTok = s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens, turnLines = detail.turns.map(
+      let billingPlan = ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), s = detail.summary, totalTok = s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens, turnLines = detail.turns.map(
         (t) => `  - Turn ${t.turnIndex + 1}${t.slashCommand ? ` (${t.slashCommand})` : ""}: "${t.promptPreview}" \u2014 ${fmtDur(t.activeMs)} active (${fmtDur(t.modelMs)} model, ${fmtDur(t.toolWallMs)} tools)${t.userIdleBeforeMs > 0 ? `, ${fmtDur(t.userIdleBeforeMs)} idle before` : ""}, ${s.tokens.hasTokenTelemetry ? `${fmtK(t.inputTokens)} new / ${fmtK(t.cacheReadTokens)} cache (${Math.round(t.cacheHitRatio * 100)}% hit)` : "N/A (legacy)"}`
       ), stepLines = detail.plannerSteps.slice(0, 30).map((p) => {
         let outputStr = s.tokens.hasTokenTelemetry ? p.thinkingTokens !== null && p.thinkingTokens !== void 0 ? `${fmtK(p.inputTokens)} in, ${fmtK(p.cacheReadTokens)} cache (${Math.round(p.cacheHitRatio * 100)}%), ${fmtK(p.outputTokens)} out (${fmtK(p.thinkingTokens)} think / ${fmtK(p.responseTokens ?? Math.max(0, p.outputTokens - p.thinkingTokens))} reply)` : `${fmtK(p.inputTokens)} in, ${fmtK(p.cacheReadTokens)} cache (${Math.round(p.cacheHitRatio * 100)}%), ${fmtK(p.outputTokens)} out` : "N/A (legacy)", missTag = p.isCacheMiss ? ` [CACHE MISS: ${p.cacheMissCause}]` : "", compactTag = p.isCompaction ? ` [COMPACTION: -${fmtK(p.compactedTokens ?? 0)}]` : "";
@@ -23340,14 +23403,22 @@ ${lines.join(`
         return `  - **${subLabel}**${swarmTag}${subStatusTag} (\`${sub.conversationId.slice(0, 8)}\`): ${subModels} \xB7 ${tokPart} tok \xB7 ${fmtDur(sub.time.activeMs)}${taskPart}`;
       }), modeLine = isSwarmCoordinator ? `- **Mode**: Swarm coordinator${s.swarmTitle ? ` ("${s.swarmTitle}")` : ""}` : isSwarmWorker ? `- **Mode**: Swarm worker (${s.subagentRole ?? "worker"}${s.parentConversationId ? `, parent \`${s.parentConversationId.slice(0, 8)}\`` : ""})` : null, combinedSwarmLines = [];
       if (isSwarmParent && detail.subagents.length > 0 && detail.combinedTokens) {
-        let cTok = detail.combinedTokens.inputTokens + detail.combinedTokens.cacheReadTokens + detail.combinedTokens.outputTokens;
+        let cTok = detail.combinedTokens.inputTokens + detail.combinedTokens.cacheReadTokens + detail.combinedTokens.outputTokens, combinedCostOrWorkload = quotaMode ? fmtFreshOutput(detail.combinedTokens) : fmtCost(
+          detail.combinedTokens.estimatedCostUsd,
+          detail.combinedTokens.unpricedModels
+        );
         combinedSwarmLines.push(
-          `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} \xB7 ${fmtCost(detail.combinedTokens.estimatedCostUsd, detail.combinedTokens.unpricedModels)} \xB7 ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
+          `- **Combined Swarm Totals (Coordinator + ${detail.subagents.length} workers)**: ${detail.combinedTokens.hasTokenTelemetry ? `${fmtK(cTok)} tokens (${Math.round(detail.combinedTokens.cacheHitRatio * 100)}% cache)` : "N/A (legacy)"} \xB7 ${combinedCostOrWorkload} \xB7 ${fmtDur(detail.scopeActiveMs ?? s.time.activeMs)} merged active time`
         );
       }
       let scopeLine = isStandaloneConversationsProject(s.projectPath) ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})` : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`, dbOnlyNoteLine = s.telemetrySource === "db_only" ? "- **Note**: Token & context telemetry only \u2014 no transcript log available for tool/plugin/turn attribution." : null, lastStep = detail.plannerSteps[detail.plannerSteps.length - 1], currentCtx = lastStep ? lastStep.liveContextTokens !== null && lastStep.liveContextTokens !== void 0 && lastStep.liveContextTokens > 0 ? lastStep.liveContextTokens : lastStep.totalContextTokens : s.tokens.peakContextTokens, ceiling = s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null, peakFillPct = ceiling && ceiling > 0 ? Math.round(
         (s.tokens.peakFillRatio && s.tokens.peakFillRatio > 0 ? s.tokens.peakFillRatio : s.tokens.peakContextTokens / ceiling) * 100
-      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "";
+      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", chatBillingLines = quotaMode ? [
+        `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
+        `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, !0)}`
+      ] : [
+        `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
+      ];
       return {
         content: [{ type: "text", text: [
           `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
@@ -23357,23 +23428,27 @@ ${lines.join(`
           ...combinedSwarmLines,
           `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
           "- **Model Breakdown**:",
-          ...fmtModelBreakdownLines(s.modelBreakdown, !1),
+          ...fmtModelBreakdownLines(s.modelBreakdown, !1, quotaMode),
           ...detail.subagents.length > 0 ? [
             `- **Combined Model Mix (${isSwarmParent ? "Coordinator" : "Parent"} + ${detail.subagents.length} ${isSwarmParent ? "workers" : "subagents"})**: ${fmtModelMix(detail.combinedModelBreakdown ?? s.modelBreakdown, 6)}`,
             ...(detail.subagentModelBreakdown?.length ?? 0) > 0 ? [
               `- **${isSwarmParent ? "Swarm Worker" : "Subagent"} Model Breakdown**:`,
-              ...fmtModelBreakdownLines(detail.subagentModelBreakdown, !0)
+              ...fmtModelBreakdownLines(
+                detail.subagentModelBreakdown,
+                !0,
+                quotaMode
+              )
             ] : [],
             `- **${isSwarmParent ? "Swarm Workers" : "Spawned Subagents"} (${detail.subagents.length})**:`,
             ...subagentLines
           ] : [],
           ...detail.pluginSkillMetrics.length > 0 ? [
             "- **Most Token-Hungry Plugins & Skills**:",
-            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1)
+            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1, quotaMode)
           ] : [],
           ...detail.modelSwitches.length > 0 ? [`- **Model Switches (${detail.modelSwitches.length})**:`, ...switchLines] : [],
           `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total, peak context ${fmtK(s.tokens.peakContextTokens)}${ceilingPart}, ${Math.round(s.tokens.cacheHitRatio * 100)}% cache hit${chatThinkingPart}` : "N/A (legacy transcript without token counters)"}`,
-          `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`,
+          ...chatBillingLines,
           `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tool wall @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents) \xB7 ${fmtDur(s.time.userIdleMs)} user idle`,
           `- **Turns (${detail.turns.length})**:`,
           ...turnLines,
@@ -23382,6 +23457,7 @@ ${lines.join(`
         ].join(`
 `) }],
         structuredContent: {
+          billingPlan,
           summary: detail.summary,
           turns: detail.turns,
           plannerSteps: detail.plannerSteps.slice(0, 60),
@@ -23454,7 +23530,7 @@ ${lines.join(`
     "get_skill_optimization",
     {
       title: "Get Skill & Plugin Optimization Analysis",
-      description: "Inspect parent plugins and skills (or drill down into a specific plugin/skill) across a chat, project, or all projects\u2014showing share of total spend, share of active time, instruction markdown carry vs. tool execution tokens, child sub-skills/tools, file paths, and optimization prescriptions.",
+      description: "Inspect parent plugins and skills (or drill down into a specific plugin/skill) across a chat, project, or all projects\u2014showing share of total spend (Pay-as-you-go) or exact context token share (Google AI Plans / Business / Gemini Enterprise), share of active time, instruction markdown carry vs. tool execution tokens, child sub-skills/tools, file paths, and optimization prescriptions.",
       inputSchema: {
         pluginOrSkill: external_exports.string().optional().describe("Optional parent plugin or skill name/id to filter and drill into."),
         projectPath: external_exports.string().optional().describe("Optional project workspace path or name."),
@@ -23463,7 +23539,7 @@ ${lines.join(`
     },
     async ({ pluginOrSkill, projectPath, conversationId }) => {
       await scanNow();
-      let scopeLabel = "All Projects", totalActiveMs = 0, totalEstimatedCostUsd = null, metrics = [], diagnostics = [];
+      let billingPlan = ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), scopeLabel = "All Projects", totalActiveMs = 0, totalEstimatedCostUsd = null, metrics = [], diagnostics = [];
       if (conversationId) {
         let chat = buildConversationDetail(ctx.db, conversationId);
         if (!chat)
@@ -23491,9 +23567,11 @@ ${lines.join(`
         let dash = buildDashboardData(ctx.db);
         totalActiveMs = dash.totals.time.activeMs, totalEstimatedCostUsd = dash.totals.tokens.estimatedCostUsd, metrics = dash.pluginSkillMetrics;
       }
-      let needle = (pluginOrSkill || "").trim().toLowerCase(), matched = needle ? metrics.filter(
+      let needle = (pluginOrSkill || "").trim().toLowerCase(), filteredMatched = needle ? metrics.filter(
         (m) => m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle) || m.children.some((ch) => ch.name.toLowerCase().includes(needle))
-      ) : metrics, relatedDiagnostics = diagnostics.filter(
+      ) : metrics, matched = quotaMode ? [...filteredMatched].sort(
+        (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
+      ) : filteredMatched, relatedDiagnostics = diagnostics.filter(
         (d) => d.category === "unused_skill" || d.category === "high_skill_overhead" || d.category === "tool_thrash" || d.category === "subagent_candidate" || d.category === "compaction_cliff" || needle && d.title.toLowerCase().includes(needle)
       );
       if (matched.length === 0)
@@ -23505,29 +23583,37 @@ ${lines.join(`
             }
           ],
           structuredContent: {
+            billingPlan,
             scope: scopeLabel,
             totalActiveMs,
-            totalEstimatedCostUsd,
+            totalEstimatedCostUsd: quotaMode ? null : totalEstimatedCostUsd,
             items: [],
             relatedDiagnostics
           }
         };
       let blocks = matched.slice(0, 10).map((m, idx) => {
-        let spendStr = m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% of spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.)`.replace("$$", "$") : "Unpriced", childLines = m.children.slice(0, 12).map((ch) => {
-          let chCost = ch.drivenCostUsd !== null ? ` \xB7 $$${ch.drivenCostUsd.toFixed(ch.drivenCostUsd < 0.1 ? 4 : 2)}`.replace("$$", "$") : "", flags = [
+        let spendStr = m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% of spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.)`.replace("$$", "$") : "Unpriced", childLines = (quotaMode ? [...m.children].sort(
+          (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
+        ) : m.children).slice(0, 12).map((ch) => {
+          let chMetric = quotaMode ? ` \xB7 ${formatTokenSharePct(ch.totalTokens, m.totalTokens)} share` : ch.drivenCostUsd !== null ? ` \xB7 $$${ch.drivenCostUsd.toFixed(ch.drivenCostUsd < 0.1 ? 4 : 2)}`.replace("$$", "$") : "", flags = [
             ch.errors > 0 ? `${ch.errors} err` : "",
             ch.isUnusedLoad ? "UNUSED LOAD" : "",
             ch.duplicateReads > 0 ? `${ch.duplicateReads}\xD7 dup read` : ""
           ].filter(Boolean).join(", ");
-          return `    - [${ch.kind}] \`${ch.name}\`: ${fmtDur(ch.drivenActiveMs)}${chCost} \xB7 +${fmtK(ch.instructionTokens)} instr / +${fmtK(ch.executionTokens)} exec \xB7 ${ch.calls} calls${flags ? ` [${flags}]` : ""}`;
+          return `    - [${ch.kind}] \`${ch.name}\`: ${fmtDur(ch.drivenActiveMs)}${chMetric} \xB7 +${fmtK(ch.instructionTokens)} instr / +${fmtK(ch.executionTokens)} exec \xB7 ${ch.calls} calls${flags ? ` [${flags}]` : ""}`;
         }), errSamplesNote = m.errorSamples && m.errorSamples.length > 0 ? m.errorSamples.slice(0, 3).map(
           (s) => `\`${s.toolName}\`${s.target ? ` (${s.target})` : ""}: ${s.message}${s.count > 1 ? ` (${s.count}\xD7)` : ""}`
         ).join(" | ") : "Inspect child tools or chat waterfall for details.";
         return [
           `## ${idx + 1}. [${m.kind}] ${m.name}`,
-          `- **Driven Spend**: ${spendStr}`,
-          `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`,
-          `- **Context Footprint**: +${fmtK(m.totalTokens)} tokens (${Math.round(m.tokenShare * 100)}% of context reads \u2014 +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`,
+          ...quotaMode ? [
+            `- **Context Share**: ${Math.round(m.tokenShare * 100)}% of scope (+${fmtK(m.totalTokens)} tokens \u2014 +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`,
+            `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`
+          ] : [
+            `- **Driven Spend**: ${spendStr}`,
+            `- **Driven Active Time**: ${Math.round(m.timeShare * 100)}% of scope (${fmtDur(m.drivenActiveMs)}; raw tool calls: ${fmtDur(m.totalDurationMs)})`,
+            `- **Context Footprint**: +${fmtK(m.totalTokens)} tokens (${Math.round(m.tokenShare * 100)}% of context reads \u2014 +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`
+          ],
           ...m.targetPaths.length > 0 ? [`- **Skill / Target Paths**: ${m.targetPaths.map((p) => `\`${p}\``).join(", ")}`] : [],
           ...m.errors > 0 ? [`- **Errors (${m.errors})**: ${errSamplesNote}`] : [],
           ...m.prescription ? [`- **Prescription**: ${m.prescription}`] : [],
@@ -23535,12 +23621,13 @@ ${lines.join(`
           ...childLines
         ].join(`
 `);
-      });
+      }), planNote = quotaMode ? `
+Billing Plan: ${activePlan.label} (USD hidden \u2014 ranked by exact context tokens & active time)` : "";
       return {
         content: [
           {
             type: "text",
-            text: `# Skill & Plugin Optimization (${scopeLabel})
+            text: `# Skill & Plugin Optimization (${scopeLabel})${planNote}
 
 ${blocks.join(`
 
@@ -23548,9 +23635,10 @@ ${blocks.join(`
           }
         ],
         structuredContent: {
+          billingPlan,
           scope: scopeLabel,
           totalActiveMs,
-          totalEstimatedCostUsd,
+          totalEstimatedCostUsd: quotaMode ? null : totalEstimatedCostUsd,
           items: matched,
           relatedDiagnostics
         }
