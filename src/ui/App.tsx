@@ -650,7 +650,11 @@ export const AppRoot: React.FC = () => {
           <button
             type="button"
             className="btn"
-            title="Billing plan & model USD pricing settings"
+            title={
+              isQuotaPlan
+                ? `${activePlanOption.label} — click to change billing plan or inspect model USD rates`
+                : "Billing plan & model USD pricing settings"
+            }
             onClick={() => setShowSettings(true)}
             disabled={!dashboard}
           >

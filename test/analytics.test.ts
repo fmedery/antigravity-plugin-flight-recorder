@@ -65,7 +65,8 @@ import {
   fmtDateSpan,
   fmtDeltaPct,
   fmtDeltaPp,
-  formatTimeRangeSummary
+  formatTimeRangeSummary,
+  KPI_HELP_COPY
 } from "../src/ui/format.js";
 
 test("analyzeConversation attributes tokens, cache carry, cache misses, parallel time, and user idle", () => {
@@ -3470,6 +3471,8 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         `Expected SettingsModal to render plan pill "${plan.pillLabel}"`
       );
     }
+    assert.doesNotMatch(withActiveHtml, /\$19\.99|\$99\.99|\$199\.99/);
+    assert.match(withActiveHtml, /subscription, license, or AI-credit billing/);
     assert.match(withActiveHtml, /class="modal-card"/);
     assert.match(withActiveHtml, /class="pricing-table-toolbar"/);
     assert.match(withActiveHtml, /class="pricing-table-scroll"/);
@@ -3489,23 +3492,50 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.match(withActiveHtml, />\s*Cancel\s*<\/button>/);
     assert.match(withActiveHtml, />\s*Save Pricing\s*<\/button>/);
 
-    // 1b. Quota plan mode in SettingsModal collapses USD table and suppresses Unpriced alerts by default
-    const quotaModalHtml = renderToStaticMarkup(
+    // 1b. Quota & license plan modes in SettingsModal collapse USD table and suppress Unpriced alerts by default
+    const googleAiModalHtml = renderToStaticMarkup(
       React.createElement(SettingsModal, {
         rules: DEFAULT_PRICING_RULES,
-        billingPlan: "pro",
+        billingPlan: "google_ai",
         unpricedModels: ["orchestrator-carbon"],
         saving: false,
         onClose: noop,
         onSave: noopAsync
       })
     );
-    assert.match(quotaModalHtml, /class="pricing-quota-note"/);
-    assert.match(quotaModalHtml, /USD estimates hidden on Google AI Pro \(\$19\.99\/mo\)/);
-    assert.match(quotaModalHtml, /Show model USD rates/);
-    assert.match(quotaModalHtml, />\s*Save Plan\s*<\/button>/);
-    assert.doesNotMatch(quotaModalHtml, /Unpriced models detected/);
-    assert.doesNotMatch(quotaModalHtml, /class="pricing-table-scroll"/);
+    assert.match(googleAiModalHtml, /class="pricing-quota-note"/);
+    assert.match(googleAiModalHtml, /Quota &amp; license plan mode hides USD estimates across the dashboard and chat tools/);
+    assert.match(googleAiModalHtml, /USD estimates hidden on Individual \/ Google AI Plans/);
+    assert.match(googleAiModalHtml, /switch back to Pay-as-you-go \/ API/);
+    assert.match(googleAiModalHtml, /Show model USD rates/);
+    assert.match(googleAiModalHtml, />\s*Save Plan\s*<\/button>/);
+    assert.doesNotMatch(googleAiModalHtml, /Unpriced models detected/);
+    assert.doesNotMatch(googleAiModalHtml, /class="pricing-table-scroll"/);
+
+    const enterpriseModalHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        rules: DEFAULT_PRICING_RULES,
+        billingPlan: "enterprise",
+        unpricedModels: ["orchestrator-carbon"],
+        saving: false,
+        onClose: noop,
+        onSave: noopAsync
+      })
+    );
+    assert.match(enterpriseModalHtml, /class="pricing-quota-note"/);
+    assert.match(enterpriseModalHtml, /USD estimates hidden on Business \/ Gemini Enterprise/);
+    assert.match(enterpriseModalHtml, /pooled seat credits/);
+    assert.match(enterpriseModalHtml, />\s*Save Plan\s*<\/button>/);
+    assert.doesNotMatch(enterpriseModalHtml, /Unpriced models detected/);
+    assert.doesNotMatch(enterpriseModalHtml, /class="pricing-table-scroll"/);
+
+    // KPI help copy reflects both Individual / Google AI Plans and Business / Gemini Enterprise
+    assert.match(KPI_HELP_COPY.estCost.meaning, /enterprise license/);
+    assert.match(
+      KPI_HELP_COPY.freshOutput.meaning,
+      /Individual \/ Google AI Plans and Business \/ Gemini Enterprise/
+    );
+    assert.match(KPI_HELP_COPY.freshOutput.impact, /pooled org seat credits/);
 
     // 2. Only retired rules on PAYG: Show retired defaults to checked and rows render immediately
     const retiredOnly = DEFAULT_PRICING_RULES.filter((r) => Boolean(r.retired));
@@ -3627,27 +3657,29 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
       pluginSkillMetrics: [],
       recentChats: [],
       pricingRules: DEFAULT_PRICING_RULES,
-      billingPlan: "pro",
+      billingPlan: "google_ai",
       unpricedModels: []
     };
-    const proHomeHtml = renderToStaticMarkup(
-      React.createElement(AllProjectsView, {
-        dashboard: baseDash,
-        billingPlan: "pro",
-        timeRange: "30d",
-        onSelectProject: noop,
-        onSelectChat: noop,
-        onOpenSettings: noop
-      })
-    );
-    assert.match(proHomeHtml, /Fresh \+ Output/);
-    assert.match(proHomeHtml, /1\.50M/);
-    assert.match(proHomeHtml, /1\.00M in · 500\.0k out/);
-    assert.match(proHomeHtml, /Window Share/);
-    assert.match(proHomeHtml, /100%/);
-    assert.doesNotMatch(proHomeHtml, /Est\. Cost/);
-    assert.doesNotMatch(proHomeHtml, /\$185\.90/);
-    assert.doesNotMatch(proHomeHtml, /API-Equiv Value/);
+    for (const planId of ["google_ai", "enterprise"] as const) {
+      const quotaHomeHtml = renderToStaticMarkup(
+        React.createElement(AllProjectsView, {
+          dashboard: { ...baseDash, billingPlan: planId },
+          billingPlan: planId,
+          timeRange: "30d",
+          onSelectProject: noop,
+          onSelectChat: noop,
+          onOpenSettings: noop
+        })
+      );
+      assert.match(quotaHomeHtml, /Fresh \+ Output/);
+      assert.match(quotaHomeHtml, /1\.50M/);
+      assert.match(quotaHomeHtml, /1\.00M in · 500\.0k out/);
+      assert.match(quotaHomeHtml, /Window Share/);
+      assert.match(quotaHomeHtml, /100%/);
+      assert.doesNotMatch(quotaHomeHtml, /Est\. Cost/);
+      assert.doesNotMatch(quotaHomeHtml, /\$185\.90/);
+      assert.doesNotMatch(quotaHomeHtml, /API-Equiv Value/);
+    }
 
     const paygHomeHtml = renderToStaticMarkup(
       React.createElement(AllProjectsView, {
@@ -3664,8 +3696,8 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
     assert.doesNotMatch(paygHomeHtml, /Fresh \+ Output/);
     assert.doesNotMatch(paygHomeHtml, /Window Share/);
 
-    // 4. ModelBreakdownPanel, PluginSkillLeaderboard, and SkillToolMatrix suppress USD & Unpriced on quota plans
-    const proModelHtml = renderToStaticMarkup(
+    // 4. ModelBreakdownPanel, PluginSkillLeaderboard, and SkillToolMatrix suppress USD & Unpriced on quota/license plans
+    const enterpriseModelHtml = renderToStaticMarkup(
       React.createElement(ModelBreakdownPanel, {
         breakdown: [
           {
@@ -3685,17 +3717,17 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           }
         ],
         pricingRules: DEFAULT_PRICING_RULES,
-        billingPlan: "pro",
+        billingPlan: "enterprise",
         unpricedModels: ["custom-model"],
         onOpenSettings: noop
       })
     );
-    assert.match(proModelHtml, /Fresh \+ Output/);
-    assert.match(proModelHtml, /150\.0k/);
-    assert.match(proModelHtml, /100\.0k in · 50\.0k out/);
-    assert.doesNotMatch(proModelHtml, /\$\d|Unpriced|Est\. Cost/);
+    assert.match(enterpriseModelHtml, /Fresh \+ Output/);
+    assert.match(enterpriseModelHtml, /150\.0k/);
+    assert.match(enterpriseModelHtml, /100\.0k in · 50\.0k out/);
+    assert.doesNotMatch(enterpriseModelHtml, /\$\d|Unpriced|Est\. Cost/);
 
-    const proPluginHtml = renderToStaticMarkup(
+    const enterprisePluginHtml = renderToStaticMarkup(
       React.createElement(PluginSkillLeaderboard, {
         metrics: [
           {
@@ -3724,16 +3756,16 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
             chatCount: 1
           }
         ],
-        billingPlan: "pro"
+        billingPlan: "enterprise"
       })
     );
-    assert.match(proPluginHtml, /Context Share/);
-    assert.match(proPluginHtml, /\+500\.0k/);
-    assert.match(proPluginHtml, /Sort: Context Tokens/);
-    assert.match(proPluginHtml, /Sort: Active Time/);
-    assert.doesNotMatch(proPluginHtml, /\$\d|Unpriced|Spend &amp; Time/);
+    assert.match(enterprisePluginHtml, /Context Share/);
+    assert.match(enterprisePluginHtml, /\+500\.0k/);
+    assert.match(enterprisePluginHtml, /Sort: Context Tokens/);
+    assert.match(enterprisePluginHtml, /Sort: Active Time/);
+    assert.doesNotMatch(enterprisePluginHtml, /\$\d|Unpriced|Spend &amp; Time/);
 
-    const proToolHtml = renderToStaticMarkup(
+    const enterpriseToolHtml = renderToStaticMarkup(
       React.createElement(SkillToolMatrix, {
         metrics: [
           {
@@ -3750,12 +3782,12 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
             estimatedCostUsd: 4.5
           }
         ],
-        billingPlan: "pro"
+        billingPlan: "enterprise"
       })
     );
-    assert.match(proToolHtml, /Context Share/);
-    assert.match(proToolHtml, /100%/);
-    assert.doesNotMatch(proToolHtml, /Est\. Cost|\$\d|Unpriced/);
+    assert.match(enterpriseToolHtml, /Context Share/);
+    assert.match(enterpriseToolHtml, /100%/);
+    assert.doesNotMatch(enterpriseToolHtml, /Est\. Cost|\$\d|Unpriced/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

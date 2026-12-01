@@ -346,10 +346,10 @@ export const SettingsModal: React.FC<Props> = ({
           <strong style={{ fontSize: 15 }}>Billing Plan &amp; Model Pricing</strong>
           <div style={{ fontSize: 12, color: "var(--txt-secondary)", marginTop: 2 }}>
             {isQuotaPlan ? (
-              "Quota plan mode hides USD estimates across the dashboard and shows exact token shares and fresh + output workload directly from your local transcripts."
+              "Quota & license plan mode hides USD estimates across the dashboard and chat tools, showing exact token shares and fresh + output workload directly from your local transcripts."
             ) : (
               <>
-                Local API-equivalent estimates only — never live-fetched and not Antigravity plan or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
+                Local API-equivalent estimates only — never live-fetched and not Antigravity subscription, license, or AI-credit billing. Unavailable/retired models are auto-detected (use <strong>Retired</strong> to override).
               </>
             )}
           </div>
@@ -390,7 +390,7 @@ export const SettingsModal: React.FC<Props> = ({
           <div className="pricing-quota-note">
             <div>
               <strong>USD estimates hidden on {activePlanOption.label}.</strong>{" "}
-              Your local USD rates are preserved if you switch back to Pay-as-you-go / AI Credits.
+              Your local USD rates are preserved if you switch back to Pay-as-you-go / API.
             </div>
             <button
               type="button"

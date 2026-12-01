@@ -231,13 +231,15 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
     assert.match(paygHtml, />Inspect</);
     assert.match(paygHtml, /Cost:/);
 
-    const proHtml = renderToStaticMarkup(
-      React.createElement(mod.TokenBreakdownChart, {
-        plannerSteps: longSteps,
-        billingPlan: "pro"
-      })
-    );
-    assert.doesNotMatch(proHtml, /Cost:/);
+    for (const planId of ["google_ai", "enterprise"] as const) {
+      const quotaHtml = renderToStaticMarkup(
+        React.createElement(mod.TokenBreakdownChart, {
+          plannerSteps: longSteps,
+          billingPlan: planId
+        })
+      );
+      assert.doesNotMatch(quotaHtml, /Cost:/);
+    }
 
     // 7. Calibrated 128k / 256k ceilings, live Peak + headroom, Window fill, thinking/reply split, and compaction marker
     const custom128Steps = makeSteps(4, 110_000).map((s) => ({
