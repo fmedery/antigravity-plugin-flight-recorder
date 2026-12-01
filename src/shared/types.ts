@@ -360,15 +360,11 @@ export interface ContextHealthSummary {
   measuredChatCount: number;
   avgPeakContextTokens: number;
   maxPeakContextTokens: number;
-  avgPeakFillRatio?: number;
-  under80PctCount?: number;
-  under80PctRatio?: number;
-  warning80PctChats?: number;
-  critical95PctChats?: number;
-  under200kCount: number;
-  under200kRatio: number;
-  cliff200kChats: number;
-  compaction256kChats: number;
+  avgPeakFillRatio: number;
+  under80PctCount: number;
+  under80PctRatio: number;
+  warning80PctChats: number;
+  critical95PctChats: number;
   compactionEventCount: number;
 }
 

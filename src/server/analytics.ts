@@ -2408,7 +2408,6 @@ function rowActivityMs(row: StoredConversationRow): number {
   return row.endedAtMs > 0 ? row.endedAtMs : row.startedAtMs;
 }
 
-export const CONTEXT_CLIFF_TOKENS = 200_000;
 export const CONTEXT_COMPACTION_TOKENS = 256_000;
 
 export function emptyContextHealth(): ContextHealthSummary {
@@ -2421,10 +2420,6 @@ export function emptyContextHealth(): ContextHealthSummary {
     under80PctRatio: 0,
     warning80PctChats: 0,
     critical95PctChats: 0,
-    under200kCount: 0,
-    under200kRatio: 0,
-    cliff200kChats: 0,
-    compaction256kChats: 0,
     compactionEventCount: 0
   };
 }
@@ -2460,9 +2455,6 @@ export function computeContextHealth(
   let under80PctCount = 0;
   let warning80PctChats = 0;
   let critical95PctChats = 0;
-  let under200kCount = 0;
-  let cliff200kChats = 0;
-  let compaction256kChats = 0;
 
   for (const chat of measured) {
     const effectivePeak = resolvePeak(chat);
@@ -2489,15 +2481,6 @@ export function computeContextHealth(
         critical95PctChats += 1;
       }
     }
-
-    if (effectivePeak < CONTEXT_CLIFF_TOKENS) {
-      under200kCount += 1;
-    } else {
-      cliff200kChats += 1;
-      if (effectivePeak >= CONTEXT_COMPACTION_TOKENS) {
-        compaction256kChats += 1;
-      }
-    }
   }
 
   return {
@@ -2509,10 +2492,6 @@ export function computeContextHealth(
     under80PctRatio: under80PctCount / measured.length,
     warning80PctChats,
     critical95PctChats,
-    under200kCount,
-    under200kRatio: under200kCount / measured.length,
-    cliff200kChats,
-    compaction256kChats,
     compactionEventCount
   };
 }

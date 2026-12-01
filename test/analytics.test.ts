@@ -1817,7 +1817,7 @@ test("time-range helpers and dashboard/project filtering slice conversations acc
   }
 });
 
-test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k compactions, resets, and legacy chats", () => {
+test("computeContextHealth and ContextHealthSummary aggregate calibrated <80%/≥80%/≥95% ceilings, compactions, and legacy chats", () => {
   const unitHealth = computeContextHealth(
     [
       { hasTokenTelemetry: true, peakContextTokens: 80_000 },
@@ -1831,10 +1831,16 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
   assert.equal(unitHealth.measuredChatCount, 3);
   assert.equal(unitHealth.avgPeakContextTokens, Math.round((80_000 + 210_000 + 270_000) / 3));
   assert.equal(unitHealth.maxPeakContextTokens, 270_000);
-  assert.equal(unitHealth.under200kCount, 1);
-  assert.ok(Math.abs(unitHealth.under200kRatio - 1 / 3) < 1e-9);
-  assert.equal(unitHealth.cliff200kChats, 2);
-  assert.equal(unitHealth.compaction256kChats, 1);
+  assert.equal(unitHealth.under80PctCount, 1);
+  assert.ok(Math.abs(unitHealth.under80PctRatio - 1 / 3) < 1e-9);
+  assert.equal(unitHealth.warning80PctChats, 2);
+  assert.equal(unitHealth.critical95PctChats, 1);
+  assert.ok(
+    Math.abs(
+      unitHealth.avgPeakFillRatio -
+        (80_000 + 210_000 + 270_000) / (3 * 256_000)
+    ) < 1e-9
+  );
   assert.equal(unitHealth.compactionEventCount, 2);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-ctx-health-"));
@@ -2017,10 +2023,10 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
     assert.equal(projA.summary.contextHealth.measuredChatCount, 2);
     assert.equal(projA.summary.contextHealth.avgPeakContextTokens, 160_000);
     assert.equal(projA.summary.contextHealth.maxPeakContextTokens, 220_000);
-    assert.equal(projA.summary.contextHealth.under200kCount, 1);
-    assert.equal(projA.summary.contextHealth.under200kRatio, 0.5);
-    assert.equal(projA.summary.contextHealth.cliff200kChats, 1);
-    assert.equal(projA.summary.contextHealth.compaction256kChats, 0);
+    assert.equal(projA.summary.contextHealth.under80PctCount, 1);
+    assert.equal(projA.summary.contextHealth.under80PctRatio, 0.5);
+    assert.equal(projA.summary.contextHealth.warning80PctChats, 1);
+    assert.equal(projA.summary.contextHealth.critical95PctChats, 0);
     assert.equal(projA.summary.contextHealth.compactionEventCount, 1);
 
     // Global totals should average across all 3 measured chats directly: (100k + 220k + 280k) / 3 = 200k
@@ -2028,9 +2034,9 @@ test("computeContextHealth and ContextHealthSummary aggregate 200k cliffs, 256k 
     assert.equal(dash.totals.contextHealth.measuredChatCount, 3);
     assert.equal(dash.totals.contextHealth.avgPeakContextTokens, 200_000);
     assert.equal(dash.totals.contextHealth.maxPeakContextTokens, 280_000);
-    assert.equal(dash.totals.contextHealth.under200kCount, 1);
-    assert.equal(dash.totals.contextHealth.cliff200kChats, 2);
-    assert.equal(dash.totals.contextHealth.compaction256kChats, 1);
+    assert.equal(dash.totals.contextHealth.under80PctCount, 1);
+    assert.equal(dash.totals.contextHealth.warning80PctChats, 2);
+    assert.equal(dash.totals.contextHealth.critical95PctChats, 1);
     assert.equal(dash.totals.contextHealth.compactionEventCount, 3);
 
     db.close();
@@ -3548,10 +3554,11 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         measuredChatCount: 3,
         avgPeakContextTokens: 50_000,
         maxPeakContextTokens: 80_000,
-        under200kCount: 3,
-        under200kRatio: 1,
-        cliff200kChats: 0,
-        compaction256kChats: 0,
+        avgPeakFillRatio: 0.2,
+        under80PctCount: 3,
+        under80PctRatio: 1,
+        warning80PctChats: 0,
+        critical95PctChats: 0,
         compactionEventCount: 0
       },
       errorCount: 0
@@ -3596,10 +3603,11 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           measuredChatCount: 3,
           avgPeakContextTokens: 50_000,
           maxPeakContextTokens: 80_000,
-          under200kCount: 3,
-          under200kRatio: 1,
-          cliff200kChats: 0,
-          compaction256kChats: 0,
+          avgPeakFillRatio: 0.2,
+          under80PctCount: 3,
+          under80PctRatio: 1,
+          warning80PctChats: 0,
+          critical95PctChats: 0,
           compactionEventCount: 0
         },
         errorCount: 0,
@@ -4621,4 +4629,397 @@ test("analyzeDbOnlyConversation synthesizes PersistConversationInput with real T
   });
   assert.equal(noStart.activeMs, 4_500);
   assert.equal(noStart.wallClockMs, noStart.activeMs);
+});
+
+test("ProjectOverview, ModelBreakdownPanel, and ChatDetailView SSR render calibrated ceilings, thinking share, .db-only notice, and quiet live status", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const rootReq = createRequire(path.join(repoRoot, "package.json"));
+  let esbuild: typeof import("esbuild");
+  try {
+    esbuild = rootReq("esbuild");
+  } catch {
+    const vitePkgPath = rootReq.resolve("vite/package.json");
+    const viteReq = createRequire(vitePkgPath);
+    esbuild = viteReq("esbuild");
+  }
+
+  const tmpBase = path.join(repoRoot, "dist-test");
+  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(tmpBase, "fr-ui-task6-ssr-"));
+  try {
+    const outFile = path.join(tmpDir, "ui-task6.mjs");
+    await esbuild.build({
+      stdin: {
+        contents: [
+          'export { AllProjectsView, ProjectDetailView } from "./src/ui/components/ProjectOverview.tsx";',
+          'export { ModelBreakdownPanel } from "./src/ui/components/ModelBreakdown.tsx";',
+          'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";'
+        ].join("\n"),
+        resolveDir: repoRoot,
+        loader: "tsx"
+      },
+      outfile: outFile,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      external: ["react", "react-dom", "react-dom/*"]
+    });
+
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { AllProjectsView, ProjectDetailView, ModelBreakdownPanel, ChatDetailView } =
+      (await import(pathToFileURL(outFile).href)) as {
+        AllProjectsView: React.ComponentType<Record<string, unknown>>;
+        ProjectDetailView: React.ComponentType<Record<string, unknown>>;
+        ModelBreakdownPanel: React.ComponentType<Record<string, unknown>>;
+        ChatDetailView: React.ComponentType<Record<string, unknown>>;
+      };
+
+    const noop = () => {};
+    const noopAsync = async () => {};
+    const baseTime = {
+      activeMs: 45_000,
+      modelMs: 30_000,
+      toolWallMs: 15_000,
+      toolSumMs: 15_000,
+      parallelismFactor: 1,
+      subagentMs: 0,
+      userIdleMs: 5_000,
+      wallClockMs: 50_000
+    };
+    const makeChat = (
+      id: string,
+      title: string,
+      overrides: Record<string, unknown> = {}
+    ) => ({
+      conversationId: id,
+      title,
+      surface: "antigravity",
+      projectPath: "/proj/ui-test",
+      projectName: "ui-test",
+      projectSource: "summary_db",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      startedAtMs: 1_795_000_000_000,
+      endedAtMs: 1_795_000_050_000,
+      terminationReason: null,
+      models: ["gemini-4-neon-high"],
+      modelBreakdown: [],
+      slashCommands: [],
+      turnCount: 2,
+      stepCount: 3,
+      toolCallCount: 1,
+      errorCount: 0,
+      skillsUsed: [],
+      topPluginsSkills: [],
+      tokens: {
+        inputTokens: 28_480,
+        cacheReadTokens: 70_000,
+        outputTokens: 2_963,
+        peakContextTokens: 105_414,
+        cacheHitRatio: 70_000 / 98_480,
+        hasTokenTelemetry: true,
+        estimatedCostUsd: 0.15,
+        cacheSavingsUsd: 0.35,
+        unpricedModels: [],
+        contextLimitTokens: 512_000,
+        peakFillRatio: 105_414 / 512_000,
+        thinkingTokens: 2_140,
+        responseTokens: 823,
+        hasThinkingTelemetry: true
+      },
+      time: baseTime,
+      hasLiveHooks: false,
+      telemetrySource: "transcript",
+      runStatus: "idle",
+      compactionCount: 0,
+      ...overrides
+    });
+
+    // 1. AllProjectsView Context Health renders % <80% pill, concise sub-line, and zero emoji
+    const ctxHealth = {
+      measuredChatCount: 10,
+      avgPeakContextTokens: 142_000,
+      maxPeakContextTokens: 490_000,
+      avgPeakFillRatio: 0.45,
+      under80PctCount: 8,
+      under80PctRatio: 0.8,
+      warning80PctChats: 2,
+      critical95PctChats: 1,
+      compactionEventCount: 1
+    };
+    const allHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_050_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: makeChat("c1", "A").tokens,
+            time: baseTime,
+            contextHealth: ctxHealth,
+            errorCount: 0,
+            modelBreakdown: []
+          },
+          projects: [],
+          pluginSkillMetrics: [],
+          recentChats: [],
+          pricingRules: DEFAULT_PRICING_RULES,
+          billingPlan: "payg"
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(allHtml, /80% &lt;80%/);
+    assert.doesNotMatch(allHtml, /&lt;200k/);
+    assert.match(allHtml, /2 ≥80% · 1 ≥95% · 1 compaction/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(allHtml), false);
+
+    // 1b. AllProjectsView Recent Chats tab renders Running & Killed pills only on non-idle chats
+    const runningChat = makeChat("c-run", "Active Build Chat", { runStatus: "running" });
+    const killedChat = makeChat("c-kill", "Aborted Worker", { runStatus: "killed" });
+    const idleChat = makeChat("c-idle", "Normal Finished Chat", { runStatus: "idle" });
+    const allRecentChatsHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        initialTab: "chats",
+        dashboard: {
+          generatedAtMs: 1_795_000_050_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: makeChat("c1", "A").tokens,
+            time: baseTime,
+            contextHealth: ctxHealth,
+            errorCount: 0,
+            modelBreakdown: []
+          },
+          projects: [],
+          pluginSkillMetrics: [],
+          recentChats: [runningChat, killedChat, idleChat],
+          pricingRules: DEFAULT_PRICING_RULES,
+          billingPlan: "payg"
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(allRecentChatsHtml, /class="badge status-pill-running"/);
+    assert.match(allRecentChatsHtml, /class="running-dot"/);
+    assert.match(allRecentChatsHtml, />Running</);
+    assert.match(allRecentChatsHtml, /class="badge status-pill-killed"[^>]*>Killed</);
+    assert.doesNotMatch(allRecentChatsHtml, />Idle</);
+    assert.doesNotMatch(allRecentChatsHtml, />Completed</);
+
+    // 2. ProjectDetailView Recent Chats renders quiet Running & Killed pills only on non-idle chats
+    const projHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: {
+            projectPath: "/proj/ui-test",
+            projectName: "ui-test",
+            chatCount: 3,
+            subagentCount: 0,
+            swarmCount: 0,
+            firstActivityMs: 1_795_000_000_000,
+            lastActivityMs: 1_795_000_050_000,
+            models: ["gemini-4-neon-high"],
+            modelBreakdown: [],
+            topSkills: [],
+            topPluginsSkills: [],
+            topTools: [],
+            mcpServers: [],
+            slashCommands: [],
+            tokens: runningChat.tokens,
+            time: baseTime,
+            contextHealth: {
+              measuredChatCount: 3,
+              avgPeakContextTokens: 105_414,
+              maxPeakContextTokens: 105_414,
+              avgPeakFillRatio: 105_414 / 512_000,
+              under80PctCount: 3,
+              under80PctRatio: 1,
+              warning80PctChats: 0,
+              critical95PctChats: 0,
+              compactionEventCount: 0
+            },
+            errorCount: 0
+          },
+          chats: [runningChat, killedChat, idleChat],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          periodComparison: null
+        },
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(projHtml, /100% &lt;80%/);
+    assert.match(projHtml, /Max 105\.4k/);
+    assert.match(projHtml, /class="badge status-pill-running"/);
+    assert.match(projHtml, /class="running-dot"/);
+    assert.match(projHtml, />Running</);
+    assert.match(projHtml, /class="badge status-pill-killed"[^>]*>Killed</);
+    assert.doesNotMatch(projHtml, />Idle</);
+    assert.doesNotMatch(projHtml, />Completed</);
+    assert.equal(/\p{Extended_Pictographic}/u.test(projHtml), false);
+
+    // 3. ModelBreakdownPanel shows Think % only when thinking telemetry exists
+    const modelWithThinkHtml = renderToStaticMarkup(
+      React.createElement(ModelBreakdownPanel, {
+        breakdown: [
+          {
+            model: "gemini-4-neon-high",
+            steps: 3,
+            stepShare: 0.75,
+            inputTokens: 28_480,
+            cacheReadTokens: 70_000,
+            outputTokens: 2_963,
+            totalTokens: 101_443,
+            tokenShare: 0.8,
+            cacheHitRatio: 70_000 / 98_480,
+            modelDurationMs: 12_000,
+            timeShare: 0.8,
+            estimatedCostUsd: 0.12,
+            chatCount: 1,
+            thinkingTokens: 2_140,
+            responseTokens: 823,
+            hasThinkingTelemetry: true,
+            thinkingShare: 2_140 / 2_963
+          },
+          {
+            model: "gemini-3.1-pro-high",
+            steps: 1,
+            stepShare: 0.25,
+            inputTokens: 5_000,
+            cacheReadTokens: 20_000,
+            outputTokens: 400,
+            totalTokens: 25_400,
+            tokenShare: 0.2,
+            cacheHitRatio: 0.8,
+            modelDurationMs: 3_000,
+            timeShare: 0.2,
+            estimatedCostUsd: 0.03,
+            chatCount: 1,
+            hasThinkingTelemetry: false,
+            thinkingShare: null
+          }
+        ],
+        pricingRules: DEFAULT_PRICING_RULES,
+        billingPlan: "payg",
+        onOpenSettings: noop
+      })
+    );
+    assert.match(modelWithThinkHtml, /<th scope="col" class="text-right">Think %<\/th>/);
+    assert.match(modelWithThinkHtml, />72%</);
+    assert.match(modelWithThinkHtml, />—</);
+    assert.doesNotMatch(modelWithThinkHtml, />N\/A</);
+
+    const modelNoThinkHtml = renderToStaticMarkup(
+      React.createElement(ModelBreakdownPanel, {
+        breakdown: [
+          {
+            model: "gemini-3.1-pro-high",
+            steps: 2,
+            stepShare: 1,
+            inputTokens: 5_000,
+            cacheReadTokens: 20_000,
+            outputTokens: 400,
+            totalTokens: 25_400,
+            tokenShare: 1,
+            cacheHitRatio: 0.8,
+            modelDurationMs: 3_000,
+            timeShare: 1,
+            estimatedCostUsd: 0.03,
+            chatCount: 1
+          }
+        ],
+        pricingRules: DEFAULT_PRICING_RULES,
+        billingPlan: "payg",
+        onOpenSettings: noop
+      })
+    );
+    assert.doesNotMatch(modelNoThinkHtml, /Think %/);
+    assert.doesNotMatch(modelNoThinkHtml, /N\/A/);
+
+    // 4. ChatDetailView renders (72% thinking), quiet Running pill, and calm .db-only notice only for db_only
+    const dbOnlyChatHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: makeChat("c-db-only", "DB Only Running Session", {
+            telemetrySource: "db_only",
+            runStatus: "running"
+          }),
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          subagents: []
+        },
+        knownProjects: ["/proj/ui-test"],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(dbOnlyChatHtml, /class="badge status-pill-running"/);
+    assert.match(dbOnlyChatHtml, /Peak 105\.4k \(72% thinking\)/);
+    assert.match(
+      dbOnlyChatHtml,
+      /db-only-notice[^>]*>Token &amp; context telemetry only — no transcript log available for step-level tool\/plugin attribution\.</
+    );
+    assert.equal(/\p{Extended_Pictographic}/u.test(dbOnlyChatHtml), false);
+
+    const transcriptIdleChatHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: makeChat("c-transcript-idle", "Normal Transcript Chat", {
+            telemetrySource: "transcript",
+            runStatus: "idle",
+            tokens: {
+              ...makeChat("c-t", "T").tokens,
+              thinkingTokens: 0,
+              responseTokens: 0,
+              hasThinkingTelemetry: false
+            }
+          }),
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          subagents: []
+        },
+        knownProjects: ["/proj/ui-test"],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.doesNotMatch(transcriptIdleChatHtml, /db-only-notice/);
+    assert.doesNotMatch(transcriptIdleChatHtml, /status-pill-running|status-pill-killed/);
+    assert.doesNotMatch(transcriptIdleChatHtml, />Idle</);
+    assert.doesNotMatch(transcriptIdleChatHtml, /% thinking/);
+    assert.doesNotMatch(transcriptIdleChatHtml, /N\/A/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

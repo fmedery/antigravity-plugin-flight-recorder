@@ -48,6 +48,7 @@ import {
 } from "./ModelBreakdown";
 import { OpenChatIcon } from "./OpenChatIcon";
 import { PluginSkillLeaderboard } from "./PluginSkillLeaderboard";
+import { RunStatusBadge } from "./RunStatusBadge";
 
 function chatRowTitleTooltip(chat: ConversationSummary): string {
   if (
@@ -95,10 +96,11 @@ const EMPTY_CONTEXT_HEALTH: ContextHealthSummary = {
   measuredChatCount: 0,
   avgPeakContextTokens: 0,
   maxPeakContextTokens: 0,
-  under200kCount: 0,
-  under200kRatio: 0,
-  cliff200kChats: 0,
-  compaction256kChats: 0,
+  avgPeakFillRatio: 0,
+  under80PctCount: 0,
+  under80PctRatio: 0,
+  warning80PctChats: 0,
+  critical95PctChats: 0,
   compactionEventCount: 0
 };
 
@@ -145,15 +147,19 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
 
   let subDetail = "";
   if (ch.measuredChatCount > 0) {
-    if (ch.cliff200kChats === 0 && ch.compactionEventCount === 0) {
+    if (
+      ch.warning80PctChats === 0 &&
+      ch.critical95PctChats === 0 &&
+      ch.compactionEventCount === 0
+    ) {
       subDetail = `Max ${fmtK(ch.maxPeakContextTokens)}`;
     } else {
       const parts: string[] = [];
-      if (ch.cliff200kChats > 0) parts.push(`${ch.cliff200kChats} ≥200k`);
-      if (ch.compaction256kChats > 0) parts.push(`${ch.compaction256kChats} ≥256k`);
+      if (ch.warning80PctChats > 0) parts.push(`${ch.warning80PctChats} ≥80%`);
+      if (ch.critical95PctChats > 0) parts.push(`${ch.critical95PctChats} ≥95%`);
       if (ch.compactionEventCount > 0) {
         parts.push(
-          `${ch.compactionEventCount} reset${ch.compactionEventCount === 1 ? "" : "s"}`
+          `${ch.compactionEventCount} compaction${ch.compactionEventCount === 1 ? "" : "s"}`
         );
       }
       subDetail = parts.join(" · ");
@@ -162,9 +168,11 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
 
   const sessionNoun = ch.measuredChatCount === 1 ? "session" : "sessions";
   const healthDetail =
-    ch.cliff200kChats === 0 && ch.compactionEventCount === 0
-      ? `${fmtPct(ch.under200kRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 200k peak context (max ${fmtK(ch.maxPeakContextTokens)}).`
-      : `${fmtPct(ch.under200kRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 200k peak context (${subDetail}).`;
+    ch.warning80PctChats === 0 &&
+    ch.critical95PctChats === 0 &&
+    ch.compactionEventCount === 0
+      ? `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (max ${fmtK(ch.maxPeakContextTokens)}).`
+      : `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (${subDetail}).`;
 
   return (
     <div className="kpi-card">
@@ -188,8 +196,8 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
           <>
             <KpiStatusPill
               kind="contextHealth"
-              ratio={ch.under200kRatio}
-              pillLabel={`${fmtPct(ch.under200kRatio)} <200k`}
+              ratio={ch.under80PctRatio}
+              pillLabel={`${fmtPct(ch.under80PctRatio)} <80%`}
               title="Context Health"
               detail={healthDetail}
             />
@@ -297,6 +305,7 @@ interface AllProjectsProps {
   canSendMessage?: boolean;
   timeRange?: TimeRangePreset;
   updatingRange?: boolean;
+  initialTab?: HomeTab;
   onTimeRangeChange?: (preset: TimeRangePreset) => void;
   onSelectProject: (projectPath: string) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
@@ -314,6 +323,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   canSendMessage = false,
   timeRange = "all",
   updatingRange = false,
+  initialTab = "projects",
   onTimeRangeChange,
   onSelectProject,
   onSelectChat,
@@ -321,7 +331,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   onOpenSettings,
   onTroubleshootPrompt
 }) => {
-  const [tab, setTab] = useState<HomeTab>("projects");
+  const [tab, setTab] = useState<HomeTab>(initialTab);
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<ProjectSort>("lastActivityMs");
   const [modelBasis, setModelBasis] = useState<ModelShareBasis>("tokens");
@@ -917,6 +927,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                                 )}
                                 {c.title}
                               </div>
+                              <RunStatusBadge runStatus={c.runStatus} />
                               {onOpenConversation && (
                                 <button
                                   type="button"
@@ -1101,6 +1112,7 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
             )}
             {chat.title}
           </div>
+          <RunStatusBadge runStatus={chat.runStatus} />
           {onOpenConversation && (
             <button
               type="button"

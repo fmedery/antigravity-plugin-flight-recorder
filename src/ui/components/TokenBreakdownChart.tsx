@@ -7,6 +7,7 @@ import { buildModelColorMap, getModelColor } from "../modelColors";
 interface Props {
   plannerSteps: PlannerStepRecord[];
   billingPlan?: BillingPlanId;
+  contextLimitTokens?: number | null;
   onJumpToStep?: (stepIndex: number) => void;
 }
 
@@ -22,6 +23,9 @@ export interface TokenChartLayout {
   count: number;
   maxVal: number;
   peakContext: number;
+  ceilingTokens: number;
+  warningTokens: number;
+  latestHeadroom: number | null;
   chartTop: number;
   chartHeight: number;
   chartBottom: number;
@@ -42,12 +46,12 @@ export interface TokenChartLayout {
   showMissText: boolean;
   continuousModelStrip: boolean;
   yTicks: TokenChartTick[];
-  show200k: boolean;
-  y200k: number;
-  label200kTop: number;
-  show256k: boolean;
-  y256k: number;
-  label256kTop: number;
+  showWarningLine: boolean;
+  yWarning: number;
+  labelWarningTop: number;
+  showCeilingLine: boolean;
+  yCeiling: number;
+  labelCeilingTop: number;
 }
 
 const TOKEN_LEGEND_HELP = {
@@ -80,10 +84,40 @@ export function computeNiceCeiling(rawMax: number): number {
   return Math.round(mult * exp);
 }
 
+function effectiveStepContext(s: PlannerStepRecord): number {
+  return s.liveContextTokens && s.liveContextTokens > 0
+    ? s.liveContextTokens
+    : s.totalContextTokens;
+}
+
+function resolveChartCeilingTokens(
+  plannerSteps: PlannerStepRecord[],
+  contextLimitOverride?: number | null
+): number {
+  if (
+    typeof contextLimitOverride === "number" &&
+    Number.isFinite(contextLimitOverride) &&
+    contextLimitOverride > 0
+  ) {
+    return Math.round(contextLimitOverride);
+  }
+  for (let i = plannerSteps.length - 1; i >= 0; i--) {
+    const lim = plannerSteps[i]?.contextLimitTokens;
+    if (typeof lim === "number" && Number.isFinite(lim) && lim > 0) {
+      return Math.round(lim);
+    }
+  }
+  const anyGemini4Step = plannerSteps.some((s) =>
+    /gemini[- ]?4/i.test(s.model || "")
+  );
+  return anyGemini4Step ? 512_000 : 256_000;
+}
+
 export function computeTokenChartLayout(
   plannerSteps: PlannerStepRecord[],
   viewportWidth: number,
-  requestedMode: TokenChartViewMode
+  requestedMode: TokenChartViewMode,
+  contextLimitOverride?: number | null
 ): TokenChartLayout {
   const count = Math.max(1, plannerSteps.length);
   const maxTok = Math.max(
@@ -92,17 +126,23 @@ export function computeTokenChartLayout(
       (s) => s.cacheReadTokens + s.inputTokens + s.outputTokens
     )
   );
-  const peakContext = Math.max(
-    0,
-    ...plannerSteps.map((s) => s.totalContextTokens)
+  const ceilingTokens = resolveChartCeilingTokens(
+    plannerSteps,
+    contextLimitOverride
   );
+  const warningTokens = Math.round(ceilingTokens * 0.8);
+  const peakContext = Math.max(0, ...plannerSteps.map(effectiveStepContext));
+  const lastStep = plannerSteps[plannerSteps.length - 1];
+  const latestEffectiveCtx = lastStep ? effectiveStepContext(lastStep) : 0;
+  const latestHeadroom =
+    plannerSteps.length > 0 && ceilingTokens > 0
+      ? Math.max(0, ceilingTokens - latestEffectiveCtx)
+      : null;
 
   const rawCeiling =
-    maxTok >= 220_000
-      ? Math.max(maxTok * 1.1, 270_000)
-      : maxTok >= 160_000
-        ? Math.max(maxTok * 1.1, 215_000)
-        : maxTok * 1.12;
+    maxTok >= warningTokens * 0.8
+      ? Math.max(maxTok * 1.1, ceilingTokens * 1.05)
+      : maxTok * 1.12;
   const maxVal = computeNiceCeiling(rawCeiling);
 
   const yTicks: TokenChartTick[] = [0, 0.25, 0.5, 0.75, 1].map((frac) => ({
@@ -159,21 +199,25 @@ export function computeTokenChartLayout(
   const showMissText = colStep >= MIN_MISS_TEXT_STEP;
   const continuousModelStrip = colStep < 10;
 
-  const show200k = maxVal >= 160_000 && 200_000 <= maxVal;
-  const y200k = CHART_BOTTOM - (200_000 / maxVal) * CHART_HEIGHT;
-  const show256k = maxVal >= 220_000 && 256_000 <= maxVal;
-  const y256k = CHART_BOTTOM - (256_000 / maxVal) * CHART_HEIGHT;
+  const showWarningLine = maxTok >= warningTokens * 0.8 && warningTokens <= maxVal;
+  const yWarning = CHART_BOTTOM - (warningTokens / maxVal) * CHART_HEIGHT;
+  const showCeilingLine = maxTok >= warningTokens * 0.8 && ceilingTokens <= maxVal;
+  const yCeiling = CHART_BOTTOM - (ceilingTokens / maxVal) * CHART_HEIGHT;
 
-  const label256kTop = Math.max(2, y256k - 16);
-  const label200kTop =
-    show200k && show256k && y200k - y256k < 18
-      ? Math.min(CHART_BOTTOM - 14, y200k + 3)
-      : Math.max(2, y200k - 16);
+  const labelCeilingTop = Math.max(2, Math.min(CHART_BOTTOM - 28, yCeiling - 16));
+  const rawWarningTop = Math.max(2, yWarning - 16);
+  const labelWarningTop =
+    showWarningLine && showCeilingLine && Math.abs(rawWarningTop - labelCeilingTop) < 14
+      ? Math.min(CHART_BOTTOM - 14, Math.max(labelCeilingTop + 14, yWarning + 3))
+      : rawWarningTop;
 
   return {
     count,
     maxVal,
     peakContext,
+    ceilingTokens,
+    warningTokens,
+    latestHeadroom,
     chartTop: CHART_TOP,
     chartHeight: CHART_HEIGHT,
     chartBottom: CHART_BOTTOM,
@@ -194,22 +238,23 @@ export function computeTokenChartLayout(
     showMissText,
     continuousModelStrip,
     yTicks,
-    show200k,
-    y200k,
-    label200kTop,
-    show256k,
-    y256k,
-    label256kTop
+    showWarningLine,
+    yWarning,
+    labelWarningTop,
+    showCeilingLine,
+    yCeiling,
+    labelCeilingTop
   };
 }
 
 export const TokenBreakdownChart: React.FC<Props> = ({
   plannerSteps,
   billingPlan = "payg",
+  contextLimitTokens,
   onJumpToStep
 }) => {
   const [selectedIdx, setSelectedIdx] = useState<number>(() => {
-    const missIdx = plannerSteps.findIndex((s) => s.isCacheMiss);
+    const missIdx = plannerSteps.findIndex((s) => s.isCompaction || s.isCacheMiss);
     return missIdx >= 0 ? missIdx : Math.max(0, plannerSteps.length - 1);
   });
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
@@ -247,8 +292,14 @@ export const TokenBreakdownChart: React.FC<Props> = ({
   }, [plannerSteps.length]);
 
   const layout = useMemo(
-    () => computeTokenChartLayout(plannerSteps, viewportWidth, viewMode),
-    [plannerSteps, viewportWidth, viewMode]
+    () =>
+      computeTokenChartLayout(
+        plannerSteps,
+        viewportWidth,
+        viewMode,
+        contextLimitTokens
+      ),
+    [plannerSteps, viewportWidth, viewMode, contextLimitTokens]
   );
 
   useEffect(() => {
@@ -435,9 +486,13 @@ export const TokenBreakdownChart: React.FC<Props> = ({
               Step {activeStep.stepIndex} (Turn {activeStep.turnIndex + 1})
             </strong>
             <span className="badge badge-neutral">{activeStep.model}</span>
-            {activeStep.isCacheMiss && (
+            {activeStep.isCompaction && (activeStep.compactedTokens ?? 0) > 0 ? (
+              <span className="badge badge-danger">
+                Compacted -{fmtK(activeStep.compactedTokens!)}
+              </span>
+            ) : activeStep.isCacheMiss ? (
               <span className="badge badge-warning">Cache Miss</span>
-            )}
+            ) : null}
             <span style={{ color: "var(--txt-secondary)" }}>
               {activeStep.attributedSummary}
             </span>
@@ -455,7 +510,29 @@ export const TokenBreakdownChart: React.FC<Props> = ({
             </span>
             <span>
               Output: <strong>{fmtK(activeStep.outputTokens)}</strong>
+              {activeStep.thinkingTokens !== null &&
+              activeStep.thinkingTokens !== undefined
+                ? ` (${fmtK(activeStep.thinkingTokens)} thinking · ${fmtK(activeStep.responseTokens ?? Math.max(0, activeStep.outputTokens - activeStep.thinkingTokens))} reply)`
+                : ""}
             </span>
+            {activeStep.liveContextTokens !== null &&
+              activeStep.liveContextTokens !== undefined &&
+              activeStep.liveContextTokens > 0 &&
+              activeStep.liveContextTokens !== activeStep.totalContextTokens && (() => {
+                const activeStepLimit =
+                  activeStep.contextLimitTokens && activeStep.contextLimitTokens > 0
+                    ? activeStep.contextLimitTokens
+                    : layout.ceilingTokens;
+                return (
+                  <span>
+                    Window:{" "}
+                    <strong>
+                      {fmtK(activeStep.liveContextTokens)} / {fmtK(activeStepLimit)}
+                    </strong>{" "}
+                    ({Math.round((activeStep.liveContextTokens / activeStepLimit) * 100)}%)
+                  </span>
+                );
+              })()}
             {!quotaMode && (
               <span>
                 Cost: <strong>{fmtUsd(activeStep.estimatedCostUsd)}</strong>
@@ -492,20 +569,29 @@ export const TokenBreakdownChart: React.FC<Props> = ({
             <span className="badge badge-neutral tabular">
               {plannerSteps.length} {plannerSteps.length === 1 ? "step" : "steps"}
             </span>
-            {layout.peakContext > 0 && (
-              <span
-                className={`badge ${
-                  layout.peakContext >= 256_000
-                    ? "badge-danger"
-                    : layout.peakContext >= 200_000
-                      ? "badge-warning"
-                      : "badge-neutral"
-                }`}
-                title="Antigravity warns above 200k context and soft-compacts near ~256k"
-              >
-                Peak: {fmtK(layout.peakContext)} ({Math.round((layout.peakContext / 200_000) * 100)}% of 200k cliff)
-              </span>
-            )}
+            {layout.peakContext > 0 && (() => {
+              const peakRatio = layout.peakContext / layout.ceilingTokens;
+              const peakPct = Math.round(peakRatio * 100);
+              const peakBadgeTone =
+                peakRatio >= 0.95
+                  ? "badge-danger"
+                  : peakRatio >= 0.8
+                    ? "badge-warning"
+                    : "badge-neutral";
+              return (
+                <span
+                  className={`badge ${peakBadgeTone}`}
+                  title={`Calibrated ceiling: ${fmtK(layout.ceilingTokens)} (80% warning at ${fmtK(layout.warningTokens)})`}
+                >
+                  Peak: {fmtK(layout.peakContext)} ({peakPct}% of{" "}
+                  {fmtK(layout.ceilingTokens)} ceiling
+                  {layout.latestHeadroom !== null
+                    ? ` · ${fmtK(layout.latestHeadroom)} headroom`
+                    : ""}
+                  )
+                </span>
+              );
+            })()}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <div style={{ display: "flex", gap: 12 }}>
@@ -555,7 +641,7 @@ export const TokenBreakdownChart: React.FC<Props> = ({
         </div>
 
         <div className="model-basis-caption">
-          Each bar is one model call — tall New Input spikes or &ldquo;Miss&rdquo; tags flag cache drops or large tool outputs.
+          Each bar is one model call — tall New Input spikes, &ldquo;Miss&rdquo;, or compaction (-Xk) tags flag cache drops or context compactions.
           {layout.isOverflowing &&
             (layout.effectiveMode === "fit"
               ? " Double-click any bar or switch to Zoom to scroll individual steps."
@@ -632,24 +718,24 @@ export const TokenBreakdownChart: React.FC<Props> = ({
                   />
                 ))}
 
-                {layout.show200k && (
+                {layout.showWarningLine && (
                   <line
                     x1={0}
-                    y1={layout.y200k}
+                    y1={layout.yWarning}
                     x2={layout.plotSvgWidth}
-                    y2={layout.y200k}
+                    y2={layout.yWarning}
                     stroke="var(--txt-warning)"
                     strokeWidth={1.2}
                     strokeDasharray="4 3"
                   />
                 )}
 
-                {layout.show256k && (
+                {layout.showCeilingLine && (
                   <line
                     x1={0}
-                    y1={layout.y256k}
+                    y1={layout.yCeiling}
                     x2={layout.plotSvgWidth}
-                    y2={layout.y256k}
+                    y2={layout.yCeiling}
                     stroke="var(--txt-danger)"
                     strokeWidth={1.2}
                     strokeDasharray="4 3"
@@ -698,9 +784,13 @@ export const TokenBreakdownChart: React.FC<Props> = ({
                           ? layout.plotSvgWidth - layout.padX
                           : barCenter;
 
+                    const isStepCompaction = Boolean(
+                      s.isCompaction && (s.compactedTokens ?? 0) > 0
+                    );
+                    const hasMarker = isStepCompaction || s.isCacheMiss;
                     const missY = Math.max(12, yOut - 6);
                     let renderMissText = false;
-                    if (s.isCacheMiss && layout.showMissText) {
+                    if (hasMarker && layout.showMissText) {
                       const collidesWithPrevMiss =
                         barCenter - lastMissLabelX < MIN_MISS_TEXT_GAP_X &&
                         Math.abs(missY - lastMissLabelY) < MIN_MISS_TEXT_GAP_Y;
@@ -780,26 +870,40 @@ export const TokenBreakdownChart: React.FC<Props> = ({
                           />
                         )}
 
-                        {s.isCacheMiss &&
+                        {hasMarker &&
                           (renderMissText ? (
                             <text
                               x={barCenter}
                               y={missY}
                               textAnchor="middle"
-                              fill="var(--txt-warning)"
+                              fill={
+                                isStepCompaction
+                                  ? "var(--txt-danger)"
+                                  : "var(--txt-warning)"
+                              }
                               fontSize="9.5"
                               fontWeight="600"
                             >
-                              Miss
+                              {isStepCompaction
+                                ? `-${fmtK(s.compactedTokens!)}`
+                                : "Miss"}
                             </text>
                           ) : (
                             <circle
                               cx={barCenter}
                               cy={Math.max(10, yOut - 6)}
-                              r={3}
-                              fill="var(--txt-warning)"
+                              r={isStepCompaction ? 3.5 : 3}
+                              fill={
+                                isStepCompaction
+                                  ? "var(--txt-danger)"
+                                  : "var(--txt-warning)"
+                              }
                             >
-                              <title>Cache Miss</title>
+                              <title>
+                                {isStepCompaction
+                                  ? `Compaction (-${fmtK(s.compactedTokens!)})`
+                                  : "Cache Miss"}
+                              </title>
                             </circle>
                           ))}
 
@@ -838,22 +942,22 @@ export const TokenBreakdownChart: React.FC<Props> = ({
               </svg>
             </div>
 
-            {(layout.show200k || layout.show256k) && (
+            {(layout.showWarningLine || layout.showCeilingLine) && (
               <div className="token-chart-thresholds" aria-hidden="true">
-                {layout.show256k && (
+                {layout.showCeilingLine && (
                   <span
                     className="token-chart-threshold-label is-danger"
-                    style={{ top: layout.label256kTop }}
+                    style={{ top: layout.labelCeilingTop }}
                   >
-                    256k compaction
+                    {fmtK(layout.ceilingTokens)} ceiling
                   </span>
                 )}
-                {layout.show200k && (
+                {layout.showWarningLine && (
                   <span
                     className="token-chart-threshold-label is-warning"
-                    style={{ top: layout.label200kTop }}
+                    style={{ top: layout.labelWarningTop }}
                   >
-                    200k cliff
+                    80% ({fmtK(layout.warningTokens)})
                   </span>
                 )}
               </div>

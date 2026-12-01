@@ -364,6 +364,9 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
   }
 
   const showTable = !collapsibleTable || expanded;
+  const showThinkingCol = sorted.some(
+    (m) => Boolean(m.hasThinkingTelemetry) && m.outputTokens > 0
+  );
 
   return (
     <div className="panel">
@@ -513,6 +516,9 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
                 <th scope="col">Model</th>
                 <th scope="col">Share</th>
                 <th scope="col" className="text-right">Tokens &amp; Cache</th>
+                {showThinkingCol && (
+                  <th scope="col" className="text-right">Think %</th>
+                )}
                 <th scope="col" className="text-right">Model Time</th>
                 <th scope="col" className="text-right">
                   {quotaMode ? "Fresh + Output" : "Est. Cost"}
@@ -621,6 +627,15 @@ export const ModelBreakdownPanel: React.FC<ModelBreakdownPanelProps> = ({
                         "N/A (legacy)"
                       )}
                     </td>
+                    {showThinkingCol && (
+                      <td className="text-right tabular">
+                        {m.hasThinkingTelemetry && m.outputTokens > 0 ? (
+                          `${Math.round((m.thinkingShare ?? (m.thinkingTokens ?? 0) / m.outputTokens) * 100)}%`
+                        ) : (
+                          <span style={{ color: "var(--txt-tertiary)" }}>—</span>
+                        )}
+                      </td>
+                    )}
                     <td className="text-right tabular">
                       {fmtDuration(m.modelDurationMs)}{" "}
                       <span style={{ color: "var(--txt-tertiary)" }}>
