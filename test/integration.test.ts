@@ -2796,3 +2796,180 @@ test("MCP tools honor active billingPlan (payg vs enterprise vs google_ai, inclu
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("MCP tools on quota plans avoid N/A (legacy) on empty 5h windows and align structuredContent child ranking with text", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-mcp-quota-edge-"));
+  const brainDir = path.join(tmpDir, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(brainDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const now = Date.now();
+    // Place chat 2 days ago so timeRange: "5h" has 0 chats in window
+    const oldBase = now - 48 * 60 * 60 * 1000;
+    const t0 = new Date(oldBase).toISOString();
+    const t1 = new Date(oldBase + 10_000).toISOString();
+    const t2 = new Date(oldBase + 20_000).toISOString();
+    const t3 = new Date(oldBase + 30_000).toISOString();
+    const t4 = new Date(oldBase + 40_000).toISOString();
+    const t5 = new Date(oldBase + 50_000).toISOString();
+    const t6 = new Date(oldBase + 60_000).toISOString();
+
+    const oldChatId = "99999999-1111-2222-3333-000000000001";
+    // Single plugin (cloudflare) with 2 child skills:
+    // - durable-objects: small context on expensive claude-opus-5-5 (higher drivenCostUsd)
+    // - workers-best-practices: huge context on cheap claude-haiku-5-5 (higher totalTokens)
+    writeTranscriptJsonl(brainDir, oldChatId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: t0,
+        content: "<USER_REQUEST>\nReview cloudflare skills in /Users/dev/cf-edge/index.ts\n</USER_REQUEST>"
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: t1,
+        completed_at: t2,
+        model: "claude-opus-5-5",
+        input_tokens: 15_000,
+        cache_read_tokens: 5_000,
+        output_tokens: 12_000,
+        tool_calls: [
+          {
+            id: "tc-do-1",
+            name: "read_file",
+            args: {
+              Path: "/Users/dev/.gemini/config/plugins/cloudflare/skills/durable-objects/SKILL.md"
+            }
+          }
+        ]
+      },
+      {
+        step_index: 2,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: t2,
+        content: `Created At: ${t2}\nCompleted At: ${t3}\n${"D".repeat(2_000)}`
+      },
+      {
+        step_index: 3,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: t3,
+        completed_at: t4,
+        model: "claude-opus-5-5",
+        input_tokens: 15_000,
+        cache_read_tokens: 20_000,
+        output_tokens: 18_000,
+        tool_calls: [
+          {
+            id: "tc-wbp-1",
+            name: "read_file",
+            args: {
+              Path: "/Users/dev/.gemini/config/plugins/cloudflare/skills/workers-best-practices/SKILL.md"
+            }
+          }
+        ]
+      },
+      {
+        step_index: 4,
+        source: "MODEL",
+        type: "GENERIC",
+        status: "DONE",
+        created_at: t4,
+        content: `Created At: ${t4}\nCompleted At: ${t5}\n${"W".repeat(48_000)}`
+      },
+      {
+        step_index: 5,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: t5,
+        completed_at: t6,
+        model: "claude-haiku-5-5",
+        input_tokens: 240_000,
+        cache_read_tokens: 40_000,
+        output_tokens: 4_000,
+        content: "Done reviewing /Users/dev/cf-edge/index.ts"
+      }
+    ]);
+
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    db.setProjectOverride(oldChatId, "/Users/dev/cf-edge");
+    db.saveBillingPlan("enterprise");
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-quota-edge-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+
+    const getText = (res: Awaited<ReturnType<typeof client.callTool>>): string =>
+      (res.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+
+    try {
+      // 1. Empty 5h window must NOT claim "N/A (legacy)"
+      const openEmptyRes = await client.callTool({
+        name: "open_flight_recorder",
+        arguments: { timeRange: "5h" }
+      });
+      const openEmptyText = getText(openEmptyRes);
+      assert.match(openEmptyText, /Business \/ Gemini Enterprise/);
+      assert.doesNotMatch(openEmptyText, /N\/A \(legacy\)/);
+
+      const projEmptyRes = await client.callTool({
+        name: "get_project_summary",
+        arguments: { projectPath: "/Users/dev/cf-edge", timeRange: "5h" }
+      });
+      const projEmptyText = getText(projEmptyRes);
+      assert.match(projEmptyText, /\*\*Fresh \+ Output\*\*: 0 \(no activity in range\)/);
+      assert.doesNotMatch(projEmptyText, /\*\*Fresh \+ Output\*\*: N\/A \(legacy\)/);
+
+      // 2. Multi-child plugin in get_skill_optimization ranks higher-token child first in BOTH text and structuredContent
+      const skillRes = await client.callTool({
+        name: "get_skill_optimization",
+        arguments: { projectPath: "/Users/dev/cf-edge" }
+      });
+      const skillText = getText(skillRes);
+      const breakdownSection = skillText.slice(skillText.indexOf("**Breakdown"));
+      assert.ok(
+        breakdownSection.indexOf("workers-best-practices") <
+          breakdownSection.indexOf("durable-objects"),
+        `Expected Breakdown text to rank workers-best-practices before durable-objects:\n${breakdownSection}`
+      );
+      const skillSc = skillRes.structuredContent as {
+        items?: Array<{ name: string; children: Array<{ name: string }> }>;
+      };
+      assert.equal(skillSc.items?.[0]?.children?.[0]?.name, "workers-best-practices");
+      assert.equal(skillSc.items?.[0]?.children?.[1]?.name, "durable-objects");
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -23147,10 +23147,18 @@ function fmtModelBreakdownLines(breakdown, includeChats, quotaMode = !1) {
     return `  - \`${m.model}\`: ${tokSegment}${thinkingSegment} \xB7 ${Math.round(m.stepShare * 100)}% steps (${m.steps}) \xB7 ${Math.round(m.timeShare * 100)}% model time (${fmtDur(m.modelDurationMs)})${chatSegment} \xB7 ${costSegment}`;
   });
 }
-function fmtPluginSkillLines(metrics, includeProjects, quotaMode = !1) {
-  return (quotaMode ? [...metrics].sort(
+function orderPluginSkillMetricsForPlan(metrics, quotaMode) {
+  return quotaMode ? [...metrics].sort(
     (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
-  ) : metrics).slice(0, 12).map((m) => {
+  ).map((m) => ({
+    ...m,
+    children: [...m.children].sort(
+      (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
+    )
+  })) : metrics;
+}
+function fmtPluginSkillLines(metrics, includeProjects, quotaMode = !1) {
+  return orderPluginSkillMetricsForPlan(metrics, quotaMode).slice(0, 12).map((m) => {
     let scopePart = includeProjects && m.projectCount ? ` \xB7 ${m.projectCount} projects` : ` \xB7 ${m.chatCount} chats`, leadPart = quotaMode ? `${Math.round(m.tokenShare * 100)}% context share \xB7 ` : m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.) \xB7 `.replace("$$", "$") : "", timePart = `${Math.round(m.timeShare * 100)}% active time (${fmtDur(m.drivenActiveMs)})`, childPart = m.children.length > 1 ? ` \xB7 ${m.children.length} sub-skills/tools` : ` \xB7 ${m.calls} calls`, errPart = m.errors > 0 ? ` \xB7 ${m.errors} err` : "", warnPart = m.warnings.length > 0 ? ` [${m.warnings.join(", ")}]` : "";
     return `  - [${m.kind}] **${m.name}**: ${leadPart}${timePart} \xB7 +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
   });
@@ -23226,7 +23234,7 @@ function createTrackerMcpServer(ctx) {
           pluginSkillMetrics: slimPluginSkills,
           recentChats: dashboard.recentChats.slice(0, 20)
         }
-      }, billingPlan = dashboard.billingPlan ?? ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), globalMix = dashboard.totals.modelBreakdown.length > 0 ? `, model mix: ${fmtModelMix(dashboard.totals.modelBreakdown, 4)}` : "", ctxSummary = fmtContextHealth(dashboard.totals.contextHealth), cmpSummary = fmtPeriodComparison(dashboard.periodComparison, quotaMode), swarmCount = dashboard.totals.swarmCount ?? 0, swarmPart = swarmCount > 0 ? `, ${swarmCount} swarm${swarmCount === 1 ? "" : "s"}` : "", planPart = quotaMode ? `, plan: ${activePlan.label} (${fmtFreshOutput(dashboard.totals.tokens)})` : "";
+      }, billingPlan = dashboard.billingPlan ?? ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), globalMix = dashboard.totals.modelBreakdown.length > 0 ? `, model mix: ${fmtModelMix(dashboard.totals.modelBreakdown, 4)}` : "", ctxSummary = fmtContextHealth(dashboard.totals.contextHealth), cmpSummary = fmtPeriodComparison(dashboard.periodComparison, quotaMode), swarmCount = dashboard.totals.swarmCount ?? 0, swarmPart = swarmCount > 0 ? `, ${swarmCount} swarm${swarmCount === 1 ? "" : "s"}` : "", hasAnySessions = dashboard.totals.chatCount + dashboard.totals.subagentCount > 0, planPart = quotaMode ? `, plan: ${activePlan.label}${hasAnySessions ? ` (${fmtFreshOutput(dashboard.totals.tokens)})` : ""}` : "";
       return {
         content: [{ type: "text", text: `Flight Recorder loaded: ${dashboard.totals.projectCount} projects, ${dashboard.totals.chatCount} chats (+${dashboard.totals.subagentCount} subagents${swarmPart}), ${fmtK(dashboard.totals.tokens.inputTokens + dashboard.totals.tokens.cacheReadTokens + dashboard.totals.tokens.outputTokens)} total tokens (${Math.round(dashboard.totals.tokens.cacheHitRatio * 100)}% cache hit), ${fmtDur(dashboard.totals.time.activeMs)} active agent time${planPart}${ctxSummary ? `, context health: ${ctxSummary}` : ""}${cmpSummary ? ` (${cmpSummary})` : ""}${globalMix}.
 
@@ -23258,10 +23266,13 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
       let lines = list.map((p) => {
         let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "", locationLabel = isStandaloneConversationsProject(p.projectPath) ? "standalone chats, no project" : isUnassignedProject(p.projectPath) ? "no workspace path" : `\`${p.projectPath}\``, runningCount = runningByProject.get(p.projectPath) ?? 0, runningTag = runningCount === 1 ? " [Running]" : runningCount > 1 ? ` [Running] (${runningCount})` : "", pTok = p.tokens.inputTokens + p.tokens.cacheReadTokens + p.tokens.outputTokens, pFreshOut = p.tokens.inputTokens + p.tokens.outputTokens, costOrShare = quotaMode ? p.tokens.hasTokenTelemetry ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)` : "N/A (legacy)" : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
         return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
-      }), pluginSection = dash.pluginSkillMetrics.length > 0 ? `
+      }), orderedPluginSkills = orderPluginSkillMetricsForPlan(
+        dash.pluginSkillMetrics,
+        quotaMode
+      ), pluginSection = orderedPluginSkills.length > 0 ? `
 
 Most Token-Hungry Plugins & Skills (All Projects):
-${fmtPluginSkillLines(dash.pluginSkillMetrics, !0, quotaMode).join(`
+${fmtPluginSkillLines(orderedPluginSkills, !0, quotaMode).join(`
 `)}` : "", ctxSummary = fmtContextHealth(dash.totals.contextHealth), cmpSummary = fmtPeriodComparison(dash.periodComparison, quotaMode), metaSummary = [
         ...quotaMode ? [
           `Billing Plan: ${activePlan.label} (exact token shares & Fresh + Output; USD hidden)`
@@ -23285,7 +23296,7 @@ ${lines.join(`
           totals: dash.totals,
           periodComparison: dash.periodComparison,
           projects: list,
-          pluginSkillMetrics: dash.pluginSkillMetrics
+          pluginSkillMetrics: orderedPluginSkills
         }
       };
     }
@@ -23319,9 +23330,12 @@ ${lines.join(`
       ), topChats = detail.chats.slice(0, 10).map((c) => {
         let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "", cTok = c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens, sharePart = quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0 ? `, ${formatTokenSharePct(cTok, totalTok)} project share` : "";
         return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
-      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", projectHeading = isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`, billingLines = quotaMode ? [
+      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", projectHeading = isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`, orderedPluginSkills = orderPluginSkillMetricsForPlan(
+        detail.pluginSkillMetrics,
+        quotaMode
+      ), billingLines = quotaMode ? [
         `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
-        `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, !0)}`
+        `- **Fresh + Output**: ${detail.chats.length === 0 ? "0 (no activity in range)" : fmtFreshOutput(s.tokens, !0)}`
       ] : [
         `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
       ];
@@ -23338,9 +23352,9 @@ ${lines.join(`
           ...cmpSummary ? [`- **Period Trend**: ${cmpSummary}`] : [],
           ...billingLines,
           `- **Time**: ${fmtDur(s.time.activeMs)} active (${fmtDur(s.time.modelMs)} model, ${fmtDur(s.time.toolWallMs)} tools @ ${s.time.parallelismFactor}x parallel, ${fmtDur(s.time.subagentMs)} subagents), ${fmtDur(s.time.userIdleMs)} user idle excluded`,
-          ...detail.pluginSkillMetrics.length > 0 ? [
+          ...orderedPluginSkills.length > 0 ? [
             "- **Most Token-Hungry Plugins & Skills**:",
-            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1, quotaMode)
+            ...fmtPluginSkillLines(orderedPluginSkills, !1, quotaMode)
           ] : [],
           `- **MCP Servers**: ${s.mcpServers.join(", ") || "none"}`,
           "- **Top Tools & Skills**:",
@@ -23354,7 +23368,7 @@ ${lines.join(`
           summary: detail.summary,
           periodComparison: detail.periodComparison,
           chats: detail.chats.slice(0, 25),
-          pluginSkillMetrics: detail.pluginSkillMetrics,
+          pluginSkillMetrics: orderedPluginSkills,
           skillToolMetrics: detail.skillToolMetrics.slice(0, 25),
           filesTouched: detail.filesTouched.slice(0, 30),
           diagnostics: detail.diagnostics
@@ -23413,7 +23427,10 @@ ${lines.join(`
       }
       let scopeLine = isStandaloneConversationsProject(s.projectPath) ? `- **Scope**: ${s.projectName} (standalone, source: ${s.projectSource})` : `- **Project**: ${s.projectName} (\`${s.projectPath}\`, source: ${s.projectSource})`, dbOnlyNoteLine = s.telemetrySource === "db_only" ? "- **Note**: Token & context telemetry only \u2014 no transcript log available for tool/plugin/turn attribution." : null, lastStep = detail.plannerSteps[detail.plannerSteps.length - 1], currentCtx = lastStep ? lastStep.liveContextTokens !== null && lastStep.liveContextTokens !== void 0 && lastStep.liveContextTokens > 0 ? lastStep.liveContextTokens : lastStep.totalContextTokens : s.tokens.peakContextTokens, ceiling = s.tokens.contextLimitTokens ?? lastStep?.contextLimitTokens ?? null, peakFillPct = ceiling && ceiling > 0 ? Math.round(
         (s.tokens.peakFillRatio && s.tokens.peakFillRatio > 0 ? s.tokens.peakFillRatio : s.tokens.peakContextTokens / ceiling) * 100
-      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", chatBillingLines = quotaMode ? [
+      ) : null, ceilingPart = ceiling && ceiling > 0 ? `, ceiling ${fmtK(ceiling)} (headroom ${fmtK(Math.max(0, ceiling - currentCtx))}), ${peakFillPct}% peak fill` : "", chatThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? `, ${fmtK(s.tokens.outputTokens)} output (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", orderedChatPluginSkills = orderPluginSkillMetricsForPlan(
+        detail.pluginSkillMetrics,
+        quotaMode
+      ), chatBillingLines = quotaMode ? [
         `- **Billing Plan**: ${activePlan.label} (USD hidden)`,
         `- **Fresh + Output**: ${fmtFreshOutput(s.tokens, !0)}`
       ] : [
@@ -23442,9 +23459,9 @@ ${lines.join(`
             `- **${isSwarmParent ? "Swarm Workers" : "Spawned Subagents"} (${detail.subagents.length})**:`,
             ...subagentLines
           ] : [],
-          ...detail.pluginSkillMetrics.length > 0 ? [
+          ...orderedChatPluginSkills.length > 0 ? [
             "- **Most Token-Hungry Plugins & Skills**:",
-            ...fmtPluginSkillLines(detail.pluginSkillMetrics, !1, quotaMode)
+            ...fmtPluginSkillLines(orderedChatPluginSkills, !1, quotaMode)
           ] : [],
           ...detail.modelSwitches.length > 0 ? [`- **Model Switches (${detail.modelSwitches.length})**:`, ...switchLines] : [],
           `- **Tokens**: ${s.tokens.hasTokenTelemetry ? `${fmtK(totalTok)} total, peak context ${fmtK(s.tokens.peakContextTokens)}${ceilingPart}, ${Math.round(s.tokens.cacheHitRatio * 100)}% cache hit${chatThinkingPart}` : "N/A (legacy transcript without token counters)"}`,
@@ -23464,7 +23481,7 @@ ${lines.join(`
           modelSwitches: detail.modelSwitches,
           combinedModelBreakdown: detail.combinedModelBreakdown,
           subagentModelBreakdown: detail.subagentModelBreakdown,
-          pluginSkillMetrics: detail.pluginSkillMetrics,
+          pluginSkillMetrics: orderedChatPluginSkills,
           skillToolMetrics: detail.skillToolMetrics.slice(0, 30),
           diagnostics: detail.diagnostics,
           subagents: detail.subagents,
@@ -23569,9 +23586,7 @@ ${lines.join(`
       }
       let needle = (pluginOrSkill || "").trim().toLowerCase(), filteredMatched = needle ? metrics.filter(
         (m) => m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle) || m.children.some((ch) => ch.name.toLowerCase().includes(needle))
-      ) : metrics, matched = quotaMode ? [...filteredMatched].sort(
-        (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
-      ) : filteredMatched, relatedDiagnostics = diagnostics.filter(
+      ) : metrics, matched = orderPluginSkillMetricsForPlan(filteredMatched, quotaMode), relatedDiagnostics = diagnostics.filter(
         (d) => d.category === "unused_skill" || d.category === "high_skill_overhead" || d.category === "tool_thrash" || d.category === "subagent_candidate" || d.category === "compaction_cliff" || needle && d.title.toLowerCase().includes(needle)
       );
       if (matched.length === 0)
@@ -23592,9 +23607,7 @@ ${lines.join(`
           }
         };
       let blocks = matched.slice(0, 10).map((m, idx) => {
-        let spendStr = m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% of spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.)`.replace("$$", "$") : "Unpriced", childLines = (quotaMode ? [...m.children].sort(
-          (a, b) => b.totalTokens - a.totalTokens || b.drivenActiveMs - a.drivenActiveMs || a.name.localeCompare(b.name)
-        ) : m.children).slice(0, 12).map((ch) => {
+        let spendStr = m.drivenCostUsd !== null ? `${m.costShare !== null ? `${Math.round(m.costShare * 100)}% of spend ` : ""}($$${m.drivenCostUsd.toFixed(m.drivenCostUsd < 0.1 ? 4 : 2)} est.)`.replace("$$", "$") : "Unpriced", childLines = m.children.slice(0, 12).map((ch) => {
           let chMetric = quotaMode ? ` \xB7 ${formatTokenSharePct(ch.totalTokens, m.totalTokens)} share` : ch.drivenCostUsd !== null ? ` \xB7 $$${ch.drivenCostUsd.toFixed(ch.drivenCostUsd < 0.1 ? 4 : 2)}`.replace("$$", "$") : "", flags = [
             ch.errors > 0 ? `${ch.errors} err` : "",
             ch.isUnusedLoad ? "UNUSED LOAD" : "",
