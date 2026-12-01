@@ -412,7 +412,7 @@ export interface ProjectSummary {
   errorCount: number;
 }
 
-export type BillingPlanId = "payg" | "free" | "pro" | "ultra_5x" | "ultra_20x";
+export type BillingPlanId = "payg" | "google_ai" | "enterprise";
 
 export type TimeRangePreset = "5h" | "today" | "7d" | "30d" | "all";
 

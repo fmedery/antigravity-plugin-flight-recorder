@@ -30,8 +30,8 @@ function loadDatabaseSync(): typeof DatabaseSyncType {
 const DatabaseSync = loadDatabaseSync();
 import {
   DEFAULT_PRICING_RULES,
-  isValidBillingPlanId,
-  LEGACY_DEFAULT_PRICING_UPDATES
+  LEGACY_DEFAULT_PRICING_UPDATES,
+  normalizeBillingPlanId
 } from "../shared/pricing.js";
 import {
   CONVERSATIONS_PROJECT_PATH,
@@ -907,11 +907,11 @@ export class TrackerDatabase {
 
   getBillingPlan(): BillingPlanId {
     const val = this.getAppMeta("billing_plan_id");
-    return isValidBillingPlanId(val) ? val : "payg";
+    return normalizeBillingPlanId(val);
   }
 
   saveBillingPlan(plan: BillingPlanId): void {
-    const safePlan: BillingPlanId = isValidBillingPlanId(plan) ? plan : "payg";
+    const safePlan: BillingPlanId = normalizeBillingPlanId(plan);
     this.setAppMeta("billing_plan_id", safePlan);
   }
 

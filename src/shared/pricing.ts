@@ -2,16 +2,16 @@ import type {
   BillingPlanId,
   ModelAvailabilitySignal,
   ModelAvailabilityStatus,
-  ModelPricingRule,
-  TimeRangePreset
+  ModelPricingRule
 } from "./types.js";
+
+export type LegacyBillingPlanId = "free" | "pro" | "ultra_5x" | "ultra_20x";
 
 export interface BillingPlanOption {
   id: BillingPlanId;
   label: string;
   shortLabel: string;
   pillLabel: string;
-  monthlyUsd: number | null;
   kind: "payg" | "subscription";
   description: string;
 }
@@ -19,71 +19,62 @@ export interface BillingPlanOption {
 export const BILLING_PLANS: readonly BillingPlanOption[] = [
   {
     id: "payg",
-    label: "Pay-as-you-go / AI Credits",
-    shortLabel: "PAYG / Credits",
+    label: "Pay-as-you-go / API",
+    shortLabel: "PAYG / API",
     pillLabel: "Pay-as-you-go",
-    monthlyUsd: null,
     kind: "payg",
     description:
-      "Tracks direct per-token API or AI-credit spend using the USD table below."
+      "Consumption-based billing (API, Google Cloud / Gemini Enterprise Pay-as-you-go, AI credit overages, or token-billed third-party models) — estimates USD using the local rate table below."
   },
   {
-    id: "free",
-    label: "Individual Free ($0/mo)",
-    shortLabel: "Free",
-    pillLabel: "Free ($0)",
-    monthlyUsd: 0,
+    id: "google_ai",
+    label: "Individual / Google AI Plans",
+    shortLabel: "Google AI",
+    pillLabel: "Google AI Plans",
     kind: "subscription",
     description:
-      "Weekly quota — hides USD and shows exact token shares & fresh+output workload from transcripts."
+      "Individual Free, Google AI Pro, and Google AI Ultra (5-hour & weekly quotas) — hides USD and shows exact token shares & fresh+output workload from transcripts."
   },
   {
-    id: "pro",
-    label: "Google AI Pro ($19.99/mo)",
-    shortLabel: "AI Pro",
-    pillLabel: "AI Pro ($19.99)",
-    monthlyUsd: 19.99,
+    id: "enterprise",
+    label: "Business / Gemini Enterprise",
+    shortLabel: "Business / Enterprise",
+    pillLabel: "Business / Enterprise",
     kind: "subscription",
     description:
-      "5-hour & weekly quota — hides USD and shows exact token shares & fresh+output workload from transcripts."
-  },
-  {
-    id: "ultra_5x",
-    label: "Google AI Ultra 5x ($99.99/mo)",
-    shortLabel: "Ultra 5x",
-    pillLabel: "Ultra 5x ($99.99)",
-    monthlyUsd: 99.99,
-    kind: "subscription",
-    description:
-      "5x quota pool — hides USD and shows exact token shares & fresh+output workload from transcripts."
-  },
-  {
-    id: "ultra_20x",
-    label: "Google AI Ultra 20x ($199.99/mo)",
-    shortLabel: "Ultra 20x",
-    pillLabel: "Ultra 20x ($199.99)",
-    monthlyUsd: 199.99,
-    kind: "subscription",
-    description:
-      "20x quota pool — hides USD and shows exact token shares & fresh+output workload from transcripts."
+      "Business plan via Google Cloud (Gemini Enterprise Standard & Plus with pooled seat credits) — hides USD and shows exact token shares & fresh+output workload from transcripts. Use Pay-as-you-go for consumption-based Cloud billing or token-billed partner models."
   }
 ];
 
 export function isValidBillingPlanId(raw: unknown): raw is BillingPlanId {
-  return (
-    raw === "payg" ||
+  return raw === "payg" || raw === "google_ai" || raw === "enterprise";
+}
+
+export function normalizeBillingPlanId(raw: unknown): BillingPlanId {
+  if (isValidBillingPlanId(raw)) {
+    return raw;
+  }
+  if (
     raw === "free" ||
     raw === "pro" ||
     raw === "ultra_5x" ||
     raw === "ultra_20x"
-  );
+  ) {
+    return "google_ai";
+  }
+  return "payg";
 }
 
-export function getBillingPlanOption(planId?: BillingPlanId): BillingPlanOption {
-  return BILLING_PLANS.find((p) => p.id === planId) ?? BILLING_PLANS[0];
+export function getBillingPlanOption(
+  planId?: BillingPlanId | LegacyBillingPlanId
+): BillingPlanOption {
+  const normalized = normalizeBillingPlanId(planId);
+  return BILLING_PLANS.find((p) => p.id === normalized) ?? BILLING_PLANS[0];
 }
 
-export function isQuotaBillingPlan(planId?: BillingPlanId): boolean {
+export function isQuotaBillingPlan(
+  planId?: BillingPlanId | LegacyBillingPlanId
+): boolean {
   return getBillingPlanOption(planId).kind === "subscription";
 }
 
@@ -105,31 +96,10 @@ export function formatTokenSharePct(
   return `${pct.toFixed(1)}%`;
 }
 
-export function getCostKpiLabel(planId?: BillingPlanId): string {
+export function getCostKpiLabel(
+  planId?: BillingPlanId | LegacyBillingPlanId
+): string {
   return isQuotaBillingPlan(planId) ? "Fresh + Output" : "Est. Cost";
-}
-
-export function formatPlanValueNote(
-  estimatedCostUsd: number | null,
-  planId: BillingPlanId | undefined,
-  preset: TimeRangePreset
-): string | null {
-  const plan = getBillingPlanOption(planId);
-  if (plan.kind === "payg" || estimatedCostUsd === null) {
-    return null;
-  }
-  if (plan.monthlyUsd === null || plan.monthlyUsd === 0) {
-    return preset === "5h" ? "5h quota window (Free)" : "Quota weight (Free plan)";
-  }
-  if (preset === "30d") {
-    const ratio = estimatedCostUsd / plan.monthlyUsd;
-    const ratioStr = ratio < 0.05 ? "<0.1×" : `~${ratio.toFixed(1)}×`;
-    return `${ratioStr} ${plan.shortLabel} ($${plan.monthlyUsd}/mo)`;
-  }
-  if (preset === "5h") {
-    return `5h quota window (${plan.shortLabel})`;
-  }
-  return `API-equiv (${plan.shortLabel} $${plan.monthlyUsd}/mo)`;
 }
 
 export const MODEL_INACTIVE_THRESHOLD_MS = 30 * 24 * 60 * 60 * 1000;

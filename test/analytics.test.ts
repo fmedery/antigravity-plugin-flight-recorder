@@ -30,7 +30,7 @@ import {
   projectDisplayName
 } from "../src/server/analytics.js";
 import type { GenMetadataStep } from "../src/server/antigravityDb.js";
-import { createTrackerAppService } from "../src/server/appService.js";
+import { billingPlanSchema, createTrackerAppService } from "../src/server/appService.js";
 import { TrackerDatabase, type HookEventRow } from "../src/server/db.js";
 import { findProjectRootForPath, inferProjectFromPaths } from "../src/server/scanner.js";
 import { createTrackerMcpServer } from "../src/server/tools.js";
@@ -42,7 +42,6 @@ import {
   DEFAULT_PRICING_RULES,
   DEFAULT_PRICING_SOURCE_INFO,
   describePricingRuleSource,
-  formatPlanValueNote,
   formatTokenSharePct,
   getBillingPlanOption,
   getCostKpiLabel,
@@ -52,7 +51,8 @@ import {
   isQuotaBillingPlan,
   isUnpriceablePlaceholderModel,
   isValidBillingPlanId,
-  MODEL_INACTIVE_THRESHOLD_MS
+  MODEL_INACTIVE_THRESHOLD_MS,
+  normalizeBillingPlanId
 } from "../src/shared/pricing.js";
 import {
   computeLocalPresetSinceMs,
@@ -3877,17 +3877,42 @@ test("TrackerDatabase automatically syncs new official pricing rules for existin
 });
 
 test("billing plan helpers, TrackerDatabase billingPlan persistence, and appService updatePricing", async () => {
+  assert.deepEqual(
+    BILLING_PLANS.map((p) => p.id),
+    ["payg", "google_ai", "enterprise"]
+  );
+  assert.deepEqual(
+    BILLING_PLANS.map((p) => p.pillLabel),
+    ["Pay-as-you-go", "Google AI Plans", "Business / Enterprise"]
+  );
+
   assert.equal(isValidBillingPlanId("payg"), true);
-  assert.equal(isValidBillingPlanId("pro"), true);
-  assert.equal(isValidBillingPlanId("ultra_5x"), true);
-  assert.equal(isValidBillingPlanId("ultra_20x"), true);
-  assert.equal(isValidBillingPlanId("free"), true);
+  assert.equal(isValidBillingPlanId("google_ai"), true);
+  assert.equal(isValidBillingPlanId("enterprise"), true);
+  assert.equal(isValidBillingPlanId("free"), false);
+  assert.equal(isValidBillingPlanId("pro"), false);
+  assert.equal(isValidBillingPlanId("ultra_5x"), false);
+  assert.equal(isValidBillingPlanId("ultra_20x"), false);
   assert.equal(isValidBillingPlanId("bogus"), false);
 
-  assert.equal(getBillingPlanOption("ultra_5x").monthlyUsd, 99.99);
+  assert.equal(normalizeBillingPlanId("payg"), "payg");
+  assert.equal(normalizeBillingPlanId("google_ai"), "google_ai");
+  assert.equal(normalizeBillingPlanId("enterprise"), "enterprise");
+  assert.equal(normalizeBillingPlanId("free"), "google_ai");
+  assert.equal(normalizeBillingPlanId("pro"), "google_ai");
+  assert.equal(normalizeBillingPlanId("ultra_5x"), "google_ai");
+  assert.equal(normalizeBillingPlanId("ultra_20x"), "google_ai");
+  assert.equal(normalizeBillingPlanId("bogus"), "payg");
+  assert.equal(normalizeBillingPlanId(undefined), "payg");
+
   assert.equal(getBillingPlanOption(undefined).id, "payg");
+  assert.equal(getBillingPlanOption("google_ai").shortLabel, "Google AI");
+  assert.equal(getBillingPlanOption("enterprise").shortLabel, "Business / Enterprise");
+  assert.equal(getBillingPlanOption("pro").id, "google_ai");
 
   assert.equal(isQuotaBillingPlan("payg"), false);
+  assert.equal(isQuotaBillingPlan("google_ai"), true);
+  assert.equal(isQuotaBillingPlan("enterprise"), true);
   assert.equal(isQuotaBillingPlan("free"), true);
   assert.equal(isQuotaBillingPlan("pro"), true);
   assert.equal(isQuotaBillingPlan("ultra_5x"), true);
@@ -3901,17 +3926,15 @@ test("billing plan helpers, TrackerDatabase billingPlan persistence, and appServ
   assert.equal(formatTokenSharePct(9_996, 10_000), "100%");
 
   assert.equal(getCostKpiLabel("payg"), "Est. Cost");
-  assert.equal(getCostKpiLabel("pro"), "Fresh + Output");
-  assert.equal(getCostKpiLabel("free"), "Fresh + Output");
+  assert.equal(getCostKpiLabel("google_ai"), "Fresh + Output");
+  assert.equal(getCostKpiLabel("enterprise"), "Fresh + Output");
 
-  assert.equal(formatPlanValueNote(50, "payg", "30d"), null);
-  assert.equal(formatPlanValueNote(null, "pro", "30d"), null);
-  assert.equal(formatPlanValueNote(12, "free", "5h"), "5h quota window (Free)");
-  assert.equal(formatPlanValueNote(12, "free", "30d"), "Quota weight (Free plan)");
-  assert.equal(formatPlanValueNote(185.9, "pro", "30d"), "~9.3× AI Pro ($19.99/mo)");
-  assert.equal(formatPlanValueNote(0.5, "ultra_20x", "30d"), "<0.1× Ultra 20x ($199.99/mo)");
-  assert.equal(formatPlanValueNote(12, "pro", "5h"), "5h quota window (AI Pro)");
-  assert.equal(formatPlanValueNote(12, "ultra_5x", "all"), "API-equiv (Ultra 5x $99.99/mo)");
+  assert.equal(billingPlanSchema.safeParse("payg").data, "payg");
+  assert.equal(billingPlanSchema.safeParse("google_ai").data, "google_ai");
+  assert.equal(billingPlanSchema.safeParse("enterprise").data, "enterprise");
+  assert.equal(billingPlanSchema.safeParse("ultra_5x").data, "google_ai");
+  assert.equal(billingPlanSchema.safeParse("pro").data, "google_ai");
+  assert.equal(billingPlanSchema.safeParse("bogus").success, false);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-billing-plan-"));
   const brainDir = path.join(tmpDir, "brain");
@@ -3919,26 +3942,47 @@ test("billing plan helpers, TrackerDatabase billingPlan persistence, and appServ
   try {
     const db1 = new TrackerDatabase(tmpDir);
     assert.equal(db1.getBillingPlan(), "payg");
-    db1.saveBillingPlan("pro");
-    assert.equal(db1.getBillingPlan(), "pro");
+
+    // Seamless migration of legacy consumer plan IDs saved in SQLite app_meta
+    for (const legacy of ["free", "pro", "ultra_5x", "ultra_20x"]) {
+      db1.setAppMeta("billing_plan_id", legacy);
+      assert.equal(
+        db1.getBillingPlan(),
+        "google_ai",
+        `Expected legacy plan "${legacy}" to migrate to "google_ai"`
+      );
+    }
+
+    db1.saveBillingPlan("enterprise");
+    assert.equal(db1.getBillingPlan(), "enterprise");
     db1.close();
 
     const db2 = new TrackerDatabase(tmpDir);
-    assert.equal(db2.getBillingPlan(), "pro");
+    assert.equal(db2.getBillingPlan(), "enterprise");
     const appService = createTrackerAppService({
       db: db2,
       dataDir: tmpDir,
       brainRoots: [{ surface: "antigravity", dir: brainDir }],
       eventsPath: path.join(tmpDir, "events.jsonl")
     });
-    const res = await appService.updatePricing({
+    const entRes = await appService.updatePricing({
       rules: db2.getPricingRules(),
-      billingPlan: "ultra_5x",
+      billingPlan: "enterprise",
       timeRange: "5h"
     });
-    assert.equal(res.dashboard.billingPlan, "ultra_5x");
-    assert.equal(res.dashboard.timeRange.preset, "5h");
-    assert.equal(db2.getBillingPlan(), "ultra_5x");
+    assert.equal(entRes.dashboard.billingPlan, "enterprise");
+    assert.equal(entRes.dashboard.timeRange.preset, "5h");
+    assert.equal(db2.getBillingPlan(), "enterprise");
+
+    // Stale pre-upgrade client posting legacy ID normalizes to "google_ai"
+    const legacyParsed = billingPlanSchema.parse("ultra_5x");
+    const migratedRes = await appService.updatePricing({
+      rules: db2.getPricingRules(),
+      billingPlan: legacyParsed,
+      timeRange: "5h"
+    });
+    assert.equal(migratedRes.dashboard.billingPlan, "google_ai");
+    assert.equal(db2.getBillingPlan(), "google_ai");
     db2.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { z } from "zod";
+import { normalizeBillingPlanId } from "../shared/pricing.js";
 import type {
   ConversationDetail,
   DashboardData,
@@ -24,7 +25,8 @@ export const timeRangeSchema = z
   .enum(["5h", "today", "7d", "30d", "all"])
   .optional();
 export const billingPlanSchema = z
-  .enum(["payg", "free", "pro", "ultra_5x", "ultra_20x"])
+  .enum(["payg", "google_ai", "enterprise", "free", "pro", "ultra_5x", "ultra_20x"])
+  .transform((val) => normalizeBillingPlanId(val))
   .optional();
 export const sinceMsSchema = z.number().finite().positive().nullable().optional();
 
