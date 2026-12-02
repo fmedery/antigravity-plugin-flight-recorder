@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { ActivityBucket, ActivitySeries } from "../../shared/types";
 import { fmtK } from "../format";
 
@@ -71,6 +71,10 @@ export const TokenActivityRibbon: React.FC<{
 }> = ({ series, rangeLabel, quotaMode = false }) => {
   const [mode, setMode] = useState<ActivityChartMode>("daily");
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    setActiveIdx(null);
+  }, [rangeLabel, series.granularity, series.buckets.length]);
 
   const bars = useMemo(
     () => computeActivityRibbonBars(series, mode),
@@ -171,7 +175,7 @@ export const TokenActivityRibbon: React.FC<{
 
           return (
             <button
-              key={`${bar.bucket.startMs}-${idx}`}
+              key={`${series.granularity}-${idx}`}
               type="button"
               className={cls}
               aria-label={bar.readout}
@@ -198,7 +202,7 @@ export const TokenActivityRibbon: React.FC<{
       <div className="activity-axis-row" style={colStyle} aria-hidden="true">
         {bars.map((bar, idx) => (
           <span
-            key={`axis-${bar.bucket.startMs}-${idx}`}
+            key={`axis-${series.granularity}-${idx}`}
             className="activity-axis-tick"
           >
             {bar.bucket.axisLabel}

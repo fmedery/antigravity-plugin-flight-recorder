@@ -26,6 +26,7 @@ interface Props {
   rules: ModelPricingRule[];
   billingPlan?: BillingPlanId;
   unpricedModels: string[];
+  focusModel?: string | null;
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   saving: boolean;
@@ -127,6 +128,7 @@ export const SettingsModal: React.FC<Props> = ({
   rules,
   billingPlan = "payg",
   unpricedModels,
+  focusModel = null,
   modelSignals,
   latestGlobalActivityMs = 0,
   saving,
@@ -134,9 +136,45 @@ export const SettingsModal: React.FC<Props> = ({
   onSave,
   onOpenExternalUrl
 }) => {
-  const [draft, setDraft] = useState<ModelPricingRule[]>(() =>
-    rules.map((r) => ({ ...r }))
-  );
+  const initialFocusSetup = useMemo(() => {
+    const baseDraft = rules.map((r) => ({ ...r }));
+    const trimmed = focusModel?.trim();
+    if (!trimmed) {
+      return {
+        draft: baseDraft,
+        pinnedIds: new Set<string>(),
+        pendingFocus: null as { ruleId: string; field: "input" | "pattern" } | null
+      };
+    }
+    const newId = `custom-focus-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const normalized = trimmed.toLowerCase();
+    const existingMatch = matchPricingRule(trimmed, baseDraft);
+    const disabledMatch = existingMatch
+      ? null
+      : baseDraft.find(
+          (r) => !r.enabled && r.pattern.trim().toLowerCase() === normalized
+        );
+    const catalogMatch =
+      existingMatch || disabledMatch
+        ? null
+        : matchPricingRule(trimmed, DEFAULT_PRICING_RULES);
+    const restoredCatalog =
+      catalogMatch && !baseDraft.some((r) => r.id === catalogMatch.id)
+        ? catalogMatch
+        : null;
+    const targetRule = existingMatch ?? disabledMatch ?? restoredCatalog;
+    const targetId = targetRule?.id ?? newId;
+    const nextDraft = addPricingRuleForModel(baseDraft, trimmed, () => newId);
+    return {
+      draft: nextDraft,
+      pinnedIds: new Set<string>([targetId]),
+      pendingFocus: { ruleId: targetId, field: "input" as const }
+    };
+    // Intentionally computed once on modal mount for the initial rules/focusModel snapshot.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [draft, setDraft] = useState<ModelPricingRule[]>(() => initialFocusSetup.draft);
   const [selectedPlan, setSelectedPlan] = useState<BillingPlanId>(billingPlan);
   const [showRatesOnQuota, setShowRatesOnQuota] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -150,12 +188,12 @@ export const SettingsModal: React.FC<Props> = ({
     return !hasActiveRule;
   });
   const [sessionPinnedIds, setSessionPinnedIds] = useState<Set<string>>(
-    () => new Set()
+    () => initialFocusSetup.pinnedIds
   );
   const [pendingFocus, setPendingFocus] = useState<{
     ruleId: string;
     field: "input" | "pattern";
-  } | null>(null);
+  } | null>(() => initialFocusSetup.pendingFocus);
 
   const inputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
   const patternRefs = useRef<Map<string, HTMLInputElement>>(new Map());

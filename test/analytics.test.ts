@@ -5544,6 +5544,87 @@ test("buildDashboardData populates activitySeries from SQLite planner_steps", ()
       0
     );
     assert.equal(totalFromBuckets, 42_000 + 105_000);
+
+    // Also persist a .db-only conversation (planner_steps have createdAtMs === 0)
+    // and verify buildDashboardData includes its tokens in activitySeries instead of dropping them.
+    const tDbOnly = new Date(2026, 10, 29, 14, 0, 0, 0).getTime();
+    const dbOnlyPersisted = analyzeDbOnlyConversation({
+      conversationId: "conv-act-db-only",
+      surface: "antigravity",
+      projectPath: "/proj/activity-app",
+      projectSource: "summary_db",
+      title: "DB-only live session",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      runStatus: "idle",
+      startedAtMs: tDbOnly,
+      endedAtMs: tDbOnly + 20_000,
+      dbPath: "/tmp/conv-act-db-only.db",
+      dbMtimeMs: tDbOnly + 20_000,
+      dbWalSize: 0,
+      genMetadata: [
+        {
+          idx: 0,
+          modelSlug: "gemini-4-neon",
+          modelLabel: "Gemini 4 Neon (High)",
+          resolvedModel: "gemini-4-neon-high",
+          nonCachedTokens: 15_000,
+          cachedTokens: 60_000,
+          outputTokens: 5_000,
+          thinkingTokens: 3_000,
+          responseTokens: 2_000,
+          liveContextTokens: 75_000,
+          contextLimitTokens: 512_000,
+          modelDurationMs: 10_000
+        }
+      ]
+    });
+    db.upsertConversation(dbOnlyPersisted);
+
+    const dashWithDbOnly = buildDashboardData(db, { preset: "30d", untilMs });
+    assert.ok(dashWithDbOnly.activitySeries);
+    assert.equal(dashWithDbOnly.activitySeries.activeDays, 3);
+    const nov29Bucket = dashWithDbOnly.activitySeries.buckets.find(
+      (b) => b.label === "Nov 29"
+    );
+    assert.ok(nov29Bucket);
+    assert.equal(nov29Bucket.chatCount, 1);
+    assert.equal(nov29Bucket.totalTokens, 80_000);
+    assert.equal(nov29Bucket.freshOutputTokens, 20_000);
+
+    // Fall-back DST 25-hour day: step at +24.5h after local midnight still lands in "today"
+    const dstSinceMs = new Date(2026, 10, 1, 0, 0, 0, 0).getTime();
+    const dstUntilMs = dstSinceMs + 24.5 * 60 * 60 * 1000;
+    const dstSeries = buildActivitySeries(
+      [
+        {
+          conversationId: "dst-chat",
+          createdAtMs: dstSinceMs + 24.25 * 60 * 60 * 1000,
+          inputTokens: 1_000,
+          cacheReadTokens: 2_000,
+          outputTokens: 500
+        }
+      ],
+      [
+        {
+          conversationId: "dst-chat",
+          title: "DST late night",
+          startedAtMs: dstSinceMs + 24.25 * 60 * 60 * 1000,
+          endedAtMs: dstSinceMs + 24.3 * 60 * 60 * 1000,
+          activeMs: 60_000,
+          hasTokenTelemetry: true,
+          inputTokens: 1_000,
+          cacheReadTokens: 2_000,
+          outputTokens: 500
+        }
+      ],
+      { preset: "today", sinceMs: dstSinceMs, untilMs: dstUntilMs }
+    );
+    assert.equal(
+      dstSeries.buckets.reduce((s, b) => s + b.totalTokens, 0),
+      3_500
+    );
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

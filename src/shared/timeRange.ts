@@ -280,8 +280,18 @@ function buildBucketShells(
 
   if (bounds.preset === "today") {
     const dayStart = bounds.sinceMs ?? localMidnightMs(untilMs);
+    const startDate = new Date(dayStart);
+    const nextMidnightMs = new Date(
+      startDate.getFullYear(),
+      startDate.getMonth(),
+      startDate.getDate() + 1
+    ).getTime();
+    const maxHours = Math.max(
+      24,
+      Math.min(25, Math.ceil(Math.max(0, nextMidnightMs - dayStart) / HOUR_MS))
+    );
     const currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS);
-    const count = Math.min(24, Math.max(6, currentHour + 1));
+    const count = Math.min(maxHours, Math.max(6, currentHour + 1));
     const buckets: ActivityBucket[] = [];
     for (let i = 0; i < count; i++) {
       const startMs = dayStart + i * HOUR_MS;
@@ -444,7 +454,8 @@ export function buildActivitySeries(
   const convIdsWithWindowStep = new Set<string>();
 
   for (const s of steps) {
-    if (s.conversationId) {
+    const hasValidTs = Number.isFinite(s.createdAtMs) && s.createdAtMs > 0;
+    if (s.conversationId && hasValidTs) {
       convIdsWithAnyStep.add(s.conversationId);
     }
     const idx = findBucketIndex(buckets, s.createdAtMs);

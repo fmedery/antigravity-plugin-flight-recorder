@@ -60,6 +60,17 @@ export const AppRoot: React.FC = () => {
   const [initialChatStep, setInitialChatStep] = useState<number | null>(null);
   const [chatDetail, setChatDetail] = useState<ConversationDetail | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsFocusModel, setSettingsFocusModel] = useState<string | null>(
+    null
+  );
+  const openSettings = useCallback((focusModel?: string) => {
+    setSettingsFocusModel(focusModel?.trim() || null);
+    setShowSettings(true);
+  }, []);
+  const closeSettings = useCallback(() => {
+    setShowSettings(false);
+    setSettingsFocusModel(null);
+  }, []);
   const [timeRange, setTimeRange] = useState<TimeRangePreset>("all");
   const timeRangeRef = useRef<TimeRangePreset>("all");
   const [updatingRange, setUpdatingRange] = useState(false);
@@ -655,7 +666,7 @@ export const AppRoot: React.FC = () => {
                 ? `${activePlanOption.label} — click to change billing plan or inspect model USD rates`
                 : "Billing plan & model USD pricing settings"
             }
-            onClick={() => setShowSettings(true)}
+            onClick={() => openSettings()}
             disabled={!dashboard}
           >
             {isQuotaPlan ? `Plan: ${activePlanOption.shortLabel}` : "Pricing"}
@@ -799,7 +810,7 @@ export const AppRoot: React.FC = () => {
                   ? (id) => void handleOpenConversation(id)
                   : undefined
               }
-              onOpenSettings={() => setShowSettings(true)}
+              onOpenSettings={openSettings}
               onTroubleshootPrompt={handleTroubleshootPrompt}
             />
           )}
@@ -823,7 +834,7 @@ export const AppRoot: React.FC = () => {
                   : undefined
               }
               onOpenFile={handleOpenFileInAuxPane}
-              onOpenSettings={() => setShowSettings(true)}
+              onOpenSettings={() => openSettings()}
               onTroubleshootPrompt={handleTroubleshootPrompt}
             />
           )}
@@ -851,7 +862,7 @@ export const AppRoot: React.FC = () => {
                   ? (id) => void handleOpenConversation(id)
                   : undefined
               }
-              onOpenSettings={() => setShowSettings(true)}
+              onOpenSettings={() => openSettings()}
               onTroubleshootPrompt={handleTroubleshootPrompt}
             />
           )}
@@ -863,10 +874,11 @@ export const AppRoot: React.FC = () => {
           rules={dashboard.pricingRules}
           billingPlan={dashboard.billingPlan ?? "payg"}
           unpricedModels={dashboard.unpricedModels}
+          focusModel={settingsFocusModel}
           modelSignals={dashboard.modelSignals}
           latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
           saving={savingPricing}
-          onClose={() => setShowSettings(false)}
+          onClose={closeSettings}
           onSave={handleSavePricing}
           onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
         />

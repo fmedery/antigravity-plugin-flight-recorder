@@ -2361,6 +2361,7 @@ tr.pricing-row-retired td {
 .activity-ribbon {
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
 }
 
 .activity-ribbon-header {
@@ -2766,7 +2767,7 @@ tr.pricing-row-retired td {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  width: 100%;
+  width: calc(100% + 12px);
   padding: 6px;
   margin: 0 -6px;
   border: 0;

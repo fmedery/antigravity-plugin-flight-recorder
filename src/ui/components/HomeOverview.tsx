@@ -34,6 +34,42 @@ import { TokenActivityRibbon } from "./TokenActivityRibbon";
 
 export type OverviewListMode = "projects" | "chats" | "outside";
 
+export function resolveOverviewListMode(args: {
+  manualSelection: { range: TimeRangePreset; mode: OverviewListMode } | null;
+  timeRange: TimeRangePreset;
+  initialListMode?: OverviewListMode;
+  realProjectCount: number;
+  recentChatCount: number;
+  outsideBucketCount: number;
+}): OverviewListMode {
+  const {
+    manualSelection,
+    timeRange,
+    initialListMode,
+    realProjectCount,
+    recentChatCount,
+    outsideBucketCount
+  } = args;
+
+  if (manualSelection && manualSelection.range === timeRange) {
+    if (manualSelection.mode === "outside" && outsideBucketCount === 0) {
+      return realProjectCount > 0 || recentChatCount === 0 ? "projects" : "chats";
+    }
+    return manualSelection.mode;
+  }
+
+  if (initialListMode === "outside" && outsideBucketCount > 0) {
+    return "outside";
+  }
+  if (initialListMode === "chats" || initialListMode === "projects") {
+    return initialListMode;
+  }
+  if (realProjectCount > 0) return "projects";
+  if (recentChatCount > 0) return "chats";
+  if (outsideBucketCount > 0) return "outside";
+  return "projects";
+}
+
 export interface HomeOverviewProps {
   dashboard: DashboardData;
   billingPlan: BillingPlanId;
@@ -128,22 +164,21 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     [outsideBuckets]
   );
 
-  const defaultListMode: OverviewListMode = useMemo(() => {
-    if (initialListMode === "outside" && outsideBuckets.length > 0) {
-      return "outside";
-    }
-    if (initialListMode === "chats" || initialListMode === "projects") {
-      return initialListMode;
-    }
-    if (realProjects.length > 0) return "projects";
-    if (dashboard.recentChats.length > 0) return "chats";
-    if (outsideBuckets.length > 0) return "outside";
-    return "projects";
-  }, [initialListMode, realProjects.length, dashboard.recentChats.length, outsideBuckets.length]);
-
-  const [listMode, setListMode] = useState<OverviewListMode>(defaultListMode);
-  const effectiveListMode: OverviewListMode =
-    listMode === "outside" && outsideBuckets.length === 0 ? "projects" : listMode;
+  const [manualSelection, setManualSelection] = useState<{
+    range: TimeRangePreset;
+    mode: OverviewListMode;
+  } | null>(null);
+  const effectiveListMode = resolveOverviewListMode({
+    manualSelection,
+    timeRange,
+    initialListMode,
+    realProjectCount: realProjects.length,
+    recentChatCount: dashboard.recentChats.length,
+    outsideBucketCount: outsideBuckets.length
+  });
+  const selectListMode = (next: OverviewListMode) => {
+    setManualSelection({ range: timeRange, mode: next });
+  };
 
   const modelBreakdown = totals.modelBreakdown ?? [];
   const hasModelTokens = useMemo(
@@ -211,7 +246,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                       <KpiStatusPill
                         kind="contextHealth"
                         ratio={ctxHealth.under80PctRatio}
-                        pillLabel={`${Math.round(ctxHealth.under80PctRatio * 100)}% <80%`}
+                        pillLabel={`${fmtPct(ctxHealth.under80PctRatio)} <80%`}
                         title="Context Ceiling Health"
                         detail={`${ctxHealth.under80PctCount} of ${ctxHealth.measuredChatCount} measured chats stayed under 80% of their model's context ceiling (avg peak ${fmtK(ctxHealth.avgPeakContextTokens)}, max ${fmtK(ctxHealth.maxPeakContextTokens)}).`}
                       />
@@ -277,7 +312,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 <span className="insight-label">
                   {quotaMode
                     ? "Fresh + Output"
-                    : totals.tokens.cacheSavingsUsd !== null &&
+                    : totals.chatCount + totals.subagentCount > 0 &&
+                        totals.tokens.hasTokenTelemetry &&
+                        totals.tokens.cacheSavingsUsd !== null &&
                         totals.tokens.cacheSavingsUsd > 0
                       ? "Cache savings"
                       : "Uncached + Output"}
@@ -361,21 +398,25 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     })
                     .join(", ")}
                 >
-                  {modelBreakdown.map((m: ModelUsageMetric) => {
-                    const share = hasModelTokens ? m.tokenShare : m.stepShare;
-                    const widthPct = Math.max(0.5, share * 100);
-                    return (
-                      <span
-                        key={m.model}
-                        className="overview-model-seg"
-                        style={{
-                          width: `${widthPct}%`,
-                          background: modelColorMap.get(m.model) ?? "var(--chart-model)"
-                        }}
-                        title={`${m.model} · ${formatTokenSharePct(share, 1)}${m.totalTokens > 0 ? ` (${fmtK(m.totalTokens)})` : ""}`}
-                      />
-                    );
-                  })}
+                  {modelBreakdown
+                    .filter((m: ModelUsageMetric) =>
+                      (hasModelTokens ? m.tokenShare : m.stepShare) > 0
+                    )
+                    .map((m: ModelUsageMetric) => {
+                      const share = hasModelTokens ? m.tokenShare : m.stepShare;
+                      const widthPct = Math.max(0.5, share * 100);
+                      return (
+                        <span
+                          key={m.model}
+                          className="overview-model-seg"
+                          style={{
+                            width: `${widthPct}%`,
+                            background: modelColorMap.get(m.model) ?? "var(--chart-model)"
+                          }}
+                          title={`${m.model} · ${formatTokenSharePct(share, 1)}${m.totalTokens > 0 ? ` (${fmtK(m.totalTokens)})` : ""}`}
+                        />
+                      );
+                    })}
                 </div>
 
                 <div className="overview-model-list">
@@ -543,7 +584,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               type="button"
               className={`home-glance-pill${effectiveListMode === "projects" ? " active" : ""}`}
               aria-pressed={effectiveListMode === "projects"}
-              onClick={() => setListMode("projects")}
+              onClick={() => selectListMode("projects")}
             >
               Projects ({realProjects.length})
             </button>
@@ -551,7 +592,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
               type="button"
               className={`home-glance-pill${effectiveListMode === "chats" ? " active" : ""}`}
               aria-pressed={effectiveListMode === "chats"}
-              onClick={() => setListMode("chats")}
+              onClick={() => selectListMode("chats")}
             >
               Recent chats ({dashboard.recentChats.length})
             </button>
@@ -560,7 +601,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 type="button"
                 className={`home-glance-pill${effectiveListMode === "outside" ? " active" : ""}`}
                 aria-pressed={effectiveListMode === "outside"}
-                onClick={() => setListMode("outside")}
+                onClick={() => selectListMode("outside")}
               >
                 Outside ({outsideChatCount})
               </button>

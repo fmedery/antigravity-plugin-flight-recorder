@@ -737,4 +737,152 @@ test("styles.css defines glance-first home strip, ribbon, overview split, health
   assert.match(css, /\.health-ring-neutral\s*\{/);
   assert.match(css, /@container\s+app\s*\(max-width:\s*640px\)/);
   assert.match(css, /@media\s*\(max-width:\s*640px\)/);
+  assert.match(css, /\.overview-plugin-row\s*\{[^}]*width:\s*calc\(100%\s*\+\s*12px\)/s);
+});
+
+test("review fixes: SettingsModal focusModel pre-adds rule, resolveOverviewListMode avoids stale empty selection, and zero-token models are omitted from bar", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { HomeOverview, resolveOverviewListMode } from "./src/ui/components/HomeOverview.tsx";',
+      'export { SettingsModal } from "./src/ui/components/SettingsModal.tsx";'
+    ],
+    "fr-review-fixes-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const HomeOverview = mod.HomeOverview as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const resolveOverviewListMode = mod.resolveOverviewListMode as (args: {
+      manualSelection: { range: string; mode: "projects" | "chats" | "outside" } | null;
+      timeRange: string;
+      initialListMode?: "projects" | "chats" | "outside";
+      realProjectCount: number;
+      recentChatCount: number;
+      outsideBucketCount: number;
+    }) => "projects" | "chats" | "outside";
+    const SettingsModal = mod.SettingsModal as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const noop = () => {};
+
+    // 1. SettingsModal with focusModel pre-adds custom-lab-model immediately on render
+    const modalHtml = renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        rules: [],
+        billingPlan: "payg",
+        unpricedModels: ["custom-lab-model"],
+        focusModel: "custom-lab-model",
+        saving: false,
+        onClose: noop,
+        onSave: async () => {}
+      })
+    );
+    assert.match(modalHtml, /value="custom-lab-model"/);
+
+    // 2. resolveOverviewListMode resets when timeRange changes and prefers populated lists
+    assert.equal(
+      resolveOverviewListMode({
+        manualSelection: { range: "30d", mode: "projects" },
+        timeRange: "5h",
+        realProjectCount: 0,
+        recentChatCount: 3,
+        outsideBucketCount: 1
+      }),
+      "chats"
+    );
+    assert.equal(
+      resolveOverviewListMode({
+        manualSelection: { range: "5h", mode: "projects" },
+        timeRange: "5h",
+        realProjectCount: 0,
+        recentChatCount: 3,
+        outsideBucketCount: 1
+      }),
+      "projects"
+    );
+    assert.equal(
+      resolveOverviewListMode({
+        manualSelection: { range: "5h", mode: "outside" },
+        timeRange: "5h",
+        realProjectCount: 2,
+        recentChatCount: 3,
+        outsideBucketCount: 0
+      }),
+      "projects"
+    );
+
+    // 3. HomeOverview omits 0-token models from .overview-model-seg when token-bearing models exist
+    //    and hides "Cache savings" label when 0 sessions exist in range.
+    const baseDash = makeHomeFixtureDashboard({ billingPlan: "payg" });
+    const zeroTokenModelDash = {
+      ...baseDash,
+      totals: {
+        ...baseDash.totals,
+        modelBreakdown: [
+          ...baseDash.totals.modelBreakdown,
+          {
+            model: "zero-token-model",
+            steps: 1,
+            stepShare: 0.05,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            tokenShare: 0,
+            cacheHitRatio: 0,
+            modelDurationMs: 100,
+            timeShare: 0.01,
+            estimatedCostUsd: null,
+            chatCount: 1
+          }
+        ]
+      }
+    };
+    const segHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: zeroTokenModelDash,
+        billingPlan: "payg",
+        timeRange: "30d",
+        rangeLabel: "Last 30 days",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenTab: noop,
+        onOpenSettings: noop
+      })
+    );
+    const segMatches = segHtml.match(/class="overview-model-seg"/g) ?? [];
+    assert.equal(segMatches.length, 2);
+
+    const emptyPaygHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: {
+          ...baseDash,
+          projects: [],
+          recentChats: [],
+          totals: {
+            ...baseDash.totals,
+            chatCount: 0,
+            subagentCount: 0,
+            tokens: {
+              ...baseDash.totals.tokens,
+              hasTokenTelemetry: false,
+              cacheSavingsUsd: 5.2
+            }
+          }
+        },
+        billingPlan: "payg",
+        timeRange: "5h",
+        rangeLabel: "Last 5 hours",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenTab: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.doesNotMatch(emptyPaygHtml, />Cache savings</);
+  } finally {
+    cleanup();
+  }
 });

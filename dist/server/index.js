@@ -12582,7 +12582,14 @@ function buildBucketShells(steps, conversations, bounds) {
     return { granularity: "30m", peakBucketLabel: "Peak 30m", buckets: buckets2 };
   }
   if (bounds.preset === "today") {
-    let dayStart = bounds.sinceMs ?? localMidnightMs(untilMs), currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS), count2 = Math.min(24, Math.max(6, currentHour + 1)), buckets2 = [];
+    let dayStart = bounds.sinceMs ?? localMidnightMs(untilMs), startDate2 = new Date(dayStart), nextMidnightMs = new Date(
+      startDate2.getFullYear(),
+      startDate2.getMonth(),
+      startDate2.getDate() + 1
+    ).getTime(), maxHours = Math.max(
+      24,
+      Math.min(25, Math.ceil(Math.max(0, nextMidnightMs - dayStart) / HOUR_MS))
+    ), currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS), count2 = Math.min(maxHours, Math.max(6, currentHour + 1)), buckets2 = [];
     for (let i = 0; i < count2; i++) {
       let startMs = dayStart + i * HOUR_MS, endMs = dayStart + (i + 1) * HOUR_MS, label = `${formatClockHm(startMs)}\u2013${formatClockHm(endMs)}`;
       buckets2.push(makeEmptyBucket(startMs, endMs, label, ""));
@@ -12667,7 +12674,8 @@ function buildActivitySeries(steps, conversations, bounds) {
     bounds
   ), bucketChatSets = buckets.map(() => /* @__PURE__ */ new Set()), activeDayKeys = /* @__PURE__ */ new Set(), convIdsWithAnyStep = /* @__PURE__ */ new Set(), convIdsWithWindowStep = /* @__PURE__ */ new Set();
   for (let s of steps) {
-    s.conversationId && convIdsWithAnyStep.add(s.conversationId);
+    let hasValidTs = Number.isFinite(s.createdAtMs) && s.createdAtMs > 0;
+    s.conversationId && hasValidTs && convIdsWithAnyStep.add(s.conversationId);
     let idx = findBucketIndex(buckets, s.createdAtMs);
     if (idx < 0) continue;
     let bucket = buckets[idx], input = Math.max(0, Number(s.inputTokens) || 0), cacheRead = Math.max(0, Number(s.cacheReadTokens) || 0), output = Math.max(0, Number(s.outputTokens) || 0);
