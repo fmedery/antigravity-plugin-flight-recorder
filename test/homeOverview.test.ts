@@ -720,3 +720,21 @@ test("HomeOverview SSR respects enterprise, google_ai, and payg billing parity, 
     cleanup();
   }
 });
+
+test("styles.css defines glance-first home strip, ribbon, overview split, health rings, and container-responsive side-pane rules", () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const css = fs.readFileSync(path.join(repoRoot, "src/ui/styles.css"), "utf8");
+
+  assert.match(css, /\.app-shell\s*\{[^}]*container-type:\s*inline-size/s);
+  assert.match(css, /\.app-shell\s*\{[^}]*container-name:\s*app/s);
+  assert.match(css, /\.home-stat-strip\s*\{/);
+  assert.match(css, /\.activity-ribbon\s*\{/);
+  assert.match(css, /\.home-overview-split\s*\{/);
+  assert.match(css, /\.home-glance-card\s*\{/);
+  assert.match(css, /\.health-ring-success\s*\{/);
+  assert.match(css, /\.health-ring-warning\s*\{/);
+  assert.match(css, /\.health-ring-danger\s*\{/);
+  assert.match(css, /\.health-ring-neutral\s*\{/);
+  assert.match(css, /@container\s+app\s*\(max-width:\s*640px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*640px\)/);
+});

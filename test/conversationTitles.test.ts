@@ -1172,10 +1172,49 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
       projectName: "musiclab"
     };
 
-    // Pass Unassigned BEFORE Conversations to verify fixed ordering (Conversations first)
-    // and verify separation into "All Tracked Projects" vs "Outside of Projects".
+    // Default Overview tab separates real projects from the Outside pill
+    const overviewHtml = renderToStaticMarkup(
+      React.createElement(ui.AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_100_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 6,
+            subagentCount: 2,
+            swarmCount: 0,
+            tokens: baseTokens,
+            time: baseTime,
+            modelBreakdown: [],
+            contextHealth: baseCtx
+          },
+          projects: [
+            unassignedProjectSummary,
+            realProjectSummary,
+            convProjectSummary
+          ],
+          recentChats: [standaloneChat],
+          pluginSkillMetrics: [],
+          pricingRules: [],
+          billingPlan: "payg",
+          unpricedModels: [],
+          modelSignals: {},
+          latestGlobalActivityMs: 1_795_000_100_000
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(overviewHtml, /aria-selected="true"[^>]*>Overview</);
+    assert.match(overviewHtml, />Projects \(1\)</);
+    assert.match(overviewHtml, />Outside \(4\)</);
+    assert.match(overviewHtml, /musiclab/);
+
+    // Pass Unassigned BEFORE Conversations on the Projects tab to verify fixed ordering
+    // (Conversations first) and separation into "All Tracked Projects" vs "Outside of Projects".
     const allHtml = renderToStaticMarkup(
       React.createElement(ui.AllProjectsView, {
+        initialTab: "projects",
         dashboard: {
           generatedAtMs: 1_795_000_100_000,
           totals: {
@@ -1225,9 +1264,40 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
     assert.ok(convIdx > outsideIdx, "Conversations must be in Outside of Projects panel");
     assert.ok(unassignedIdx > convIdx, "Conversations must appear before Unassigned");
 
-    // When only real workspace projects exist, "Outside of Projects" panel is hidden
+    // When only real workspace projects exist, "Outside of Projects" panel and Overview "Outside" pill are hidden
+    const reposOnlyOverviewHtml = renderToStaticMarkup(
+      React.createElement(ui.AllProjectsView, {
+        dashboard: {
+          generatedAtMs: 1_795_000_100_000,
+          totals: {
+            projectCount: 1,
+            chatCount: 2,
+            subagentCount: 0,
+            swarmCount: 0,
+            tokens: baseTokens,
+            time: baseTime,
+            modelBreakdown: [],
+            contextHealth: baseCtx
+          },
+          projects: [realProjectSummary],
+          recentChats: [],
+          pluginSkillMetrics: [],
+          pricingRules: [],
+          billingPlan: "payg",
+          unpricedModels: [],
+          modelSignals: {},
+          latestGlobalActivityMs: 1_795_000_100_000
+        },
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.equal(reposOnlyOverviewHtml.includes("Outside ("), false);
+
     const reposOnlyHtml = renderToStaticMarkup(
       React.createElement(ui.AllProjectsView, {
+        initialTab: "projects",
         dashboard: {
           generatedAtMs: 1_795_000_100_000,
           totals: {
@@ -1260,6 +1330,7 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
     // both a clean workspace empty state and the Outside of Projects panel render.
     const standaloneOnlyHtml = renderToStaticMarkup(
       React.createElement(ui.AllProjectsView, {
+        initialTab: "projects",
         dashboard: {
           generatedAtMs: 1_795_000_100_000,
           totals: {

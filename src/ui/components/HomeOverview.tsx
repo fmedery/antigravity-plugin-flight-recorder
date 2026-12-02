@@ -275,14 +275,17 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
               <div className="insight-row">
                 <span className="insight-label">
-                  {!quotaMode &&
-                  totals.tokens.cacheSavingsUsd !== null &&
-                  totals.tokens.cacheSavingsUsd > 0
-                    ? "Cache savings"
-                    : "Fresh + Output"}
+                  {quotaMode
+                    ? "Fresh + Output"
+                    : totals.tokens.cacheSavingsUsd !== null &&
+                        totals.tokens.cacheSavingsUsd > 0
+                      ? "Cache savings"
+                      : "Uncached + Output"}
                 </span>
                 <span className="insight-value tabular">
-                  {!totals.tokens.hasTokenTelemetry ? (
+                  {totals.chatCount + totals.subagentCount === 0 ? (
+                    <span className="insight-muted">No sessions in range</span>
+                  ) : !totals.tokens.hasTokenTelemetry ? (
                     <span className="insight-muted">No token telemetry</span>
                   ) : !quotaMode &&
                     totals.tokens.cacheSavingsUsd !== null &&
@@ -293,6 +296,11 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                         {" "}
                         · {fmtK(freshOutput)} fresh+out
                       </span>
+                    </>
+                  ) : totals.tokens.inputTokens + totals.tokens.cacheReadTokens === 0 ? (
+                    <>
+                      <strong>{fmtK(freshOutput)}</strong>
+                      <span className="insight-muted"> · No input tokens</span>
                     </>
                   ) : (
                     <>

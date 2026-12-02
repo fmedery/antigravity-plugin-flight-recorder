@@ -3672,14 +3672,31 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
           onOpenSettings: noop
         })
       );
+      assert.match(quotaHomeHtml, /class="home-stat-strip"/);
+      assert.match(quotaHomeHtml, /aria-selected="true"[^>]*>Overview</);
       assert.match(quotaHomeHtml, /Fresh \+ Output/);
       assert.match(quotaHomeHtml, /1\.50M/);
       assert.match(quotaHomeHtml, /1\.00M in · 500\.0k out/);
-      assert.match(quotaHomeHtml, /Window Share/);
       assert.match(quotaHomeHtml, /100%/);
       assert.doesNotMatch(quotaHomeHtml, /Est\. Cost/);
       assert.doesNotMatch(quotaHomeHtml, /\$185\.90/);
       assert.doesNotMatch(quotaHomeHtml, /API-Equiv Value/);
+
+      const quotaProjectsHtml = renderToStaticMarkup(
+        React.createElement(AllProjectsView, {
+          dashboard: { ...baseDash, billingPlan: planId },
+          billingPlan: planId,
+          timeRange: "30d",
+          initialTab: "projects",
+          onSelectProject: noop,
+          onSelectChat: noop,
+          onOpenSettings: noop
+        })
+      );
+      assert.match(quotaProjectsHtml, /Window Share/);
+      assert.match(quotaProjectsHtml, /100%/);
+      assert.doesNotMatch(quotaProjectsHtml, /Est\. Cost/);
+      assert.doesNotMatch(quotaProjectsHtml, /\$185\.90/);
     }
 
     const paygHomeHtml = renderToStaticMarkup(
@@ -3692,10 +3709,26 @@ test("SettingsModal uses a fixed-height scrollable table, hides retired rules wh
         onOpenSettings: noop
       })
     );
+    assert.match(paygHomeHtml, /class="home-stat-strip"/);
     assert.match(paygHomeHtml, /Est\. Cost/);
     assert.match(paygHomeHtml, /\$185\.90/);
     assert.doesNotMatch(paygHomeHtml, /Fresh \+ Output/);
     assert.doesNotMatch(paygHomeHtml, /Window Share/);
+
+    const paygProjectsHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: { ...baseDash, billingPlan: "payg" },
+        billingPlan: "payg",
+        timeRange: "30d",
+        initialTab: "projects",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(paygProjectsHtml, /Est\. Cost/);
+    assert.match(paygProjectsHtml, /\$185\.90/);
+    assert.doesNotMatch(paygProjectsHtml, /Window Share/);
 
     // 4. ModelBreakdownPanel, PluginSkillLeaderboard, and SkillToolMatrix suppress USD & Unpriced on quota/license plans
     const enterpriseModelHtml = renderToStaticMarkup(

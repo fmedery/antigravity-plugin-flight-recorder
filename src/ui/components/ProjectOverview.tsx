@@ -39,6 +39,7 @@ import {
   type GroupedProjectChat
 } from "../format";
 import { CostCell } from "./CostCell";
+import { HomeOverview } from "./HomeOverview";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiStatusPill } from "./KpiStatusPill";
 import {
@@ -128,12 +129,14 @@ interface ContextHealthCardProps {
   contextHealth?: ContextHealthSummary;
   hasAnyChats: boolean;
   periodComparison?: PeriodComparison | null;
+  variant?: "card" | "strip";
 }
 
 const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
   contextHealth,
   hasAnyChats,
-  periodComparison
+  periodComparison,
+  variant = "card"
 }) => {
   const ch = contextHealth ?? EMPTY_CONTEXT_HEALTH;
   const cmp = periodComparison?.hasPriorActivity ? periodComparison : null;
@@ -175,43 +178,58 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
       ? `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (max ${fmtK(ch.maxPeakContextTokens)}).`
       : `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (${subDetail}).`;
 
+  const valueContent =
+    ch.measuredChatCount > 0 ? (
+      <>
+        <span>{fmtK(ch.avgPeakContextTokens)}</span>
+        <span className="kpi-unit">avg peak</span>
+        <DeltaPill text={deltaText} tone={deltaTone} tooltip={deltaTooltip} />
+      </>
+    ) : (
+      <span>{hasAnyChats ? "N/A (legacy)" : "—"}</span>
+    );
+
+  const subContent =
+    ch.measuredChatCount > 0 ? (
+      <>
+        <KpiStatusPill
+          kind="contextHealth"
+          ratio={ch.under80PctRatio}
+          pillLabel={`${fmtPct(ch.under80PctRatio)} <80%`}
+          title="Context Health"
+          detail={healthDetail}
+        />
+        <span>{subDetail}</span>
+      </>
+    ) : (
+      <span>
+        {hasAnyChats
+          ? "Legacy transcripts without context size"
+          : "No sessions in range"}
+      </span>
+    );
+
+  if (variant === "strip") {
+    return (
+      <div className="home-stat-cell">
+        <div className="home-stat-value tabular">{valueContent}</div>
+        <div className="home-stat-label">
+          <span>Context Health</span>
+          <KpiHelpTip helpKey="contextHealth" />
+        </div>
+        <div className="home-stat-sub">{subContent}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="kpi-card">
       <div className="kpi-label">
         <span>Context Health</span>
         <KpiHelpTip helpKey="contextHealth" />
       </div>
-      <div className="kpi-value">
-        {ch.measuredChatCount > 0 ? (
-          <>
-            <span>{fmtK(ch.avgPeakContextTokens)}</span>
-            <span className="kpi-unit">avg peak</span>
-            <DeltaPill text={deltaText} tone={deltaTone} tooltip={deltaTooltip} />
-          </>
-        ) : (
-          <span>{hasAnyChats ? "N/A (legacy)" : "—"}</span>
-        )}
-      </div>
-      <div className="kpi-sub">
-        {ch.measuredChatCount > 0 ? (
-          <>
-            <KpiStatusPill
-              kind="contextHealth"
-              ratio={ch.under80PctRatio}
-              pillLabel={`${fmtPct(ch.under80PctRatio)} <80%`}
-              title="Context Health"
-              detail={healthDetail}
-            />
-            <span>{subDetail}</span>
-          </>
-        ) : (
-          <span>
-            {hasAnyChats
-              ? "Legacy transcripts without context size"
-              : "No sessions in range"}
-          </span>
-        )}
-      </div>
+      <div className="kpi-value">{valueContent}</div>
+      <div className="kpi-sub">{subContent}</div>
     </div>
   );
 };
@@ -311,11 +329,11 @@ interface AllProjectsProps {
   onSelectProject: (projectPath: string) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
   onOpenConversation?: (conversationId: string) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (focusModel?: string) => void;
   onTroubleshootPrompt?: (prompt: string) => void;
 }
 
-type HomeTab = "projects" | "plugins" | "chats";
+type HomeTab = "overview" | "projects" | "plugins" | "chats";
 type ProjectSort = "lastActivityMs" | "cost" | "tokens" | "activeMs" | "chats";
 
 export const AllProjectsView: React.FC<AllProjectsProps> = ({
@@ -324,7 +342,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   canSendMessage = false,
   timeRange = "all",
   updatingRange = false,
-  initialTab = "projects",
+  initialTab = "overview",
   onTimeRangeChange,
   onSelectProject,
   onSelectChat,
@@ -430,6 +448,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   });
 
   const homeTabs: Array<TabItem<HomeTab>> = [
+    { key: "overview", label: "Overview" },
     { key: "projects", label: `Projects (${workspaceProjects.length})` },
     { key: "plugins", label: "Plugins & Models" },
     { key: "chats", label: `Recent Chats (${dashboard.recentChats.length})` }
@@ -546,163 +565,174 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
         className={updatingRange ? "is-range-updating" : undefined}
         aria-busy={updatingRange || undefined}
       >
-        <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>Projects</span>
-            <KpiHelpTip helpKey="projects" />
-          </div>
-          <div className="kpi-value">{displayProjectCount}</div>
-          <div className="kpi-sub">
-            <span>
-              {tot.chatCount} chats (+{tot.subagentCount} sub
-              {(tot.swarmCount ?? 0) > 0
-                ? ` · ${tot.swarmCount} swarm${tot.swarmCount === 1 ? "" : "s"}`
-                : ""}
-              )
-            </span>
-            <DeltaPill
-              text={deltas.chats.text}
-              tone={deltas.chats.tone}
-              tooltip={deltas.chats.tooltip}
-            />
-          </div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>Total Tokens</span>
-            <KpiHelpTip helpKey="totalTokens" />
-          </div>
-          <div className="kpi-value">
-            <span>{fmtK(grandTokens)}</span>
-            <DeltaPill
-              text={deltas.tokens.text}
-              tone={deltas.tokens.tone}
-              tooltip={deltas.tokens.tooltip}
-            />
-          </div>
-          <div className="kpi-sub">
-            {tot.tokens.hasTokenTelemetry &&
-            tot.tokens.inputTokens + tot.tokens.cacheReadTokens > 0 ? (
-              <>
-                <KpiStatusPill
-                  kind="cacheHit"
-                  ratio={tot.tokens.cacheHitRatio}
-                  pillLabel={`${fmtPct(tot.tokens.cacheHitRatio)} cache hit`}
-                  title="Prompt Cache Hit"
-                  detail={`${fmtPct(tot.tokens.cacheHitRatio)} of input context (${fmtK(tot.tokens.cacheReadTokens)} cached ÷ ${fmtK(tot.tokens.cacheReadTokens + tot.tokens.inputTokens)} total input; output excluded) was served from prompt cache.`}
-                />
-                <DeltaPill
-                  text={deltas.cacheHit.text}
-                  tone={deltas.cacheHit.tone}
-                  tooltip={deltas.cacheHit.tooltip}
-                />
-              </>
-            ) : tot.chatCount + tot.subagentCount === 0 ? (
-              <span>No sessions in range</span>
-            ) : tot.tokens.hasTokenTelemetry ? (
-              <span>No input tokens</span>
-            ) : (
-              <span>No token telemetry</span>
-            )}
-          </div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">
-            <span>Active Time</span>
-            <KpiHelpTip helpKey="activeAgentTime" />
-          </div>
-          <div className="kpi-value">
-            <span>{fmtDuration(tot.time.activeMs)}</span>
-            <DeltaPill
-              text={deltas.active.text}
-              tone={deltas.active.tone}
-              tooltip={deltas.active.tooltip}
-            />
-          </div>
-          <div className="kpi-sub">
-            {fmtDuration(tot.time.modelMs)} model · {fmtDuration(tot.time.toolWallMs)} tools
-          </div>
-        </div>
-        <ContextHealthCard
-          contextHealth={tot.contextHealth}
-          hasAnyChats={tot.chatCount + tot.subagentCount > 0}
-          periodComparison={periodComparison}
-        />
-        {quotaMode ? (
-          <div className="kpi-card">
-            <div className="kpi-label">
-              <span>{getCostKpiLabel(effectivePlan)}</span>
-              <KpiHelpTip helpKey="freshOutput" />
-            </div>
-            <div className="kpi-value">
-              <span>
-                {tot.chatCount + tot.subagentCount === 0
-                  ? "—"
-                  : tot.tokens.hasTokenTelemetry
-                    ? fmtK(windowFreshOutput)
-                    : "N/A (legacy)"}
-              </span>
+        <div className="home-stat-strip">
+          <div className="home-stat-cell">
+            <div className="home-stat-value tabular">
+              <span>{fmtK(grandTokens)}</span>
               <DeltaPill
-                text={deltas.freshOutput.text}
-                tone={deltas.freshOutput.tone}
-                tooltip={deltas.freshOutput.tooltip}
+                text={deltas.tokens.text}
+                tone={deltas.tokens.tone}
+                tooltip={deltas.tokens.tooltip}
               />
             </div>
-            <div
-              className="kpi-sub"
-              title={
-                tot.tokens.hasTokenTelemetry
-                  ? `${activePlan.label} · ${fmtK(tot.tokens.inputTokens)} uncached input + ${fmtK(tot.tokens.outputTokens)} output (excluding prompt cache reads)`
-                  : undefined
-              }
-            >
-              {tot.chatCount + tot.subagentCount === 0
-                ? "No sessions in range"
-                : tot.tokens.hasTokenTelemetry
-                  ? `${fmtK(tot.tokens.inputTokens)} in · ${fmtK(tot.tokens.outputTokens)} out`
-                  : "Legacy transcripts without token counters"}
+            <div className="home-stat-label">
+              <span>Total Tokens</span>
+              <KpiHelpTip helpKey="totalTokens" />
             </div>
-          </div>
-        ) : (
-          <div className="kpi-card">
-            <div className="kpi-label">
-              <span>{getCostKpiLabel(effectivePlan)}</span>
-              <KpiHelpTip helpKey="estCost" />
-            </div>
-            <div className="kpi-value">
-              <span>
-                {tot.tokens.estimatedCostUsd === null &&
-                tot.tokens.unpricedModels.length === 0
-                  ? "—"
-                  : fmtUsdCompact(tot.tokens.estimatedCostUsd)}
-              </span>
-              <DeltaPill
-                text={deltas.cost.text}
-                tone={deltas.cost.tone}
-                tooltip={deltas.cost.tooltip}
-              />
-            </div>
-            <div className="kpi-sub">
-              {tot.tokens.unpricedModels.length > 0 ? (
-                <button
-                  type="button"
-                  className="kpi-warning-btn"
-                  onClick={onOpenSettings}
-                >
-                  {tot.tokens.unpricedModels.length} unpriced model(s)
-                </button>
-              ) : tot.tokens.cacheSavingsUsd !== null ? (
-                `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
-              ) : tot.tokens.estimatedCostUsd === null ? (
-                "No rateable model"
+            <div className="home-stat-sub">
+              {tot.tokens.hasTokenTelemetry &&
+              tot.tokens.inputTokens + tot.tokens.cacheReadTokens > 0 ? (
+                <>
+                  <KpiStatusPill
+                    kind="cacheHit"
+                    ratio={tot.tokens.cacheHitRatio}
+                    pillLabel={`${fmtPct(tot.tokens.cacheHitRatio)} cache hit`}
+                    title="Prompt Cache Hit"
+                    detail={`${fmtPct(tot.tokens.cacheHitRatio)} of input context (${fmtK(tot.tokens.cacheReadTokens)} cached ÷ ${fmtK(tot.tokens.cacheReadTokens + tot.tokens.inputTokens)} total input; output excluded) was served from prompt cache.`}
+                  />
+                  <DeltaPill
+                    text={deltas.cacheHit.text}
+                    tone={deltas.cacheHit.tone}
+                    tooltip={deltas.cacheHit.tooltip}
+                  />
+                </>
+              ) : tot.chatCount + tot.subagentCount === 0 ? (
+                <span>No sessions in range</span>
+              ) : tot.tokens.hasTokenTelemetry ? (
+                <span>No input tokens</span>
               ) : (
-                "All models priced"
+                <span>No token telemetry</span>
               )}
             </div>
           </div>
-        )}
-      </div>
+
+          {quotaMode ? (
+            <div className="home-stat-cell">
+              <div className="home-stat-value tabular">
+                <span>
+                  {tot.chatCount + tot.subagentCount === 0
+                    ? "—"
+                    : tot.tokens.hasTokenTelemetry
+                      ? fmtK(windowFreshOutput)
+                      : "N/A (legacy)"}
+                </span>
+                <DeltaPill
+                  text={deltas.freshOutput.text}
+                  tone={deltas.freshOutput.tone}
+                  tooltip={deltas.freshOutput.tooltip}
+                />
+              </div>
+              <div className="home-stat-label">
+                <span>{getCostKpiLabel(effectivePlan)}</span>
+                <KpiHelpTip helpKey="freshOutput" />
+              </div>
+              <div
+                className="home-stat-sub"
+                title={
+                  tot.tokens.hasTokenTelemetry
+                    ? `${activePlan.label} · ${fmtK(tot.tokens.inputTokens)} uncached input + ${fmtK(tot.tokens.outputTokens)} output (excluding prompt cache reads)`
+                    : undefined
+                }
+              >
+                {tot.chatCount + tot.subagentCount === 0
+                  ? "No sessions in range"
+                  : tot.tokens.hasTokenTelemetry
+                    ? `${fmtK(tot.tokens.inputTokens)} in · ${fmtK(tot.tokens.outputTokens)} out`
+                    : "Legacy transcripts without token counters"}
+              </div>
+            </div>
+          ) : (
+            <div className="home-stat-cell">
+              <div className="home-stat-value tabular">
+                <span>
+                  {tot.tokens.estimatedCostUsd === null &&
+                  tot.tokens.unpricedModels.length === 0
+                    ? "—"
+                    : fmtUsdCompact(tot.tokens.estimatedCostUsd)}
+                </span>
+                <DeltaPill
+                  text={deltas.cost.text}
+                  tone={deltas.cost.tone}
+                  tooltip={deltas.cost.tooltip}
+                />
+              </div>
+              <div className="home-stat-label">
+                <span>{getCostKpiLabel(effectivePlan)}</span>
+                <KpiHelpTip helpKey="estCost" />
+              </div>
+              <div className="home-stat-sub">
+                {tot.tokens.unpricedModels.length > 0 ? (
+                  <button
+                    type="button"
+                    className="kpi-warning-btn"
+                    onClick={() => onOpenSettings()}
+                  >
+                    {tot.tokens.unpricedModels.length} unpriced model(s)
+                  </button>
+                ) : tot.tokens.cacheSavingsUsd !== null ? (
+                  `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
+                ) : tot.tokens.estimatedCostUsd === null ? (
+                  "No rateable model"
+                ) : (
+                  "All models priced"
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="home-stat-cell">
+            <div className="home-stat-value tabular">
+              <span>{fmtDuration(tot.time.activeMs)}</span>
+              <DeltaPill
+                text={deltas.active.text}
+                tone={deltas.active.tone}
+                tooltip={deltas.active.tooltip}
+              />
+            </div>
+            <div className="home-stat-label">
+              <span>Active Time</span>
+              <KpiHelpTip helpKey="activeAgentTime" />
+            </div>
+            <div className="home-stat-sub">
+              {fmtDuration(tot.time.modelMs)} model · {fmtDuration(tot.time.toolWallMs)} tools
+            </div>
+          </div>
+
+          <ContextHealthCard
+            contextHealth={tot.contextHealth}
+            hasAnyChats={tot.chatCount + tot.subagentCount > 0}
+            periodComparison={periodComparison}
+            variant="strip"
+          />
+
+          <div className="home-stat-cell">
+            <div className="home-stat-value tabular">
+              <span>{tot.chatCount}</span>
+              <DeltaPill
+                text={deltas.chats.text}
+                tone={deltas.chats.tone}
+                tooltip={deltas.chats.tooltip}
+              />
+            </div>
+            <div className="home-stat-label">
+              <span>Chats</span>
+              <KpiHelpTip helpKey="projects" />
+            </div>
+            <div className="home-stat-sub">
+              <span>
+                {displayProjectCount}{" "}
+                {displayProjectCount === 1 ? "project" : "projects"}
+                {tot.subagentCount > 0 || (tot.swarmCount ?? 0) > 0
+                  ? ` · +${tot.subagentCount} sub${
+                      (tot.swarmCount ?? 0) > 0
+                        ? ` · ${tot.swarmCount} swarm${tot.swarmCount === 1 ? "" : "s"}`
+                        : ""
+                    }`
+                  : ""}
+              </span>
+            </div>
+          </div>
+        </div>
 
       <TabStrip
         tabs={homeTabs}
@@ -713,6 +743,20 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
       />
 
       <div role="tabpanel" aria-labelledby={`${tabIdPrefix}-${tab}`}>
+        {tab === "overview" && (
+          <HomeOverview
+            dashboard={dashboard}
+            billingPlan={effectivePlan}
+            timeRange={timeRange}
+            rangeLabel={activeRangeLabel}
+            onSelectProject={onSelectProject}
+            onSelectChat={(id) => onSelectChat(id)}
+            onOpenTab={(nextTab) => setTab(nextTab)}
+            onSelectTimeRange={onTimeRangeChange}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
+
         {tab === "projects" && (
           <>
             <div className="panel">
