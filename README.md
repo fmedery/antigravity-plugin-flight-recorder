@@ -6,11 +6,11 @@ Flight Recorder is a **local-first Antigravity plugin with an interactive dashbo
 
 [Install](#installation--setup) · [Dashboard](#using-the-dashboard) · [Quota vs PAYG](#2-quota-plans-vs-pay-as-you-go) · [Asking in Chat](#asking-in-chat) · [Pricing](#pricing--rate-sources) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting) · [Updating](#updating--uninstalling)
 
-![All Projects dashboard with annotated navigation, 5h quota window, KPIs, and workspace table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/all-projects.png)
+![Flight Recorder Overview dashboard with unified 5-metric strip, 30-day Token Activity bar ribbon, Activity insights and model split, Top plugins and skills pills, and health-ring workspace card](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/all-projects.png)
 
 ### What Flight Recorder Answers
 
-- **Which project or plugin burned my last 5-hour quota window or spend?** Compare rolling `5h` / `Today` / `7d` / `30d` windows, **Window Share**, **Fresh + Output** workload, or **Est. Cost** rolled up to each parent plugin and standalone skill.
+- **Which project or plugin burned my last 5-hour quota window or spend?** Open the glance-first **Overview** tab and its **Token activity** bar ribbon (`Daily | Cumulative`) across rolling `5h` / `Today` / `7d` / `30d` windows, or compare **Window Share**, **Fresh + Output** workload, and **Est. Cost** rolled up to each parent plugin and standalone skill.
 - **Why did tokens or latency spike in a chat?** Inspect turn-by-turn waterfalls separating model reasoning, thinking vs. reply tokens, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and calibrated per-chat context ceilings & true compactions.
 - **Which loaded skills or failing tools are wasting context?** Spot **Unused load** skills, duplicate **`N× read`** `SKILL.md` loads, and failing CLI/MCP calls with one-click **Troubleshoot With Agent** prompts.
 
@@ -90,7 +90,7 @@ Navigate with the breadcrumb at the top (**All Projects / *project* / *chat***).
 - **Time range** — `5h` (matching Pro/Ultra's 5-hour quota refresh window), `Today`, `7d`, `30d`, or `All time`; every view, KPI, and leaderboard is filtered to the selected window, and `5h` / `Today` / `7d` / `30d` display period-over-period delta pills (`vs prior 5h`, `vs yesterday`, `vs prior 7d`, `vs prior 30d`).
 - **Top-right bar** — **`Last scan`** shows when the index last refreshed (auto-refreshes every 30s while visible); **Rescan** re-indexes transcripts and hook events on demand; **Pricing** (or **`Plan: Google AI`** / **`Plan: Business / Enterprise`** when a quota or license plan is active) opens Billing Plan & Model Pricing settings; **Updates** checks GitHub for a newer release on demand (never automatically in the background).
 
-Every KPI card has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <80%`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk — measured against each chat's calibrated context ceiling) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens / Active Time**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
+Every top metric has a **`?`** tip explaining what the metric means and why it matters, and **Prompt Cache Hit** (`≥80%` `●` green Healthy, `60–79%` `▲` yellow Watch, `<60%` `◆` red Low) and **Context Health `% <80%`** (`≥85%` `●` green Healthy, `60–84%` `▲` yellow Watch, `<60%` `◆` red High risk — measured against each chat's calibrated context ceiling) render color-coded status pills — hover or click any pill or **`?`** icon to see the exact breakdown and **Color scale** legend. Panel controls (**Tokens / Steps / Model Time**, **Spend & Time / Context Tokens / Active Time**, **Context Impact / Wall Time**, **Files**, and the step token chart) also display an inline one-liner explaining the active view plus hover tooltips on every button.
 
 ### 1. All Projects (home)
 
@@ -111,7 +111,7 @@ Individual subscriptions (**Individual Free**, **Google AI Pro**, **Google AI Ul
 - **Exact Token Shares (`Window Share`, `Project Share`, `Context Share`):** replaces per-row `$` amounts in Projects, Chats, Plugins/Skills drilldowns, Tools, and chat tool answers with exact percentages (`row tokens ÷ scope total tokens`, with full numerator ÷ denominator breakdown on hover) and sorts rankings by **Fresh + Output**, **Context Tokens**, or **Active Time**.
 - **Consumption-based billing & switching anytime:** use **Pay-as-you-go / API** if you are billed by token consumption (API, Google Cloud / Gemini Enterprise Pay-as-you-go with `$0` seat fee, AI credit overages, or opt-in token-billed third-party partner models). Your local per-model USD rates stay saved in SQLite when switching between modes, and any prior `Free`, `AI Pro`, `Ultra 5x`, or `Ultra 20x` selection automatically migrates to **Google AI Plans**.
 
-![Quota Plan mode dashboard showing Plan AI Pro topbar button, 5h rolling quota window, Fresh + Output KPI, and exact Window Share column](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/quota-plan-mode.png)
+![Quota Plan mode dashboard showing Plan Google AI topbar button, 5h rolling quota window, unified Fresh + Output metric, and exact Window Share table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/quota-plan-mode.png)
 
 ### 3. Plugins & Skills leaderboard
 
@@ -124,7 +124,7 @@ Available globally on the **Plugins & Models** tab as well as per-project and pe
   - **N× read** — the same `SKILL.md` was read multiple times.
   - Red **err** badges — click to open an inline error drawer with recorded samples, what it means, remediation steps, and **Troubleshoot With Agent** (or copy prompt outside Antigravity).
 
-![Plugins and Skills leaderboard with active Gemini 4 and Claude 5.5 model mix, waste badges, and expanded Superpowers error trace](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/plugins-leaderboard.png)
+![Plugins and Skills leaderboard with unified metric strip, active Gemini 4 and Claude 5.5 model mix, waste badges, and expanded Superpowers error trace](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/plugins-leaderboard.png)
 
 ### 4. Project view
 
@@ -206,7 +206,7 @@ On first run, automatically on upgrade (non-destructively, without touching user
 - **No guessed prices:** Any unlisted or internal model alias without a published API price stays **`Unpriced`** rather than being guessed.
 - **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `${PLUGIN_DATA}/tracker.sqlite`.
 
-![Billing Plan and Model Pricing modal showing 1-click billing plan selector, verified API rate sources, search and Show retired toggle, and editable rate table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/billing-pricing-modal.png)
+![Billing Plan and Model Pricing modal showing Pay-as-you-go, Google AI Plans, and Business / Enterprise selector, verified API rate sources, search and Show retired toggle, and editable rate table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/billing-pricing-modal.png)
 
 ---
 

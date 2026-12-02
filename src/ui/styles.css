@@ -2498,17 +2498,19 @@ tr.pricing-row-retired td {
 }
 
 .activity-axis-tick {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
   white-space: nowrap;
   overflow: visible;
-  text-align: center;
 }
 
 .activity-axis-tick:first-child {
-  text-align: left;
+  justify-content: flex-start;
 }
 
 .activity-axis-tick:last-child {
-  text-align: right;
+  justify-content: flex-end;
 }
 
 .home-overview-split {

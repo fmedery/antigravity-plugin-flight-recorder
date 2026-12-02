@@ -738,6 +738,7 @@ test("styles.css defines glance-first home strip, ribbon, overview split, health
   assert.match(css, /@container\s+app\s*\(max-width:\s*640px\)/);
   assert.match(css, /@media\s*\(max-width:\s*640px\)/);
   assert.match(css, /\.overview-plugin-row\s*\{[^}]*width:\s*calc\(100%\s*\+\s*12px\)/s);
+  assert.match(css, /\.activity-axis-tick:last-child\s*\{[^}]*justify-content:\s*flex-end/s);
 });
 
 test("review fixes: SettingsModal focusModel pre-adds rule, resolveOverviewListMode avoids stale empty selection, and zero-token models are omitted from bar", async () => {
