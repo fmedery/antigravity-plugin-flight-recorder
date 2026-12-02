@@ -94,12 +94,13 @@ Every KPI card has a **`?`** tip explaining what the metric means and why it mat
 
 ### 1. All Projects (home)
 
-Shown in the overview screenshot at the top. KPIs: **Projects** (tracked workspaces, with total chat, subagent, and **Swarm** counts), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (avg peak context, color-coded `% <80%` status pill against calibrated ceilings, `≥80%` / `≥95%` sessions, and true compactions), and **Est. Cost** (or **Fresh + Output** on quota plans).
+Opens with a unified **5-metric strip** — **Total Tokens** (with color-coded cache-hit status pill), **Fresh + Output** (or **Est. Cost** on Pay-as-you-go), **Active Time**, **Context Health** (avg peak context, color-coded `% <80%` status pill against calibrated ceilings, `≥80%` / `≥95%` sessions, and true compactions), and **Chats** (with tracked workspace, subagent, and **Swarm** counts) — plus a container-responsive layout that compresses cleanly inside Antigravity's narrow chat side pane.
 
 | Tab | What you get |
 |---|---|
-| **Projects** | Every tracked workspace with tokens, active time, and **Est. Cost** (PAYG) or **Window Share** % + `fresh+out` workload (Quota plans) — plus a separate **Outside of Projects** section for standalone `Conversations` and `Unassigned` chats when present. Filter and sort, then click a row to drill in. |
-| **Plugins & Models** | The global **parent-first plugin & skill leaderboard** and model mix across all projects. |
+| **Overview** *(default)* | Glance-first home view: a full-width **Token activity** bar ribbon (`Daily \| Cumulative` toggle, adaptive time buckets for `5h` / `Today` / `7d` / `30d` / `All time`, and live hover/focus readouts), an open 2-column split with **Activity insights** (context ceiling health, peak bucket, clickable longest chat, Fresh + Output / cache savings, and orchestration), **Models used** (single-line split bar + top-5 legend), and **Top plugins & skills** pills, plus a bottom card switching between **Projects**, **Recent chats**, and **Outside** (when standalone/unassigned chats exist) with circular context-health rings. |
+| **Projects** | Full filterable and sortable table of every tracked workspace with tokens, active time, and **Est. Cost** (PAYG) or **Window Share** % + `fresh+out` workload (Quota plans) — plus a separate **Outside of Projects** section for standalone `Conversations` and `Unassigned` chats when present. Click a row to drill in. |
+| **Plugins & Models** | The global **parent-first plugin & skill leaderboard** (with expandable child breakdown and error drawers) and full **Model Mix** across all projects. |
 | **Recent Chats** | Latest chats across all projects (with quiet `Running` / `Killed` status pills when active or stopped) — click one to open its timeline, or click the jump icon to open it in Antigravity. |
 
 ### 2. Quota Plans vs. Pay-as-you-go

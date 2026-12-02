@@ -14,7 +14,7 @@ import os5 from "node:os";
 import path9 from "node:path";
 import { pathToFileURL } from "node:url";
 
-// node_modules/zod/v3/external.js
+// ../../node_modules/zod/v3/external.js
 var external_exports = {};
 __export(external_exports, {
   BRAND: () => BRAND,
@@ -126,7 +126,7 @@ __export(external_exports, {
   void: () => voidType
 });
 
-// node_modules/zod/v3/helpers/util.js
+// ../../node_modules/zod/v3/helpers/util.js
 var util;
 (function(util2) {
   util2.assertEqual = (_) => {
@@ -216,7 +216,7 @@ var ZodParsedType = util.arrayToEnum([
   }
 };
 
-// node_modules/zod/v3/ZodError.js
+// ../../node_modules/zod/v3/ZodError.js
 var ZodIssueCode = util.arrayToEnum([
   "invalid_type",
   "invalid_literal",
@@ -299,7 +299,7 @@ var ZodIssueCode = util.arrayToEnum([
 };
 ZodError.create = (issues) => new ZodError(issues);
 
-// node_modules/zod/v3/locales/en.js
+// ../../node_modules/zod/v3/locales/en.js
 var errorMap = (issue, _ctx) => {
   let message;
   switch (issue.code) {
@@ -357,7 +357,7 @@ var errorMap = (issue, _ctx) => {
   return { message };
 }, en_default = errorMap;
 
-// node_modules/zod/v3/errors.js
+// ../../node_modules/zod/v3/errors.js
 var overrideErrorMap = en_default;
 function setErrorMap(map) {
   overrideErrorMap = map;
@@ -366,7 +366,7 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 
-// node_modules/zod/v3/helpers/parseUtil.js
+// ../../node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
   let { data, path: path10, errorMaps, issueData } = params, fullPath = [...path10, ...issueData.path || []], fullIssue = {
     ...issueData,
@@ -449,13 +449,13 @@ var ParseStatus = class _ParseStatus {
   status: "aborted"
 }), DIRTY = (value) => ({ status: "dirty", value }), OK = (value) => ({ status: "valid", value }), isAborted = (x) => x.status === "aborted", isDirty = (x) => x.status === "dirty", isValid = (x) => x.status === "valid", isAsync = (x) => typeof Promise < "u" && x instanceof Promise;
 
-// node_modules/zod/v3/helpers/errorUtil.js
+// ../../node_modules/zod/v3/helpers/errorUtil.js
 var errorUtil;
 (function(errorUtil2) {
   errorUtil2.errToObj = (message) => typeof message == "string" ? { message } : message || {}, errorUtil2.toString = (message) => typeof message == "string" ? message : message?.message;
 })(errorUtil || (errorUtil = {}));
 
-// node_modules/zod/v3/types.js
+// ../../node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
   constructor(parent, value, path10, key) {
     this._cachedPath = [], this.parent = parent, this.data = value, this._path = path10, this._key = key;
@@ -3546,6 +3546,198 @@ function computePriorTimeRangeBounds(bounds) {
     ).getTime(),
     priorUntilMs: bounds.sinceMs,
     label
+  };
+}
+var HOUR_MS = 3600 * 1e3, DAY_MS = 24 * HOUR_MS, SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+];
+function localMidnightMs(ms) {
+  let d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+function localDayKey(ms) {
+  let d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+function formatMonthDay(ms) {
+  let d = new Date(ms);
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+function formatMonthYear(ms) {
+  let d = new Date(ms);
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function formatClockHm(ms) {
+  let d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+function makeEmptyBucket(startMs, endMs, label, axisLabel) {
+  return {
+    startMs,
+    endMs,
+    label,
+    axisLabel,
+    totalTokens: 0,
+    freshOutputTokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+    chatCount: 0
+  };
+}
+function applySparseAxisLabels(buckets, tickFormatter, strideOverride) {
+  let n = buckets.length;
+  if (n === 0) return;
+  if (n <= 7) {
+    for (let b of buckets)
+      b.axisLabel = tickFormatter(b);
+    return;
+  }
+  let stride = strideOverride ?? Math.max(2, Math.ceil((n - 1) / 4));
+  for (let i = 0; i < n; i++) {
+    let isEdge = i === 0 || i === n - 1, isTick = i % stride === 0 && n - 1 - i >= Math.max(2, Math.floor(stride / 2));
+    buckets[i].axisLabel = isEdge || isTick ? tickFormatter(buckets[i]) : "";
+  }
+}
+function buildBucketShells(steps, conversations, bounds) {
+  let untilMs = Number.isFinite(bounds.untilMs) && bounds.untilMs > 0 ? bounds.untilMs : Date.now();
+  if (bounds.preset === "5h") {
+    let rawStart = bounds.sinceMs ?? untilMs - 18e6, windowStart = rawStart < untilMs ? rawStart : untilMs - 18e6, span = Math.max(1, (untilMs - windowStart) / 10), buckets2 = [];
+    for (let i = 0; i < 10; i++) {
+      let startMs = Math.round(windowStart + i * span), endMs = i === 9 ? untilMs : Math.round(windowStart + (i + 1) * span), label = `${formatClockHm(startMs)}\u2013${formatClockHm(endMs)}`, axisLabel = i === 0 || i === 3 || i === 6 || i === 9 ? formatClockHm(startMs) : "";
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, axisLabel));
+    }
+    return { granularity: "30m", peakBucketLabel: "Peak 30m", buckets: buckets2 };
+  }
+  if (bounds.preset === "today") {
+    let dayStart = bounds.sinceMs ?? localMidnightMs(untilMs), currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS), count2 = Math.min(24, Math.max(6, currentHour + 1)), buckets2 = [];
+    for (let i = 0; i < count2; i++) {
+      let startMs = dayStart + i * HOUR_MS, endMs = dayStart + (i + 1) * HOUR_MS, label = `${formatClockHm(startMs)}\u2013${formatClockHm(endMs)}`;
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    let stride = count2 <= 8 ? 2 : count2 <= 14 ? 3 : 4;
+    return applySparseAxisLabels(buckets2, (b) => formatClockHm(b.startMs), stride), { granularity: "hour", peakBucketLabel: "Peak hour", buckets: buckets2 };
+  }
+  if (bounds.preset === "7d") {
+    let startBase = new Date(
+      bounds.sinceMs ?? computeLocalPresetSinceMs("7d", untilMs) ?? localMidnightMs(untilMs)
+    ), y = startBase.getFullYear(), m = startBase.getMonth(), d = startBase.getDate(), buckets2 = [];
+    for (let i = 0; i < 7; i++) {
+      let startMs = new Date(y, m, d + i).getTime(), endMs = new Date(y, m, d + i + 1).getTime(), label = formatMonthDay(startMs);
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, label));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets: buckets2 };
+  }
+  if (bounds.preset === "30d") {
+    let startBase = new Date(
+      bounds.sinceMs ?? computeLocalPresetSinceMs("30d", untilMs) ?? localMidnightMs(untilMs)
+    ), y = startBase.getFullYear(), m = startBase.getMonth(), d = startBase.getDate(), buckets2 = [];
+    for (let i = 0; i < 30; i++) {
+      let startMs = new Date(y, m, d + i).getTime(), endMs = new Date(y, m, d + i + 1).getTime(), label = formatMonthDay(startMs), axisLabel = i === 0 || i === 7 || i === 14 || i === 21 || i === 29 ? label : "";
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, axisLabel));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets: buckets2 };
+  }
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (let s of steps)
+    s.createdAtMs > 0 && s.createdAtMs <= untilMs && s.createdAtMs < earliestMs && (earliestMs = s.createdAtMs);
+  for (let c of conversations) {
+    let candidate = c.startedAtMs > 0 ? c.startedAtMs : c.endedAtMs;
+    candidate > 0 && candidate <= untilMs && candidate < earliestMs && (earliestMs = candidate);
+  }
+  let u = new Date(untilMs);
+  if (!Number.isFinite(earliestMs)) {
+    let buckets2 = [];
+    for (let i = 0; i < 7; i++) {
+      let startMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - (6 - i)).getTime(), endMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - (5 - i)).getTime(), label = formatMonthDay(startMs);
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, label));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets: buckets2 };
+  }
+  let endMid = localMidnightMs(untilMs), startMid = localMidnightMs(earliestMs), daySpan = Math.max(1, Math.round((endMid - startMid) / DAY_MS) + 1);
+  if (daySpan <= 30) {
+    let count2 = Math.min(30, Math.max(7, daySpan)), buckets2 = [];
+    for (let i = 0; i < count2; i++) {
+      let offset = count2 - 1 - i, startMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - offset).getTime(), endMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - offset + 1).getTime(), label = formatMonthDay(startMs);
+      buckets2.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    return applySparseAxisLabels(buckets2, (b) => b.label, count2 >= 24 ? 7 : void 0), { granularity: "day", peakBucketLabel: "Peak day", buckets: buckets2 };
+  }
+  if (daySpan <= 180) {
+    let startDate2 = new Date(startMid), dowMondayZero = (startDate2.getDay() + 6) % 7, baseY = startDate2.getFullYear(), baseM = startDate2.getMonth(), baseD = startDate2.getDate() - dowMondayZero, rawBuckets = [];
+    for (let w = 0; w < 60; w++) {
+      let startMs = new Date(baseY, baseM, baseD + w * 7).getTime();
+      if (startMs > endMid) break;
+      let endMs = new Date(baseY, baseM, baseD + (w + 1) * 7).getTime(), label = `${formatMonthDay(startMs)}\u2013${formatMonthDay(endMs - 1)}`;
+      rawBuckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    let buckets2 = rawBuckets.length > 30 ? rawBuckets.slice(-30) : rawBuckets;
+    return applySparseAxisLabels(buckets2, (b) => formatMonthDay(b.startMs)), { granularity: "week", peakBucketLabel: "Peak week", buckets: buckets2 };
+  }
+  let startDate = new Date(startMid), totalMonths = (u.getFullYear() - startDate.getFullYear()) * 12 + (u.getMonth() - startDate.getMonth()) + 1, count = Math.min(30, Math.max(1, totalMonths)), buckets = [];
+  for (let i = 0; i < count; i++) {
+    let mOffset = count - 1 - i, startMs = new Date(u.getFullYear(), u.getMonth() - mOffset, 1).getTime(), endMs = new Date(u.getFullYear(), u.getMonth() - mOffset + 1, 1).getTime(), label = formatMonthYear(startMs);
+    buckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+  }
+  return applySparseAxisLabels(buckets, (b) => formatMonthYear(b.startMs)), { granularity: "month", peakBucketLabel: "Peak month", buckets };
+}
+function findBucketIndex(buckets, ts) {
+  if (buckets.length === 0 || !Number.isFinite(ts) || ts <= 0 || ts < buckets[0].startMs) return -1;
+  let lastIdx = buckets.length - 1;
+  for (let i = 0; i < lastIdx; i++)
+    if (ts >= buckets[i].startMs && ts < buckets[i].endMs) return i;
+  return ts >= buckets[lastIdx].startMs && ts <= buckets[lastIdx].endMs ? lastIdx : -1;
+}
+function buildActivitySeries(steps, conversations, bounds) {
+  let { granularity, peakBucketLabel, buckets } = buildBucketShells(
+    steps,
+    conversations,
+    bounds
+  ), bucketChatSets = buckets.map(() => /* @__PURE__ */ new Set()), activeDayKeys = /* @__PURE__ */ new Set(), convIdsWithAnyStep = /* @__PURE__ */ new Set(), convIdsWithWindowStep = /* @__PURE__ */ new Set();
+  for (let s of steps) {
+    s.conversationId && convIdsWithAnyStep.add(s.conversationId);
+    let idx = findBucketIndex(buckets, s.createdAtMs);
+    if (idx < 0) continue;
+    let bucket = buckets[idx], input = Math.max(0, Number(s.inputTokens) || 0), cacheRead = Math.max(0, Number(s.cacheReadTokens) || 0), output = Math.max(0, Number(s.outputTokens) || 0);
+    bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output, s.conversationId && (bucketChatSets[idx].add(s.conversationId), convIdsWithWindowStep.add(s.conversationId)), activeDayKeys.add(localDayKey(s.createdAtMs));
+  }
+  for (let conv of conversations) {
+    if (convIdsWithWindowStep.has(conv.conversationId)) continue;
+    let ts = conv.endedAtMs > 0 ? conv.endedAtMs : conv.startedAtMs, idx = findBucketIndex(buckets, ts);
+    if (!(idx < 0) && (bucketChatSets[idx].add(conv.conversationId), activeDayKeys.add(localDayKey(ts)), conv.hasTokenTelemetry && !convIdsWithAnyStep.has(conv.conversationId))) {
+      let bucket = buckets[idx], input = Math.max(0, Number(conv.inputTokens) || 0), cacheRead = Math.max(0, Number(conv.cacheReadTokens) || 0), output = Math.max(0, Number(conv.outputTokens) || 0);
+      bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output;
+    }
+  }
+  let peakBucketTokens = 0, peakBucketDate = null;
+  for (let i = 0; i < buckets.length; i++)
+    buckets[i].chatCount = bucketChatSets[i].size, buckets[i].totalTokens > peakBucketTokens && (peakBucketTokens = buckets[i].totalTokens, peakBucketDate = buckets[i].label);
+  let rootCandidates = conversations.filter((c) => !c.isSubagent), longestPool = rootCandidates.length > 0 ? rootCandidates : conversations, longestChatActiveMs = 0, longestChatTitle = null, longestChatId = null;
+  for (let c of longestPool) {
+    let activeMs = Math.max(0, Number(c.activeMs) || 0);
+    activeMs > longestChatActiveMs && (longestChatActiveMs = activeMs, longestChatId = c.conversationId, longestChatTitle = c.title?.trim() || c.conversationId.slice(0, 8));
+  }
+  return {
+    granularity,
+    peakBucketLabel,
+    peakBucketTokens,
+    peakBucketDate,
+    longestChatActiveMs,
+    longestChatTitle,
+    longestChatId,
+    activeDays: activeDayKeys.size,
+    buckets
   };
 }
 
@@ -7178,7 +7370,22 @@ function buildDashboardData(db, options) {
       pricingRules,
       children
     );
-  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals();
+  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals(), allRowIds = new Set(allRows.map((r) => r.conversationId)), stepActivity = db.getStepTokenActivity(bounds.sinceMs), activitySeries = buildActivitySeries(
+    stepActivity,
+    allRows.map((r) => ({
+      conversationId: r.conversationId,
+      title: r.title,
+      startedAtMs: r.startedAtMs,
+      endedAtMs: r.endedAtMs,
+      activeMs: r.activeMs,
+      hasTokenTelemetry: r.hasTokenTelemetry,
+      inputTokens: r.inputTokens,
+      cacheReadTokens: r.cacheReadTokens,
+      outputTokens: r.outputTokens,
+      isSubagent: !!(r.parentConversationId && allRowIds.has(r.parentConversationId))
+    })),
+    bounds
+  );
   return {
     generatedAtMs: Date.now(),
     timeRange: {
@@ -7189,6 +7396,7 @@ function buildDashboardData(db, options) {
       lastActivityMs
     },
     periodComparison,
+    activitySeries,
     totals: {
       projectCount: projects.filter((p) => !isVirtualProjectPath(p.projectPath)).length,
       chatCount: totalChatCount,
@@ -8163,6 +8371,37 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
   }
   getAllConversationRecords() {
     return this.db.prepare("SELECT * FROM conversations ORDER BY ended_at_ms DESC").all().map(mapStoredConversationRow);
+  }
+  getStepTokenActivity(sinceMs) {
+    return (typeof sinceMs == "number" && Number.isFinite(sinceMs) && sinceMs > 0 ? this.db.prepare(`
+              SELECT
+                ps.conversation_id,
+                ps.created_at_ms,
+                ps.input_tokens,
+                ps.cache_read_tokens,
+                ps.output_tokens
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              WHERE ps.created_at_ms >= ?
+                 OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?
+              ORDER BY ps.created_at_ms ASC
+            `).all(sinceMs, sinceMs) : this.db.prepare(`
+              SELECT
+                ps.conversation_id,
+                ps.created_at_ms,
+                ps.input_tokens,
+                ps.cache_read_tokens,
+                ps.output_tokens
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              ORDER BY ps.created_at_ms ASC
+            `).all()).map((r) => ({
+      conversationId: String(r.conversation_id),
+      createdAtMs: Number(r.created_at_ms ?? 0),
+      inputTokens: Number(r.input_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0)
+    }));
   }
   getTurnsForConversation(conversationId) {
     return this.db.prepare("SELECT * FROM turns WHERE conversation_id = ? ORDER BY turn_index ASC").all(conversationId).map((r) => {
