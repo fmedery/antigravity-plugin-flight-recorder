@@ -3625,10 +3625,9 @@ function buildBucketShells(steps, conversations, bounds) {
       startDate2.getFullYear(),
       startDate2.getMonth(),
       startDate2.getDate() + 1
-    ).getTime(), maxHours = Math.max(
-      24,
-      Math.min(25, Math.ceil(Math.max(0, nextMidnightMs - dayStart) / HOUR_MS))
-    ), currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS), count2 = Math.min(maxHours, Math.max(6, currentHour + 1)), buckets2 = [];
+    ).getTime(), observedSpanHours = Math.ceil(
+      Math.max(0, Math.max(nextMidnightMs, untilMs) - dayStart) / HOUR_MS
+    ), maxHours = Math.max(24, Math.min(25, observedSpanHours)), currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS), count2 = Math.min(maxHours, Math.max(6, currentHour + 1)), buckets2 = [];
     for (let i = 0; i < count2; i++) {
       let startMs = dayStart + i * HOUR_MS, endMs = dayStart + (i + 1) * HOUR_MS, label = `${formatClockHm(startMs)}\u2013${formatClockHm(endMs)}`;
       buckets2.push(makeEmptyBucket(startMs, endMs, label, ""));

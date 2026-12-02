@@ -286,10 +286,10 @@ function buildBucketShells(
       startDate.getMonth(),
       startDate.getDate() + 1
     ).getTime();
-    const maxHours = Math.max(
-      24,
-      Math.min(25, Math.ceil(Math.max(0, nextMidnightMs - dayStart) / HOUR_MS))
+    const observedSpanHours = Math.ceil(
+      Math.max(0, Math.max(nextMidnightMs, untilMs) - dayStart) / HOUR_MS
     );
+    const maxHours = Math.max(24, Math.min(25, observedSpanHours));
     const currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS);
     const count = Math.min(maxHours, Math.max(6, currentHour + 1));
     const buckets: ActivityBucket[] = [];

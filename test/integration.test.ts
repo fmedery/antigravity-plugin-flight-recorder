@@ -2664,8 +2664,14 @@ test("MCP tools honor active billingPlan (payg vs enterprise vs google_ai, inclu
       });
       const paygSkillText = getText(paygSkillRes);
       assert.match(paygSkillText, /\*\*Driven Spend\*\*:/);
+      const paygSuperIdx = paygSkillText.search(
+        /## \d+\.\s+\[Plugin\]\s+superpowers/i
+      );
+      const paygCfIdx = paygSkillText.search(
+        /## \d+\.\s+\[Plugin\]\s+cloudflare/i
+      );
       assert.ok(
-        paygSkillText.indexOf("Superpowers") < paygSkillText.indexOf("Cloudflare"),
+        paygSuperIdx >= 0 && paygCfIdx >= 0 && paygSuperIdx < paygCfIdx,
         `Expected PAYG skill optimization to rank priced Superpowers ahead of cheaper Cloudflare:\n${paygSkillText}`
       );
 
@@ -2747,8 +2753,14 @@ test("MCP tools honor active billingPlan (payg vs enterprise vs google_ai, inclu
       assert.match(entSkillText, /\*\*Context Share\*\*:/);
       assert.match(entSkillText, /share/);
       assert.doesNotMatch(entSkillText, /\$\d|Unpriced|unpriced|Driven Spend|spend/);
+      const entCfIdx = entSkillText.search(
+        /## \d+\.\s+\[Plugin\]\s+cloudflare/i
+      );
+      const entSuperIdx = entSkillText.search(
+        /## \d+\.\s+\[Plugin\]\s+superpowers/i
+      );
       assert.ok(
-        entSkillText.indexOf("Cloudflare") < entSkillText.indexOf("Superpowers"),
+        entCfIdx >= 0 && entSuperIdx >= 0 && entCfIdx < entSuperIdx,
         `Expected Enterprise skill optimization to rank higher-token Cloudflare ahead of Superpowers:\n${entSkillText}`
       );
       const entSkillSc = entSkillRes.structuredContent as {
