@@ -1,0 +1,795 @@
+import React, { useMemo, useState } from "react";
+import {
+  formatTokenSharePct,
+  getModelAvailability,
+  isQuotaBillingPlan,
+  isUnpriceablePlaceholderModel
+} from "../../shared/pricing";
+import {
+  isStandaloneConversationsProject,
+  isVirtualProjectPath,
+  projectSubtitle
+} from "../../shared/projects";
+import type {
+  BillingPlanId,
+  ConversationSummary,
+  DashboardData,
+  ModelUsageMetric,
+  PluginSkillMetric,
+  ProjectSummary,
+  TimeRangePreset
+} from "../../shared/types";
+import {
+  classifyPctStatus,
+  fmtDuration,
+  fmtK,
+  fmtPct,
+  fmtUsdCompact
+} from "../format";
+import { buildModelColorMap } from "../modelColors";
+import { CostCell } from "./CostCell";
+import { KpiStatusPill } from "./KpiStatusPill";
+import { RunStatusBadge } from "./RunStatusBadge";
+import { TokenActivityRibbon } from "./TokenActivityRibbon";
+
+export type OverviewListMode = "projects" | "chats" | "outside";
+
+export interface HomeOverviewProps {
+  dashboard: DashboardData;
+  billingPlan: BillingPlanId;
+  timeRange: TimeRangePreset;
+  rangeLabel: string;
+  onSelectProject: (projectPath: string) => void;
+  onSelectChat: (conversationId: string) => void;
+  onOpenTab: (tab: "projects" | "plugins" | "chats") => void;
+  onSelectTimeRange?: (preset: TimeRangePreset) => void;
+  onOpenSettings: (focusModel?: string) => void;
+  initialListMode?: OverviewListMode;
+}
+
+type RingTone = "success" | "warning" | "danger" | "neutral";
+
+function projectHealthRing(p: ProjectSummary): { tone: RingTone; title: string } {
+  if (p.contextHealth.measuredChatCount <= 0) {
+    return { tone: "neutral", title: "Context health: no measured sessions" };
+  }
+  const status = classifyPctStatus("contextHealth", p.contextHealth.under80PctRatio);
+  return {
+    tone: status.tone,
+    title: `Context health: ${status.pct}% under 80% ceiling (${status.label})`
+  };
+}
+
+function chatHealthRing(c: ConversationSummary): { tone: RingTone; title: string } {
+  const ratio = c.tokens.peakFillRatio;
+  if (!c.tokens.hasTokenTelemetry || ratio === undefined || ratio <= 0) {
+    return { tone: "neutral", title: "Context health: no token telemetry" };
+  }
+  const pct = Math.round(ratio * 100);
+  if (ratio >= 0.95) {
+    return { tone: "danger", title: `Peak context fill: ${pct}% (Critical)` };
+  }
+  if (ratio >= 0.8) {
+    return { tone: "warning", title: `Peak context fill: ${pct}% (High)` };
+  }
+  return { tone: "success", title: `Peak context fill: ${pct}% (Healthy)` };
+}
+
+function formatCountLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+export const HomeOverview: React.FC<HomeOverviewProps> = ({
+  dashboard,
+  billingPlan,
+  timeRange,
+  rangeLabel,
+  onSelectProject,
+  onSelectChat,
+  onOpenTab,
+  onSelectTimeRange,
+  onOpenSettings,
+  initialListMode
+}) => {
+  const quotaMode = isQuotaBillingPlan(billingPlan);
+  const { totals } = dashboard;
+  const ctxHealth = totals.contextHealth;
+  const activitySeries = dashboard.activitySeries;
+
+  const grandTokens =
+    totals.tokens.inputTokens +
+    totals.tokens.cacheReadTokens +
+    totals.tokens.outputTokens;
+  const freshOutput = totals.tokens.inputTokens + totals.tokens.outputTokens;
+
+  const realProjects = useMemo(
+    () =>
+      dashboard.projects
+        .filter((p) => !isVirtualProjectPath(p.projectPath))
+        .sort((a, b) => b.lastActivityMs - a.lastActivityMs),
+    [dashboard.projects]
+  );
+
+  const outsideBuckets = useMemo(
+    () =>
+      dashboard.projects
+        .filter((p) => isVirtualProjectPath(p.projectPath))
+        .sort((a, b) => {
+          const aStandalone = isStandaloneConversationsProject(a.projectPath) ? 0 : 1;
+          const bStandalone = isStandaloneConversationsProject(b.projectPath) ? 0 : 1;
+          if (aStandalone !== bStandalone) return aStandalone - bStandalone;
+          return b.lastActivityMs - a.lastActivityMs;
+        }),
+    [dashboard.projects]
+  );
+
+  const outsideChatCount = useMemo(
+    () => outsideBuckets.reduce((sum, p) => sum + p.chatCount, 0),
+    [outsideBuckets]
+  );
+
+  const defaultListMode: OverviewListMode = useMemo(() => {
+    if (initialListMode === "outside" && outsideBuckets.length > 0) {
+      return "outside";
+    }
+    if (initialListMode === "chats" || initialListMode === "projects") {
+      return initialListMode;
+    }
+    if (realProjects.length > 0) return "projects";
+    if (dashboard.recentChats.length > 0) return "chats";
+    if (outsideBuckets.length > 0) return "outside";
+    return "projects";
+  }, [initialListMode, realProjects.length, dashboard.recentChats.length, outsideBuckets.length]);
+
+  const [listMode, setListMode] = useState<OverviewListMode>(defaultListMode);
+  const effectiveListMode: OverviewListMode =
+    listMode === "outside" && outsideBuckets.length === 0 ? "projects" : listMode;
+
+  const modelBreakdown = totals.modelBreakdown ?? [];
+  const hasModelTokens = useMemo(
+    () => modelBreakdown.some((m) => m.totalTokens > 0),
+    [modelBreakdown]
+  );
+  const modelColorMap = useMemo(
+    () => buildModelColorMap(modelBreakdown.map((m) => m.model)),
+    [modelBreakdown]
+  );
+  const topModels = useMemo(() => modelBreakdown.slice(0, 5), [modelBreakdown]);
+
+  const topPlugins = useMemo(() => {
+    const items = [...(dashboard.pluginSkillMetrics ?? [])];
+    items.sort((a: PluginSkillMetric, b: PluginSkillMetric) => {
+      if (quotaMode) {
+        if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens;
+        if (b.calls !== a.calls) return b.calls - a.calls;
+        return a.name.localeCompare(b.name);
+      }
+      const aCost = a.drivenCostUsd ?? a.estimatedCostUsd ?? -1;
+      const bCost = b.drivenCostUsd ?? b.estimatedCostUsd ?? -1;
+      if (bCost !== aCost) return bCost - aCost;
+      if (b.totalTokens !== a.totalTokens) return b.totalTokens - a.totalTokens;
+      if (b.calls !== a.calls) return b.calls - a.calls;
+      return a.name.localeCompare(b.name);
+    });
+    return items.slice(0, 6);
+  }, [dashboard.pluginSkillMetrics, quotaMode]);
+
+  const displayedProjects =
+    effectiveListMode === "outside" ? outsideBuckets : realProjects.slice(0, 8);
+  const displayedChats = dashboard.recentChats.slice(0, 8);
+
+  const hasMoreProjects = effectiveListMode === "projects" && realProjects.length > 8;
+  const hasMoreChats = effectiveListMode === "chats" && dashboard.recentChats.length > 8;
+
+  const subagentCount = totals.subagentCount ?? 0;
+  const swarmCount = totals.swarmCount ?? 0;
+
+  return (
+    <div className="home-overview">
+      {activitySeries && (
+        <TokenActivityRibbon
+          series={activitySeries}
+          rangeLabel={rangeLabel}
+          quotaMode={quotaMode}
+        />
+      )}
+
+      <div className="home-overview-split">
+        {/* Left column: Activity insights + Models used */}
+        <div className="overview-col-left">
+          <section className="overview-section" aria-label="Activity insights">
+            <div className="overview-section-head">
+              <h2 className="overview-section-title">Activity insights</h2>
+            </div>
+
+            <div className="insight-rows">
+              <div className="insight-row">
+                <span className="insight-label">Context ceiling health</span>
+                <span className="insight-value insight-value-inline">
+                  {ctxHealth.measuredChatCount > 0 ? (
+                    <>
+                      <KpiStatusPill
+                        kind="contextHealth"
+                        ratio={ctxHealth.under80PctRatio}
+                        pillLabel={`${Math.round(ctxHealth.under80PctRatio * 100)}% <80%`}
+                        title="Context Ceiling Health"
+                        detail={`${ctxHealth.under80PctCount} of ${ctxHealth.measuredChatCount} measured chats stayed under 80% of their model's context ceiling (avg peak ${fmtK(ctxHealth.avgPeakContextTokens)}, max ${fmtK(ctxHealth.maxPeakContextTokens)}).`}
+                      />
+                      <span className="insight-muted tabular">
+                        {ctxHealth.warning80PctChats} ≥80% · {ctxHealth.critical95PctChats} ≥95%
+                        {ctxHealth.compactionEventCount > 0
+                          ? ` · ${formatCountLabel(ctxHealth.compactionEventCount, "compaction", "compactions")}`
+                          : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="insight-muted">No measured sessions</span>
+                  )}
+                </span>
+              </div>
+
+              <div className="insight-row">
+                <span className="insight-label">
+                  {activitySeries?.peakBucketLabel ?? "Peak activity"}
+                </span>
+                <span className="insight-value tabular">
+                  {activitySeries && activitySeries.peakBucketTokens > 0 ? (
+                    <>
+                      <strong>{fmtK(activitySeries.peakBucketTokens)}</strong>
+                      {activitySeries.peakBucketDate && (
+                        <span className="insight-muted">
+                          {" "}
+                          · {activitySeries.peakBucketDate}
+                        </span>
+                      )}
+                      {activitySeries.activeDays > 0 && (
+                        <span className="insight-muted">
+                          {" "}
+                          · {formatCountLabel(activitySeries.activeDays, "active day", "active days")}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="insight-muted">—</span>
+                  )}
+                </span>
+              </div>
+
+              {activitySeries?.longestChatId && activitySeries.longestChatActiveMs > 0 && (
+                <div className="insight-row">
+                  <span className="insight-label">Longest chat</span>
+                  <button
+                    type="button"
+                    className="overview-inline-link tabular"
+                    title={`Inspect "${activitySeries.longestChatTitle ?? activitySeries.longestChatId}"`}
+                    onClick={() => onSelectChat(activitySeries.longestChatId!)}
+                  >
+                    <strong>{fmtDuration(activitySeries.longestChatActiveMs)}</strong>
+                    <span className="insight-muted truncate">
+                      {" "}
+                      · {activitySeries.longestChatTitle ?? activitySeries.longestChatId}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <div className="insight-row">
+                <span className="insight-label">
+                  {!quotaMode &&
+                  totals.tokens.cacheSavingsUsd !== null &&
+                  totals.tokens.cacheSavingsUsd > 0
+                    ? "Cache savings"
+                    : "Fresh + Output"}
+                </span>
+                <span className="insight-value tabular">
+                  {!totals.tokens.hasTokenTelemetry ? (
+                    <span className="insight-muted">No token telemetry</span>
+                  ) : !quotaMode &&
+                    totals.tokens.cacheSavingsUsd !== null &&
+                    totals.tokens.cacheSavingsUsd > 0 ? (
+                    <>
+                      <strong>{fmtUsdCompact(totals.tokens.cacheSavingsUsd)} saved</strong>
+                      <span className="insight-muted">
+                        {" "}
+                        · {fmtK(freshOutput)} fresh+out
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>{fmtK(freshOutput)}</strong>
+                      <span className="insight-muted">
+                        {" "}
+                        · {fmtPct(totals.tokens.cacheHitRatio)} cache hit
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+
+              {(subagentCount > 0 || swarmCount > 0) && (
+                <div className="insight-row">
+                  <span className="insight-label">Orchestration</span>
+                  <span className="insight-value tabular">
+                    <strong>{formatCountLabel(subagentCount, "subagent", "subagents")}</strong>
+                    {swarmCount > 0 && (
+                      <span className="insight-muted">
+                        {" "}
+                        · {formatCountLabel(swarmCount, "swarm", "swarms")}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section
+            className="overview-section overview-models-section"
+            aria-label="Models used"
+          >
+            <div className="overview-section-head">
+              <h2 className="overview-section-title">
+                Models used{" "}
+                <span className="overview-section-sub">({rangeLabel})</span>
+              </h2>
+              <span className="overview-section-hint">
+                {hasModelTokens ? "Token share" : "Step share"}
+              </span>
+            </div>
+
+            {modelBreakdown.length === 0 ? (
+              <p className="overview-empty-note">
+                No model calls recorded in this window.
+              </p>
+            ) : (
+              <>
+                <div
+                  className="overview-model-bar"
+                  role="img"
+                  aria-label={modelBreakdown
+                    .map((m) => {
+                      const share = hasModelTokens ? m.tokenShare : m.stepShare;
+                      return `${m.model}: ${formatTokenSharePct(share, 1)}`;
+                    })
+                    .join(", ")}
+                >
+                  {modelBreakdown.map((m: ModelUsageMetric) => {
+                    const share = hasModelTokens ? m.tokenShare : m.stepShare;
+                    const widthPct = Math.max(0.5, share * 100);
+                    return (
+                      <span
+                        key={m.model}
+                        className="overview-model-seg"
+                        style={{
+                          width: `${widthPct}%`,
+                          background: modelColorMap.get(m.model) ?? "var(--chart-model)"
+                        }}
+                        title={`${m.model} · ${formatTokenSharePct(share, 1)}${m.totalTokens > 0 ? ` (${fmtK(m.totalTokens)})` : ""}`}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="overview-model-list">
+                  {topModels.map((m: ModelUsageMetric) => {
+                    const share = hasModelTokens ? m.tokenShare : m.stepShare;
+                    const avail = getModelAvailability(
+                      m.model,
+                      dashboard.pricingRules,
+                      dashboard.modelSignals,
+                      dashboard.latestGlobalActivityMs ?? 0
+                    );
+                    const hasCacheBase = m.inputTokens + m.cacheReadTokens > 0;
+                    const canRateModel =
+                      !quotaMode &&
+                      m.estimatedCostUsd === null &&
+                      !isUnpriceablePlaceholderModel(m.model);
+
+                    return (
+                      <div key={m.model} className="overview-model-row">
+                        <div className="overview-model-left">
+                          <span
+                            className="overview-model-dot"
+                            style={{
+                              background:
+                                modelColorMap.get(m.model) ?? "var(--chart-model)"
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span
+                            className={`overview-model-name truncate${avail.badge ? " model-name-retired" : ""}`}
+                            title={avail.reason ? `${m.model} · ${avail.reason}` : m.model}
+                          >
+                            {m.model}
+                          </span>
+                          {avail.badge && (
+                            <span className="model-retired-tag">{avail.badge}</span>
+                          )}
+                        </div>
+                        <div className="overview-model-right tabular">
+                          <strong>{formatTokenSharePct(share, 1)}</strong>
+                          <span className="insight-muted">
+                            {m.totalTokens > 0
+                              ? fmtK(m.totalTokens)
+                              : formatCountLabel(m.steps, "step", "steps")}
+                          </span>
+                          {quotaMode ? (
+                            hasCacheBase && (
+                              <span className="overview-meta-pill">
+                                {fmtPct(m.cacheHitRatio)} cache
+                              </span>
+                            )
+                          ) : canRateModel ? (
+                            <button
+                              type="button"
+                              className="overview-unpriced-btn"
+                              onClick={() => onOpenSettings(m.model)}
+                              title={`Set pricing rule for ${m.model}`}
+                            >
+                              Unpriced
+                            </button>
+                          ) : m.estimatedCostUsd !== null ? (
+                            <span className="overview-meta-pill">
+                              {fmtUsdCompact(m.estimatedCostUsd)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {modelBreakdown.length > 5 && (
+                  <button
+                    type="button"
+                    className="overview-more-link"
+                    onClick={() => onOpenTab("plugins")}
+                  >
+                    +{modelBreakdown.length - 5} more models →
+                  </button>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+
+        {/* Right column: Top plugins & skills */}
+        <div className="overview-col-right">
+          <section className="overview-section" aria-label="Top plugins and skills">
+            <div className="overview-section-head">
+              <h2 className="overview-section-title">
+                Top plugins &amp; skills{" "}
+                <span className="overview-section-sub">({rangeLabel})</span>
+              </h2>
+              <button
+                type="button"
+                className="overview-action-link"
+                onClick={() => onOpenTab("plugins")}
+              >
+                Leaderboard →
+              </button>
+            </div>
+
+            {topPlugins.length === 0 ? (
+              <p className="overview-empty-note">
+                No plugins or skills recorded in this window.
+              </p>
+            ) : (
+              <div className="overview-plugin-list">
+                {topPlugins.map((p: PluginSkillMetric) => {
+                  const primaryMetric = quotaMode
+                    ? p.tokenShare > 0
+                      ? formatTokenSharePct(p.tokenShare, 1)
+                      : fmtK(p.totalTokens)
+                    : p.drivenCostUsd !== null
+                      ? fmtUsdCompact(p.drivenCostUsd)
+                      : fmtK(p.totalTokens);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="overview-plugin-row"
+                      onClick={() => onOpenTab("plugins")}
+                      title={`Inspect ${p.name} in Plugins & Models leaderboard`}
+                    >
+                      <span className="overview-plugin-left">
+                        <span className="overview-plugin-chip truncate">
+                          {p.name}
+                        </span>
+                        {p.errors > 0 && (
+                          <span className="overview-flag overview-flag-danger tabular">
+                            {p.errors} err
+                          </span>
+                        )}
+                        {p.warningCount > 0 && (
+                          <span className="overview-flag overview-flag-warning tabular">
+                            {p.warningCount} warn
+                          </span>
+                        )}
+                      </span>
+                      <span className="overview-plugin-right tabular">
+                        <strong>{primaryMetric}</strong>
+                        <span className="insight-muted">
+                          {formatCountLabel(p.calls, "call", "calls")} ·{" "}
+                          {formatCountLabel(p.chatCount, "chat", "chats")}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* Bottom rounded card: Projects / Recent chats / Outside */}
+      <section className="home-glance-card" aria-label="Tracked projects and recent chats">
+        <div className="home-glance-header">
+          <div
+            className="home-glance-switcher"
+            role="group"
+            aria-label="Overview list switcher"
+          >
+            <button
+              type="button"
+              className={`home-glance-pill${effectiveListMode === "projects" ? " active" : ""}`}
+              aria-pressed={effectiveListMode === "projects"}
+              onClick={() => setListMode("projects")}
+            >
+              Projects ({realProjects.length})
+            </button>
+            <button
+              type="button"
+              className={`home-glance-pill${effectiveListMode === "chats" ? " active" : ""}`}
+              aria-pressed={effectiveListMode === "chats"}
+              onClick={() => setListMode("chats")}
+            >
+              Recent chats ({dashboard.recentChats.length})
+            </button>
+            {outsideBuckets.length > 0 && (
+              <button
+                type="button"
+                className={`home-glance-pill${effectiveListMode === "outside" ? " active" : ""}`}
+                aria-pressed={effectiveListMode === "outside"}
+                onClick={() => setListMode("outside")}
+              >
+                Outside ({outsideChatCount})
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="overview-action-link"
+            onClick={() =>
+              onOpenTab(effectiveListMode === "chats" ? "chats" : "projects")
+            }
+          >
+            Filter &amp; sort →
+          </button>
+        </div>
+
+        <div className="home-glance-list">
+          {effectiveListMode === "chats" ? (
+            displayedChats.length === 0 ? (
+              <div className="home-glance-empty">
+                <span>
+                  {timeRange !== "all"
+                    ? `No chats recorded in ${rangeLabel.toLowerCase()}.`
+                    : "No chats recorded yet."}
+                </span>
+                {timeRange !== "all" && onSelectTimeRange && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onSelectTimeRange("all")}
+                  >
+                    Show all time
+                  </button>
+                )}
+              </div>
+            ) : (
+              displayedChats.map((c: ConversationSummary) => {
+                const ring = chatHealthRing(c);
+                const cTok =
+                  c.tokens.inputTokens +
+                  c.tokens.cacheReadTokens +
+                  c.tokens.outputTokens;
+                const cFreshOut = c.tokens.inputTokens + c.tokens.outputTokens;
+                const cSharePct = formatTokenSharePct(cTok, grandTokens);
+                const primaryModel = c.models[0] ?? null;
+
+                return (
+                  <button
+                    key={c.conversationId}
+                    type="button"
+                    className="home-glance-row"
+                    onClick={() => onSelectChat(c.conversationId)}
+                  >
+                    <span className="home-glance-main">
+                      <span
+                        className={`health-ring health-ring-${ring.tone}`}
+                        title={ring.title}
+                        aria-hidden="true"
+                      />
+                      <span className="home-glance-text">
+                        <span className="home-glance-title-row">
+                          <span className="home-glance-name truncate">
+                            {c.title}
+                          </span>
+                          <RunStatusBadge runStatus={c.runStatus} />
+                        </span>
+                        <span className="home-glance-sub truncate">
+                          {c.projectName}
+                          {primaryModel ? ` · ${primaryModel}` : ""}
+                        </span>
+                      </span>
+                    </span>
+
+                    <span className="home-glance-mid tabular">
+                      <span>
+                        {c.tokens.hasTokenTelemetry ? fmtK(cTok) : "N/A (legacy)"}
+                      </span>
+                      <span className="home-glance-sub">
+                        {c.tokens.hasTokenTelemetry
+                          ? `${fmtPct(c.tokens.cacheHitRatio)} cache`
+                          : fmtDuration(c.time.activeMs)}
+                      </span>
+                    </span>
+
+                    <span className="home-glance-metric tabular">
+                      {quotaMode ? (
+                        c.tokens.hasTokenTelemetry && grandTokens > 0 ? (
+                          <>
+                            <strong>{cSharePct}</strong>
+                            <span className="home-glance-sub">
+                              {fmtK(cFreshOut)} fresh+out
+                            </span>
+                          </>
+                        ) : (
+                          <span className="insight-muted">—</span>
+                        )
+                      ) : (
+                        <>
+                          <CostCell
+                            estimatedCostUsd={c.tokens.estimatedCostUsd}
+                            unpricedModels={c.tokens.unpricedModels}
+                          />
+                          <span className="home-glance-sub">
+                            {fmtDuration(c.time.activeMs)}
+                          </span>
+                        </>
+                      )}
+                    </span>
+
+                    <span className="home-glance-chevron" aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                );
+              })
+            )
+          ) : displayedProjects.length === 0 ? (
+            <div className="home-glance-empty">
+              <span>
+                {timeRange !== "all"
+                  ? `No projects active in ${rangeLabel.toLowerCase()}.`
+                  : "No tracked projects recorded yet."}
+              </span>
+              {timeRange !== "all" && onSelectTimeRange && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onSelectTimeRange("all")}
+                >
+                  Show all time
+                </button>
+              )}
+            </div>
+          ) : (
+            displayedProjects.map((p: ProjectSummary) => {
+              const ring = projectHealthRing(p);
+              const pTok =
+                p.tokens.inputTokens +
+                p.tokens.cacheReadTokens +
+                p.tokens.outputTokens;
+              const pFreshOut = p.tokens.inputTokens + p.tokens.outputTokens;
+              const pSharePct = formatTokenSharePct(pTok, grandTokens);
+
+              return (
+                <button
+                  key={p.projectPath}
+                  type="button"
+                  className="home-glance-row"
+                  onClick={() => onSelectProject(p.projectPath)}
+                >
+                  <span className="home-glance-main">
+                    <span
+                      className={`health-ring health-ring-${ring.tone}`}
+                      title={ring.title}
+                      aria-hidden="true"
+                    />
+                    <span className="home-glance-text">
+                      <span className="home-glance-title-row">
+                        <span className="home-glance-name truncate">
+                          {p.projectName}
+                        </span>
+                        {isStandaloneConversationsProject(p.projectPath) && (
+                          <span className="badge badge-neutral">Standalone</span>
+                        )}
+                      </span>
+                      <span className="home-glance-sub truncate">
+                        {formatCountLabel(p.chatCount, "chat", "chats")}
+                        {p.subagentCount > 0
+                          ? ` · ${formatCountLabel(p.subagentCount, "subagent", "subagents")}`
+                          : ""}{" "}
+                        · {projectSubtitle(p.projectPath)}
+                      </span>
+                    </span>
+                  </span>
+
+                  <span className="home-glance-mid tabular">
+                    <span>
+                      {p.tokens.hasTokenTelemetry ? fmtK(pTok) : "N/A (legacy)"}
+                    </span>
+                    <span className="home-glance-sub">
+                      {p.tokens.hasTokenTelemetry
+                        ? `${fmtPct(p.tokens.cacheHitRatio)} cache`
+                        : fmtDuration(p.time.activeMs)}
+                    </span>
+                  </span>
+
+                  <span className="home-glance-metric tabular">
+                    {quotaMode ? (
+                      p.tokens.hasTokenTelemetry && grandTokens > 0 ? (
+                        <>
+                          <strong>{pSharePct}</strong>
+                          <span className="home-glance-sub">
+                            {fmtK(pFreshOut)} fresh+out
+                          </span>
+                        </>
+                      ) : (
+                        <span className="insight-muted">—</span>
+                      )
+                    ) : (
+                      <>
+                        <CostCell
+                          estimatedCostUsd={p.tokens.estimatedCostUsd}
+                          unpricedModels={p.tokens.unpricedModels}
+                        />
+                        <span className="home-glance-sub">
+                          {fmtDuration(p.time.activeMs)}
+                        </span>
+                      </>
+                    )}
+                  </span>
+
+                  <span className="home-glance-chevron" aria-hidden="true">
+                    ›
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+
+        {(hasMoreProjects || hasMoreChats) && (
+          <div className="home-glance-footer">
+            <button
+              type="button"
+              className="overview-more-link"
+              onClick={() =>
+                onOpenTab(effectiveListMode === "chats" ? "chats" : "projects")
+              }
+            >
+              {hasMoreProjects
+                ? `View all ${realProjects.length} projects →`
+                : `View all ${dashboard.recentChats.length} recent chats →`}
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
