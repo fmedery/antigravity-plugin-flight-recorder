@@ -55,6 +55,7 @@ import {
   normalizeBillingPlanId
 } from "../src/shared/pricing.js";
 import {
+  buildActivitySeries,
   computeLocalPresetSinceMs,
   computePriorTimeRangeBounds,
   FIVE_HOURS_MS,
@@ -5222,6 +5223,296 @@ test("ProjectOverview, ModelBreakdownPanel, and ChatDetailView SSR render calibr
     assert.doesNotMatch(transcriptIdleChatHtml, /% thinking/);
     assert.doesNotMatch(transcriptIdleChatHtml, /N\/A/);
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("buildActivitySeries buckets 5h, today, 7d, 30d, all, empty, legacy, and resumed multi-day chats", () => {
+  const untilMs = new Date(2026, 10, 30, 15, 30, 0, 0).getTime(); // Nov 30, 2026 15:30 local
+  const hourMs = 60 * 60 * 1000;
+  const dayMs = 24 * hourMs;
+
+  // 1. "5h" preset: 10 x 30m buckets, multi-day chat resumed inside last 5h must not leak old steps
+  const fiveHBounds = resolveTimeRangeBounds({ preset: "5h", untilMs }, untilMs);
+  const fiveHSeries = buildActivitySeries(
+    [
+      // Old step from 2 days earlier on the same chat
+      {
+        conversationId: "chat-resumed",
+        createdAtMs: untilMs - 2 * dayMs,
+        inputTokens: 400_000,
+        cacheReadTokens: 100_000,
+        outputTokens: 50_000
+      },
+      // Resumed step 20m ago inside bucket 9
+      {
+        conversationId: "chat-resumed",
+        createdAtMs: untilMs - 20 * 60 * 1000,
+        inputTokens: 10_000,
+        cacheReadTokens: 30_000,
+        outputTokens: 5_000
+      },
+      // Second chat 2h 10m ago
+      {
+        conversationId: "chat-fresh",
+        createdAtMs: untilMs - 130 * 60 * 1000,
+        inputTokens: 20_000,
+        cacheReadTokens: 40_000,
+        outputTokens: 10_000
+      }
+    ],
+    [
+      {
+        conversationId: "chat-resumed",
+        title: "Long multi-day refactor",
+        startedAtMs: untilMs - 2 * dayMs,
+        endedAtMs: untilMs - 20 * 60 * 1000,
+        activeMs: 7_200_000,
+        hasTokenTelemetry: true,
+        inputTokens: 410_000,
+        cacheReadTokens: 130_000,
+        outputTokens: 55_000
+      },
+      {
+        conversationId: "chat-fresh",
+        title: "Quick fix",
+        startedAtMs: untilMs - 135 * 60 * 1000,
+        endedAtMs: untilMs - 125 * 60 * 1000,
+        activeMs: 600_000,
+        hasTokenTelemetry: true,
+        inputTokens: 20_000,
+        cacheReadTokens: 40_000,
+        outputTokens: 10_000
+      }
+    ],
+    fiveHBounds
+  );
+  assert.equal(fiveHSeries.granularity, "30m");
+  assert.equal(fiveHSeries.peakBucketLabel, "Peak 30m");
+  assert.equal(fiveHSeries.buckets.length, 10);
+  const fiveHTotal = fiveHSeries.buckets.reduce((s, b) => s + b.totalTokens, 0);
+  assert.equal(fiveHTotal, 45_000 + 70_000);
+  assert.equal(fiveHSeries.peakBucketTokens, 70_000);
+  assert.ok(fiveHSeries.peakBucketDate);
+  assert.equal(fiveHSeries.longestChatId, "chat-resumed");
+  assert.equal(fiveHSeries.longestChatTitle, "Long multi-day refactor");
+  assert.equal(fiveHSeries.longestChatActiveMs, 7_200_000);
+  assert.equal(fiveHSeries.activeDays, 1);
+
+  // 2. "today" preset: hourly buckets (min 6, max 24)
+  const earlyMorningMs = new Date(2026, 10, 30, 1, 20, 0, 0).getTime();
+  const earlyTodayBounds = resolveTimeRangeBounds(
+    { preset: "today", untilMs: earlyMorningMs },
+    earlyMorningMs
+  );
+  const earlyTodaySeries = buildActivitySeries([], [], earlyTodayBounds);
+  assert.equal(earlyTodaySeries.granularity, "hour");
+  assert.equal(earlyTodaySeries.peakBucketLabel, "Peak hour");
+  assert.equal(earlyTodaySeries.buckets.length, 6);
+  assert.equal(earlyTodaySeries.peakBucketTokens, 0);
+  assert.equal(earlyTodaySeries.peakBucketDate, null);
+
+  const afternoonTodayBounds = resolveTimeRangeBounds({ preset: "today", untilMs }, untilMs);
+  const afternoonTodaySeries = buildActivitySeries([], [], afternoonTodayBounds);
+  assert.equal(afternoonTodaySeries.buckets.length, 16); // 00:00..15:00 inclusive
+
+  // 3. "7d" preset: 7 daily buckets + distinct chatCount + activeDays
+  const sevenDBounds = resolveTimeRangeBounds({ preset: "7d", untilMs }, untilMs);
+  const dayA = new Date(2026, 10, 27, 10, 0, 0, 0).getTime();
+  const dayB = new Date(2026, 10, 29, 14, 0, 0, 0).getTime();
+  const sevenDSeries = buildActivitySeries(
+    [
+      { conversationId: "c1", createdAtMs: dayA, inputTokens: 1_000, cacheReadTokens: 2_000, outputTokens: 500 },
+      { conversationId: "c1", createdAtMs: dayA + 60_000, inputTokens: 2_000, cacheReadTokens: 3_000, outputTokens: 500 },
+      { conversationId: "c2", createdAtMs: dayA + 120_000, inputTokens: 5_000, cacheReadTokens: 5_000, outputTokens: 1_000 },
+      { conversationId: "c3", createdAtMs: dayB, inputTokens: 3_000, cacheReadTokens: 1_000, outputTokens: 500 }
+    ],
+    [
+      { conversationId: "c1", title: "Alpha", startedAtMs: dayA, endedAtMs: dayA + 60_000, activeMs: 120_000, hasTokenTelemetry: true, inputTokens: 3_000, cacheReadTokens: 5_000, outputTokens: 1_000 },
+      { conversationId: "c2", title: "Beta", startedAtMs: dayA + 120_000, endedAtMs: dayA + 300_000, activeMs: 420_000, hasTokenTelemetry: true, inputTokens: 5_000, cacheReadTokens: 5_000, outputTokens: 1_000 },
+      { conversationId: "c3", title: "Gamma", startedAtMs: dayB, endedAtMs: dayB + 60_000, activeMs: 90_000, hasTokenTelemetry: true, inputTokens: 3_000, cacheReadTokens: 1_000, outputTokens: 500 }
+    ],
+    sevenDBounds
+  );
+  assert.equal(sevenDSeries.granularity, "day");
+  assert.equal(sevenDSeries.peakBucketLabel, "Peak day");
+  assert.equal(sevenDSeries.buckets.length, 7);
+  assert.equal(sevenDSeries.activeDays, 2);
+  const nov27Bucket = sevenDSeries.buckets.find((b) => b.label === "Nov 27");
+  assert.ok(nov27Bucket);
+  assert.equal(nov27Bucket.chatCount, 2); // c1 deduplicated + c2
+  assert.equal(nov27Bucket.totalTokens, 20_000);
+  assert.equal(nov27Bucket.freshOutputTokens, 10_000);
+  assert.equal(sevenDSeries.peakBucketTokens, 20_000);
+  assert.equal(sevenDSeries.peakBucketDate, "Nov 27");
+  assert.equal(sevenDSeries.longestChatId, "c2");
+
+  // 4. "30d" preset: 30 daily buckets with sparse 7-day axisLabel ticks
+  const thirtyDBounds = resolveTimeRangeBounds({ preset: "30d", untilMs }, untilMs);
+  const thirtyDSeries = buildActivitySeries([], [], thirtyDBounds);
+  assert.equal(thirtyDSeries.granularity, "day");
+  assert.equal(thirtyDSeries.buckets.length, 30);
+  const nonEmptyTicks = thirtyDSeries.buckets.filter((b) => b.axisLabel.length > 0);
+  assert.ok(nonEmptyTicks.length >= 4 && nonEmptyTicks.length <= 6);
+  assert.ok(thirtyDSeries.buckets[0].axisLabel.length > 0);
+  assert.ok(thirtyDSeries.buckets[7].axisLabel.length > 0);
+  assert.ok(thirtyDSeries.buckets[29].axisLabel.length > 0);
+  assert.equal(thirtyDSeries.buckets[1].axisLabel, "");
+
+  // 5. "all" preset adaptive granularity <= 30 bars
+  const allShortSeries = buildActivitySeries(
+    [{ conversationId: "s1", createdAtMs: untilMs - 10 * dayMs, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    [{ conversationId: "s1", title: "Short", startedAtMs: untilMs - 10 * dayMs, endedAtMs: untilMs - 10 * dayMs, activeMs: 10_000, hasTokenTelemetry: true, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    { preset: "all", sinceMs: null, untilMs }
+  );
+  assert.equal(allShortSeries.granularity, "day");
+  assert.equal(allShortSeries.peakBucketLabel, "Peak day");
+  assert.ok(allShortSeries.buckets.length <= 30 && allShortSeries.buckets.length >= 10);
+
+  const allMidSeries = buildActivitySeries(
+    [{ conversationId: "m1", createdAtMs: untilMs - 90 * dayMs, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    [{ conversationId: "m1", title: "Mid", startedAtMs: untilMs - 90 * dayMs, endedAtMs: untilMs - 90 * dayMs, activeMs: 10_000, hasTokenTelemetry: true, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    { preset: "all", sinceMs: null, untilMs }
+  );
+  assert.equal(allMidSeries.granularity, "week");
+  assert.equal(allMidSeries.peakBucketLabel, "Peak week");
+  assert.ok(allMidSeries.buckets.length <= 30 && allMidSeries.buckets.length >= 12);
+
+  const allLongSeries = buildActivitySeries(
+    [{ conversationId: "l1", createdAtMs: untilMs - 400 * dayMs, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    [{ conversationId: "l1", title: "Long", startedAtMs: untilMs - 400 * dayMs, endedAtMs: untilMs - 400 * dayMs, activeMs: 10_000, hasTokenTelemetry: true, inputTokens: 500, cacheReadTokens: 0, outputTokens: 100 }],
+    { preset: "all", sinceMs: null, untilMs }
+  );
+  assert.equal(allLongSeries.granularity, "month");
+  assert.equal(allLongSeries.peakBucketLabel, "Peak month");
+  assert.ok(allLongSeries.buckets.length <= 30 && allLongSeries.buckets.length >= 13);
+
+  // 6. Legacy zero-token chats keep 0 tokens while recording chatCount, activeDays, and longest chat
+  const legacySeries = buildActivitySeries(
+    [],
+    [
+      {
+        conversationId: "legacy-1",
+        title: "Legacy chat",
+        startedAtMs: dayB,
+        endedAtMs: dayB + 60_000,
+        activeMs: 180_000,
+        hasTokenTelemetry: false,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0
+      }
+    ],
+    sevenDBounds
+  );
+  assert.equal(legacySeries.peakBucketTokens, 0);
+  assert.equal(legacySeries.peakBucketDate, null);
+  assert.equal(legacySeries.activeDays, 1);
+  assert.equal(legacySeries.longestChatId, "legacy-1");
+  const nov29Legacy = legacySeries.buckets.find((b) => b.label === "Nov 29");
+  assert.ok(nov29Legacy);
+  assert.equal(nov29Legacy.chatCount, 1);
+  assert.equal(nov29Legacy.totalTokens, 0);
+});
+
+test("buildDashboardData populates activitySeries from SQLite planner_steps", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-activity-series-"));
+  const db = new TrackerDatabase(path.join(tmpDir, "tracker.db"));
+  try {
+    const untilMs = new Date(2026, 10, 30, 16, 0, 0, 0).getTime();
+    const tStep1 = new Date(2026, 10, 28, 11, 0, 0, 0).getTime();
+    const tStep2 = new Date(2026, 10, 30, 10, 0, 0, 0).getTime();
+
+    const parsed: ParsedTranscript = {
+      conversationId: "conv-act-1",
+      transcriptPath: "/tmp/conv-act-1.jsonl",
+      title: "Build dashboard ribbon",
+      startedAtMs: tStep1,
+      endedAtMs: tStep2 + 5_000,
+      models: ["gemini-2.5-pro"],
+      slashCommands: [],
+      candidatePaths: ["/proj/activity-app/src/index.ts"],
+      hasTokenTelemetry: true,
+      turns: [
+        {
+          turnIndex: 0,
+          stepIndex: 0,
+          createdAtMs: tStep1,
+          promptText: "Build ribbon",
+          promptPreview: "Build ribbon",
+          promptBytes: 12,
+          slashCommand: null
+        },
+        {
+          turnIndex: 1,
+          stepIndex: 2,
+          createdAtMs: tStep2,
+          promptText: "Polish",
+          promptPreview: "Polish",
+          promptBytes: 6,
+          slashCommand: null
+        }
+      ],
+      plannerSteps: [
+        {
+          stepIndex: 1,
+          turnIndex: 0,
+          model: "gemini-2.5-pro",
+          createdAtMs: tStep1,
+          inputTokens: 12_000,
+          cacheReadTokens: 28_000,
+          outputTokens: 2_000,
+          totalContextTokens: 40_000,
+          thinkingChars: 0,
+          contentChars: 200,
+          toolCallCount: 0,
+          status: "DONE"
+        },
+        {
+          stepIndex: 3,
+          turnIndex: 1,
+          model: "gemini-2.5-pro",
+          createdAtMs: tStep2,
+          inputTokens: 20_000,
+          cacheReadTokens: 80_000,
+          outputTokens: 5_000,
+          totalContextTokens: 100_000,
+          thinkingChars: 0,
+          contentChars: 300,
+          toolCallCount: 0,
+          status: "DONE"
+        }
+      ],
+      toolCalls: []
+    };
+
+    const analyzed = analyzeConversation(parsed, [], {
+      surface: "cli",
+      projectPath: "/proj/activity-app",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null
+    });
+    db.upsertConversation(analyzed);
+
+    const dashboard = buildDashboardData(db, { preset: "30d", untilMs });
+    assert.ok(dashboard.activitySeries);
+    assert.equal(dashboard.activitySeries.granularity, "day");
+    assert.equal(dashboard.activitySeries.buckets.length, 30);
+    assert.equal(dashboard.activitySeries.activeDays, 2);
+    assert.equal(dashboard.activitySeries.peakBucketLabel, "Peak day");
+    assert.equal(dashboard.activitySeries.peakBucketTokens, 105_000);
+    assert.equal(dashboard.activitySeries.peakBucketDate, "Nov 30");
+    assert.equal(dashboard.activitySeries.longestChatId, "conv-act-1");
+    assert.equal(dashboard.activitySeries.longestChatTitle, "Build dashboard ribbon");
+    const totalFromBuckets = dashboard.activitySeries.buckets.reduce(
+      (sum, b) => sum + b.totalTokens,
+      0
+    );
+    assert.equal(totalFromBuckets, 42_000 + 105_000);
+  } finally {
+    db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

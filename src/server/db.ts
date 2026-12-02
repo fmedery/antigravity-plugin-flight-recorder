@@ -41,6 +41,7 @@ import {
   isVirtualProjectPath,
   UNASSIGNED_PROJECT_PATH
 } from "../shared/projects.js";
+import type { StepTokenActivitySample } from "../shared/timeRange.js";
 import type {
   BillingPlanId,
   ChildConversationLink,
@@ -1192,6 +1193,49 @@ export class TrackerDatabase {
       .prepare("SELECT * FROM conversations ORDER BY ended_at_ms DESC")
       .all() as Array<Record<string, unknown>>;
     return rows.map(mapStoredConversationRow);
+  }
+
+  getStepTokenActivity(sinceMs?: number | null): StepTokenActivitySample[] {
+    const hasSince = typeof sinceMs === "number" && Number.isFinite(sinceMs) && sinceMs > 0;
+    const rows = (
+      hasSince
+        ? this.db
+            .prepare(`
+              SELECT
+                ps.conversation_id,
+                ps.created_at_ms,
+                ps.input_tokens,
+                ps.cache_read_tokens,
+                ps.output_tokens
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              WHERE ps.created_at_ms >= ?
+                 OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?
+              ORDER BY ps.created_at_ms ASC
+            `)
+            .all(sinceMs, sinceMs)
+        : this.db
+            .prepare(`
+              SELECT
+                ps.conversation_id,
+                ps.created_at_ms,
+                ps.input_tokens,
+                ps.cache_read_tokens,
+                ps.output_tokens
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              ORDER BY ps.created_at_ms ASC
+            `)
+            .all()
+    ) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      conversationId: String(r.conversation_id),
+      createdAtMs: Number(r.created_at_ms ?? 0),
+      inputTokens: Number(r.input_tokens ?? 0),
+      cacheReadTokens: Number(r.cache_read_tokens ?? 0),
+      outputTokens: Number(r.output_tokens ?? 0)
+    }));
   }
 
   getTurnsForConversation(conversationId: string): TurnRecord[] {

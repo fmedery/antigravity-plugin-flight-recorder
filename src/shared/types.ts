@@ -435,10 +435,38 @@ export interface ProjectDetail {
   periodComparison: PeriodComparison | null;
 }
 
+export type ActivityGranularity = "30m" | "hour" | "day" | "week" | "month";
+
+export interface ActivityBucket {
+  startMs: number;
+  endMs: number;
+  label: string;
+  axisLabel: string;
+  totalTokens: number;
+  freshOutputTokens: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  chatCount: number;
+}
+
+export interface ActivitySeries {
+  granularity: ActivityGranularity;
+  peakBucketLabel: string;
+  peakBucketTokens: number;
+  peakBucketDate: string | null;
+  longestChatActiveMs: number;
+  longestChatTitle: string | null;
+  longestChatId: string | null;
+  activeDays: number;
+  buckets: ActivityBucket[];
+}
+
 export interface DashboardData {
   generatedAtMs: number;
   timeRange: TimeRangeWindow;
   periodComparison: PeriodComparison | null;
+  activitySeries?: ActivitySeries;
   totals: {
     projectCount: number;
     chatCount: number;

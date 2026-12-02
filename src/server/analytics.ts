@@ -12,6 +12,7 @@ import {
   UNASSIGNED_PROJECT_PATH
 } from "../shared/projects.js";
 import {
+  buildActivitySeries,
   computePriorTimeRangeBounds,
   resolveTimeRangeBounds,
   type TimeRangeQuery
@@ -3254,6 +3255,27 @@ export function buildDashboardData(
   const { signals: modelSignals, latestGlobalActivityMs } =
     db.getModelAvailabilitySignals();
 
+  const allRowIds = new Set(allRows.map((r) => r.conversationId));
+  const stepActivity = db.getStepTokenActivity(bounds.sinceMs);
+  const activitySeries = buildActivitySeries(
+    stepActivity,
+    allRows.map((r) => ({
+      conversationId: r.conversationId,
+      title: r.title,
+      startedAtMs: r.startedAtMs,
+      endedAtMs: r.endedAtMs,
+      activeMs: r.activeMs,
+      hasTokenTelemetry: r.hasTokenTelemetry,
+      inputTokens: r.inputTokens,
+      cacheReadTokens: r.cacheReadTokens,
+      outputTokens: r.outputTokens,
+      isSubagent: Boolean(
+        r.parentConversationId && allRowIds.has(r.parentConversationId)
+      )
+    })),
+    bounds
+  );
+
   return {
     generatedAtMs: Date.now(),
     timeRange: {
@@ -3264,6 +3286,7 @@ export function buildDashboardData(
       lastActivityMs
     },
     periodComparison,
+    activitySeries,
     totals: {
       projectCount: projects.filter((p) => !isVirtualProjectPath(p.projectPath))
         .length,

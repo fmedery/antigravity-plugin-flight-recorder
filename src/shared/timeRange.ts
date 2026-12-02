@@ -1,4 +1,9 @@
-import type { TimeRangePreset } from "./types.js";
+import type {
+  ActivityBucket,
+  ActivityGranularity,
+  ActivitySeries,
+  TimeRangePreset
+} from "./types.js";
 
 export interface TimeRangePresetOption {
   key: TimeRangePreset;
@@ -138,5 +143,384 @@ export function computePriorTimeRangeBounds(bounds: {
     priorSinceMs,
     priorUntilMs: bounds.sinceMs,
     label
+  };
+}
+
+export interface StepTokenActivitySample {
+  conversationId: string;
+  createdAtMs: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+}
+
+export interface ConversationActivitySample {
+  conversationId: string;
+  title: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  activeMs: number;
+  hasTokenTelemetry: boolean;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  isSubagent?: boolean;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+] as const;
+
+function localMidnightMs(ms: number): number {
+  const d = new Date(ms);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatMonthDay(ms: number): string {
+  const d = new Date(ms);
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function formatMonthYear(ms: number): string {
+  const d = new Date(ms);
+  return `${SHORT_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function formatClockHm(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function makeEmptyBucket(
+  startMs: number,
+  endMs: number,
+  label: string,
+  axisLabel: string
+): ActivityBucket {
+  return {
+    startMs,
+    endMs,
+    label,
+    axisLabel,
+    totalTokens: 0,
+    freshOutputTokens: 0,
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    outputTokens: 0,
+    chatCount: 0
+  };
+}
+
+function applySparseAxisLabels(
+  buckets: ActivityBucket[],
+  tickFormatter: (b: ActivityBucket) => string,
+  strideOverride?: number
+): void {
+  const n = buckets.length;
+  if (n === 0) return;
+  if (n <= 7) {
+    for (const b of buckets) {
+      b.axisLabel = tickFormatter(b);
+    }
+    return;
+  }
+  const stride = strideOverride ?? Math.max(2, Math.ceil((n - 1) / 4));
+  for (let i = 0; i < n; i++) {
+    const isEdge = i === 0 || i === n - 1;
+    const isTick = i % stride === 0 && n - 1 - i >= Math.max(2, Math.floor(stride / 2));
+    buckets[i].axisLabel = isEdge || isTick ? tickFormatter(buckets[i]) : "";
+  }
+}
+
+function buildBucketShells(
+  steps: StepTokenActivitySample[],
+  conversations: ConversationActivitySample[],
+  bounds: { preset: TimeRangePreset; sinceMs: number | null; untilMs: number }
+): {
+  granularity: ActivityGranularity;
+  peakBucketLabel: string;
+  buckets: ActivityBucket[];
+} {
+  const untilMs =
+    Number.isFinite(bounds.untilMs) && bounds.untilMs > 0 ? bounds.untilMs : Date.now();
+
+  if (bounds.preset === "5h") {
+    const rawStart = bounds.sinceMs ?? untilMs - FIVE_HOURS_MS;
+    const windowStart = rawStart < untilMs ? rawStart : untilMs - FIVE_HOURS_MS;
+    const span = Math.max(1, (untilMs - windowStart) / 10);
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < 10; i++) {
+      const startMs = Math.round(windowStart + i * span);
+      const endMs = i === 9 ? untilMs : Math.round(windowStart + (i + 1) * span);
+      const label = `${formatClockHm(startMs)}–${formatClockHm(endMs)}`;
+      const axisLabel =
+        i === 0 || i === 3 || i === 6 || i === 9 ? formatClockHm(startMs) : "";
+      buckets.push(makeEmptyBucket(startMs, endMs, label, axisLabel));
+    }
+    return { granularity: "30m", peakBucketLabel: "Peak 30m", buckets };
+  }
+
+  if (bounds.preset === "today") {
+    const dayStart = bounds.sinceMs ?? localMidnightMs(untilMs);
+    const currentHour = Math.floor(Math.max(0, untilMs - dayStart) / HOUR_MS);
+    const count = Math.min(24, Math.max(6, currentHour + 1));
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < count; i++) {
+      const startMs = dayStart + i * HOUR_MS;
+      const endMs = dayStart + (i + 1) * HOUR_MS;
+      const label = `${formatClockHm(startMs)}–${formatClockHm(endMs)}`;
+      buckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    const stride = count <= 8 ? 2 : count <= 14 ? 3 : 4;
+    applySparseAxisLabels(buckets, (b) => formatClockHm(b.startMs), stride);
+    return { granularity: "hour", peakBucketLabel: "Peak hour", buckets };
+  }
+
+  if (bounds.preset === "7d") {
+    const startBase = new Date(
+      bounds.sinceMs ?? computeLocalPresetSinceMs("7d", untilMs) ?? localMidnightMs(untilMs)
+    );
+    const y = startBase.getFullYear();
+    const m = startBase.getMonth();
+    const d = startBase.getDate();
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < 7; i++) {
+      const startMs = new Date(y, m, d + i).getTime();
+      const endMs = new Date(y, m, d + i + 1).getTime();
+      const label = formatMonthDay(startMs);
+      buckets.push(makeEmptyBucket(startMs, endMs, label, label));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets };
+  }
+
+  if (bounds.preset === "30d") {
+    const startBase = new Date(
+      bounds.sinceMs ?? computeLocalPresetSinceMs("30d", untilMs) ?? localMidnightMs(untilMs)
+    );
+    const y = startBase.getFullYear();
+    const m = startBase.getMonth();
+    const d = startBase.getDate();
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < 30; i++) {
+      const startMs = new Date(y, m, d + i).getTime();
+      const endMs = new Date(y, m, d + i + 1).getTime();
+      const label = formatMonthDay(startMs);
+      const axisLabel =
+        i === 0 || i === 7 || i === 14 || i === 21 || i === 29 ? label : "";
+      buckets.push(makeEmptyBucket(startMs, endMs, label, axisLabel));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets };
+  }
+
+  // "all" preset: adaptive buckets capped at <= 30 bars
+  let earliestMs = Number.POSITIVE_INFINITY;
+  for (const s of steps) {
+    if (s.createdAtMs > 0 && s.createdAtMs <= untilMs && s.createdAtMs < earliestMs) {
+      earliestMs = s.createdAtMs;
+    }
+  }
+  for (const c of conversations) {
+    const candidate = c.startedAtMs > 0 ? c.startedAtMs : c.endedAtMs;
+    if (candidate > 0 && candidate <= untilMs && candidate < earliestMs) {
+      earliestMs = candidate;
+    }
+  }
+
+  const u = new Date(untilMs);
+  if (!Number.isFinite(earliestMs)) {
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < 7; i++) {
+      const startMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - (6 - i)).getTime();
+      const endMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - (5 - i)).getTime();
+      const label = formatMonthDay(startMs);
+      buckets.push(makeEmptyBucket(startMs, endMs, label, label));
+    }
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets };
+  }
+
+  const endMid = localMidnightMs(untilMs);
+  const startMid = localMidnightMs(earliestMs);
+  const daySpan = Math.max(1, Math.round((endMid - startMid) / DAY_MS) + 1);
+
+  if (daySpan <= 30) {
+    const count = Math.min(30, Math.max(7, daySpan));
+    const buckets: ActivityBucket[] = [];
+    for (let i = 0; i < count; i++) {
+      const offset = count - 1 - i;
+      const startMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - offset).getTime();
+      const endMs = new Date(u.getFullYear(), u.getMonth(), u.getDate() - offset + 1).getTime();
+      const label = formatMonthDay(startMs);
+      buckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    applySparseAxisLabels(buckets, (b) => b.label, count >= 24 ? 7 : undefined);
+    return { granularity: "day", peakBucketLabel: "Peak day", buckets };
+  }
+
+  if (daySpan <= 180) {
+    const startDate = new Date(startMid);
+    const dowMondayZero = (startDate.getDay() + 6) % 7;
+    const baseY = startDate.getFullYear();
+    const baseM = startDate.getMonth();
+    const baseD = startDate.getDate() - dowMondayZero;
+    const rawBuckets: ActivityBucket[] = [];
+    for (let w = 0; w < 60; w++) {
+      const startMs = new Date(baseY, baseM, baseD + w * 7).getTime();
+      if (startMs > endMid) break;
+      const endMs = new Date(baseY, baseM, baseD + (w + 1) * 7).getTime();
+      const label = `${formatMonthDay(startMs)}–${formatMonthDay(endMs - 1)}`;
+      rawBuckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+    }
+    const buckets = rawBuckets.length > 30 ? rawBuckets.slice(-30) : rawBuckets;
+    applySparseAxisLabels(buckets, (b) => formatMonthDay(b.startMs));
+    return { granularity: "week", peakBucketLabel: "Peak week", buckets };
+  }
+
+  const startDate = new Date(startMid);
+  const totalMonths =
+    (u.getFullYear() - startDate.getFullYear()) * 12 +
+    (u.getMonth() - startDate.getMonth()) +
+    1;
+  const count = Math.min(30, Math.max(1, totalMonths));
+  const buckets: ActivityBucket[] = [];
+  for (let i = 0; i < count; i++) {
+    const mOffset = count - 1 - i;
+    const startMs = new Date(u.getFullYear(), u.getMonth() - mOffset, 1).getTime();
+    const endMs = new Date(u.getFullYear(), u.getMonth() - mOffset + 1, 1).getTime();
+    const label = formatMonthYear(startMs);
+    buckets.push(makeEmptyBucket(startMs, endMs, label, ""));
+  }
+  applySparseAxisLabels(buckets, (b) => formatMonthYear(b.startMs));
+  return { granularity: "month", peakBucketLabel: "Peak month", buckets };
+}
+
+function findBucketIndex(buckets: ActivityBucket[], ts: number): number {
+  if (buckets.length === 0 || !Number.isFinite(ts) || ts <= 0) return -1;
+  if (ts < buckets[0].startMs) return -1;
+  const lastIdx = buckets.length - 1;
+  for (let i = 0; i < lastIdx; i++) {
+    if (ts >= buckets[i].startMs && ts < buckets[i].endMs) return i;
+  }
+  if (ts >= buckets[lastIdx].startMs && ts <= buckets[lastIdx].endMs) {
+    return lastIdx;
+  }
+  return -1;
+}
+
+/**
+ * Buckets real timestamped planner steps (with fallback to stepless/db-only
+ * conversations) into a deterministic `ActivitySeries` for the Overview ribbon.
+ */
+export function buildActivitySeries(
+  steps: StepTokenActivitySample[],
+  conversations: ConversationActivitySample[],
+  bounds: { preset: TimeRangePreset; sinceMs: number | null; untilMs: number }
+): ActivitySeries {
+  const { granularity, peakBucketLabel, buckets } = buildBucketShells(
+    steps,
+    conversations,
+    bounds
+  );
+  const bucketChatSets = buckets.map(() => new Set<string>());
+  const activeDayKeys = new Set<string>();
+  const convIdsWithAnyStep = new Set<string>();
+  const convIdsWithWindowStep = new Set<string>();
+
+  for (const s of steps) {
+    if (s.conversationId) {
+      convIdsWithAnyStep.add(s.conversationId);
+    }
+    const idx = findBucketIndex(buckets, s.createdAtMs);
+    if (idx < 0) continue;
+    const bucket = buckets[idx];
+    const input = Math.max(0, Number(s.inputTokens) || 0);
+    const cacheRead = Math.max(0, Number(s.cacheReadTokens) || 0);
+    const output = Math.max(0, Number(s.outputTokens) || 0);
+    bucket.inputTokens += input;
+    bucket.cacheReadTokens += cacheRead;
+    bucket.outputTokens += output;
+    bucket.freshOutputTokens += input + output;
+    bucket.totalTokens += input + cacheRead + output;
+    if (s.conversationId) {
+      bucketChatSets[idx].add(s.conversationId);
+      convIdsWithWindowStep.add(s.conversationId);
+    }
+    activeDayKeys.add(localDayKey(s.createdAtMs));
+  }
+
+  for (const conv of conversations) {
+    if (convIdsWithWindowStep.has(conv.conversationId)) continue;
+    const ts = conv.endedAtMs > 0 ? conv.endedAtMs : conv.startedAtMs;
+    const idx = findBucketIndex(buckets, ts);
+    if (idx < 0) continue;
+    bucketChatSets[idx].add(conv.conversationId);
+    activeDayKeys.add(localDayKey(ts));
+
+    // Only fall back to conversation totals if the conversation has zero timestamped steps
+    // (e.g. db_only or legacy summaries) so resumed multi-day chats never leak old tokens.
+    if (conv.hasTokenTelemetry && !convIdsWithAnyStep.has(conv.conversationId)) {
+      const bucket = buckets[idx];
+      const input = Math.max(0, Number(conv.inputTokens) || 0);
+      const cacheRead = Math.max(0, Number(conv.cacheReadTokens) || 0);
+      const output = Math.max(0, Number(conv.outputTokens) || 0);
+      bucket.inputTokens += input;
+      bucket.cacheReadTokens += cacheRead;
+      bucket.outputTokens += output;
+      bucket.freshOutputTokens += input + output;
+      bucket.totalTokens += input + cacheRead + output;
+    }
+  }
+
+  let peakBucketTokens = 0;
+  let peakBucketDate: string | null = null;
+  for (let i = 0; i < buckets.length; i++) {
+    buckets[i].chatCount = bucketChatSets[i].size;
+    if (buckets[i].totalTokens > peakBucketTokens) {
+      peakBucketTokens = buckets[i].totalTokens;
+      peakBucketDate = buckets[i].label;
+    }
+  }
+
+  const rootCandidates = conversations.filter((c) => !c.isSubagent);
+  const longestPool = rootCandidates.length > 0 ? rootCandidates : conversations;
+  let longestChatActiveMs = 0;
+  let longestChatTitle: string | null = null;
+  let longestChatId: string | null = null;
+  for (const c of longestPool) {
+    const activeMs = Math.max(0, Number(c.activeMs) || 0);
+    if (activeMs > longestChatActiveMs) {
+      longestChatActiveMs = activeMs;
+      longestChatId = c.conversationId;
+      longestChatTitle = c.title?.trim() || c.conversationId.slice(0, 8);
+    }
+  }
+
+  return {
+    granularity,
+    peakBucketLabel,
+    peakBucketTokens,
+    peakBucketDate,
+    longestChatActiveMs,
+    longestChatTitle,
+    longestChatId,
+    activeDays: activeDayKeys.size,
+    buckets
   };
 }
