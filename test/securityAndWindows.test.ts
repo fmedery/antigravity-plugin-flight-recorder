@@ -486,15 +486,20 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
 
     // 3. Manifest, hooks, skill, and public documentation contracts
     const allowedPluginKeys = new Set([
+      "$schema",
       "name",
       "displayName",
       "version",
       "description",
       "logo",
       "suggestedPrompts",
+      "skills",
       "author",
       "homepage",
       "repository",
+      "license",
+      "keywords",
+      "extensions",
       "disabled"
     ]);
     const pluginJson = JSON.parse(
