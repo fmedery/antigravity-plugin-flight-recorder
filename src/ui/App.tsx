@@ -71,8 +71,8 @@ export const AppRoot: React.FC = () => {
     setShowSettings(false);
     setSettingsFocusModel(null);
   }, []);
-  const [timeRange, setTimeRange] = useState<TimeRangePreset>("all");
-  const timeRangeRef = useRef<TimeRangePreset>("all");
+  const [timeRange, setTimeRange] = useState<TimeRangePreset>("7d");
+  const timeRangeRef = useRef<TimeRangePreset>("7d");
   const [updatingRange, setUpdatingRange] = useState(false);
   const rangeReqIdRef = useRef(0);
   const [checkingUpdate, setCheckingUpdate] = useState(false);

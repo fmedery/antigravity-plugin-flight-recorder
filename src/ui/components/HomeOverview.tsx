@@ -28,6 +28,7 @@ import {
 } from "../format";
 import { buildModelColorMap } from "../modelColors";
 import { CostCell } from "./CostCell";
+import { KpiInfoTip } from "./KpiInfoTip";
 import { KpiStatusPill } from "./KpiStatusPill";
 import { RunStatusBadge } from "./RunStatusBadge";
 import { TokenActivityRibbon } from "./TokenActivityRibbon";
@@ -239,7 +240,38 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
             <div className="insight-rows">
               <div className="insight-row">
-                <span className="insight-label">Context ceiling health</span>
+                <span className="insight-label">
+                  <KpiInfoTip
+                    idPrefix="insight-ctx-health"
+                    label="Context ceiling health"
+                    ariaLabel="Context ceiling health — how session fill ratios are scored"
+                    title="Context Ceiling Health"
+                    summary="Tracks how consistently sessions stay below 80% of their model's calibrated context ceiling (128k–840k)."
+                    facts={
+                      ctxHealth.measuredChatCount > 0
+                        ? [
+                            {
+                              label: "Stayed <80%",
+                              value: `${ctxHealth.under80PctCount} / ${ctxHealth.measuredChatCount}`
+                            },
+                            {
+                              label: "Avg peak",
+                              value: fmtK(ctxHealth.avgPeakContextTokens)
+                            },
+                            {
+                              label: "Max peak",
+                              value: fmtK(ctxHealth.maxPeakContextTokens)
+                            },
+                            {
+                              label: "Compactions",
+                              value: String(ctxHealth.compactionEventCount)
+                            }
+                          ]
+                        : undefined
+                    }
+                    note="Uses Antigravity's live context counter when available to catch recall degradation before compaction hits."
+                  />
+                </span>
                 <span className="insight-value insight-value-inline">
                   {ctxHealth.measuredChatCount > 0 ? (
                     <>
@@ -251,21 +283,86 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                         detail={`${ctxHealth.under80PctCount} of ${ctxHealth.measuredChatCount} measured chats stayed under 80% of their model's context ceiling (avg peak ${fmtK(ctxHealth.avgPeakContextTokens)}, max ${fmtK(ctxHealth.maxPeakContextTokens)}).`}
                       />
                       <span className="insight-muted tabular">
-                        {ctxHealth.warning80PctChats} ≥80% · {ctxHealth.critical95PctChats} ≥95%
-                        {ctxHealth.compactionEventCount > 0
-                          ? ` · ${formatCountLabel(ctxHealth.compactionEventCount, "compaction", "compactions")}`
-                          : ""}
+                        <KpiInfoTip
+                          idPrefix="insight-ctx-counts"
+                          label={`${ctxHealth.warning80PctChats} ≥80% · ${ctxHealth.critical95PctChats} ≥95%${
+                            ctxHealth.compactionEventCount > 0
+                              ? ` · ${formatCountLabel(ctxHealth.compactionEventCount, "compaction", "compactions")}`
+                              : ""
+                          }`}
+                          ariaLabel="Threshold crossings and compaction counts"
+                          title="Context Threshold & Compaction Counts"
+                          summary="Breakdown of measured sessions that reached elevated context fill bands or underwent true compaction."
+                          facts={[
+                            {
+                              label: "Warning (≥80%)",
+                              value: String(ctxHealth.warning80PctChats)
+                            },
+                            {
+                              label: "Critical (≥95%)",
+                              value: String(ctxHealth.critical95PctChats)
+                            },
+                            {
+                              label: "True compactions",
+                              value: String(ctxHealth.compactionEventCount)
+                            },
+                            {
+                              label: "Measured chats",
+                              value: String(ctxHealth.measuredChatCount)
+                            }
+                          ]}
+                        />
                       </span>
                     </>
                   ) : (
-                    <span className="insight-muted">No measured sessions</span>
+                    <span className="insight-muted">
+                      <KpiInfoTip
+                        idPrefix="insight-ctx-empty"
+                        label="No measured sessions"
+                        ariaLabel="No measured sessions — why context ceiling health is empty"
+                        title="No Context Size Telemetry"
+                        summary="No sessions in this window included per-step context window counters."
+                      />
+                    </span>
                   )}
                 </span>
               </div>
 
               <div className="insight-row">
                 <span className="insight-label">
-                  {activitySeries?.peakBucketLabel ?? "Peak activity"}
+                  <KpiInfoTip
+                    idPrefix="insight-peak-activity"
+                    label={activitySeries?.peakBucketLabel ?? "Peak activity"}
+                    ariaLabel={`${activitySeries?.peakBucketLabel ?? "Peak activity"} — busiest time bucket in ${rangeLabel}`}
+                    title={activitySeries?.peakBucketLabel ?? "Peak Activity"}
+                    summary={`Single busiest time bucket across the ${rangeLabel.toLowerCase()} token activity chart.`}
+                    facts={
+                      activitySeries && activitySeries.peakBucketTokens > 0
+                        ? [
+                            {
+                              label: "Peak tokens",
+                              value: fmtK(activitySeries.peakBucketTokens)
+                            },
+                            ...(activitySeries.peakBucketDate
+                              ? [
+                                  {
+                                    label: "Peak bucket",
+                                    value: activitySeries.peakBucketDate
+                                  }
+                                ]
+                              : []),
+                            ...(activitySeries.activeDays > 0
+                              ? [
+                                  {
+                                    label: "Active days",
+                                    value: String(activitySeries.activeDays)
+                                  }
+                                ]
+                              : [])
+                          ]
+                        : undefined
+                    }
+                  />
                 </span>
                 <span className="insight-value tabular">
                   {activitySeries && activitySeries.peakBucketTokens > 0 ? (
@@ -292,7 +389,28 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
               {activitySeries?.longestChatId && activitySeries.longestChatActiveMs > 0 && (
                 <div className="insight-row">
-                  <span className="insight-label">Longest chat</span>
+                  <span className="insight-label">
+                    <KpiInfoTip
+                      idPrefix="insight-longest-chat"
+                      label="Longest chat"
+                      ariaLabel="Longest chat — conversation with highest active agent time"
+                      title="Longest Active Chat"
+                      summary="Conversation with the highest merged active agent wall time (model + tool execution, excluding user idle pauses)."
+                      facts={[
+                        {
+                          label: "Chat",
+                          value:
+                            activitySeries.longestChatTitle ??
+                            activitySeries.longestChatId
+                        },
+                        {
+                          label: "Active time",
+                          value: fmtDuration(activitySeries.longestChatActiveMs)
+                        }
+                      ]}
+                      note="Click the chat link on the right to inspect its step-by-step timeline."
+                    />
+                  </span>
                   <button
                     type="button"
                     className="overview-inline-link tabular"
@@ -310,14 +428,62 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
               <div className="insight-row">
                 <span className="insight-label">
-                  {quotaMode
-                    ? "Fresh + Output"
-                    : totals.chatCount + totals.subagentCount > 0 &&
-                        totals.tokens.hasTokenTelemetry &&
-                        totals.tokens.cacheSavingsUsd !== null &&
-                        totals.tokens.cacheSavingsUsd > 0
-                      ? "Cache savings"
-                      : "Uncached + Output"}
+                  {(() => {
+                    const hasPaygSavings =
+                      !quotaMode &&
+                      totals.chatCount + totals.subagentCount > 0 &&
+                      totals.tokens.hasTokenTelemetry &&
+                      totals.tokens.cacheSavingsUsd !== null &&
+                      totals.tokens.cacheSavingsUsd > 0;
+                    const effLabel = quotaMode
+                      ? "Fresh + Output"
+                      : hasPaygSavings
+                        ? "Cache savings"
+                        : "Uncached + Output";
+                    return (
+                      <KpiInfoTip
+                        idPrefix="insight-efficiency"
+                        label={effLabel}
+                        ariaLabel={`${effLabel} — non-cached workload and cache savings summary`}
+                        title={
+                          hasPaygSavings
+                            ? "Prompt Cache Savings"
+                            : quotaMode
+                              ? "Fresh Input & Output Workload"
+                              : "Uncached Input & Output Workload"
+                        }
+                        summary={
+                          hasPaygSavings
+                            ? "Estimated USD saved by serving prior context from prompt cache instead of uncached input rates."
+                            : "Uncached new prompt input plus generated output tokens (excluding prompt cache reads)."
+                        }
+                        facts={
+                          totals.tokens.hasTokenTelemetry
+                            ? [
+                                {
+                                  label: "Uncached input",
+                                  value: fmtK(totals.tokens.inputTokens)
+                                },
+                                {
+                                  label: "Generated output",
+                                  value: fmtK(totals.tokens.outputTokens)
+                                },
+                                {
+                                  label: quotaMode
+                                    ? "Fresh + Output"
+                                    : "Uncached + Output",
+                                  value: fmtK(freshOutput)
+                                },
+                                {
+                                  label: "Cache hit",
+                                  value: fmtPct(totals.tokens.cacheHitRatio)
+                                }
+                              ]
+                            : undefined
+                        }
+                      />
+                    );
+                  })()}
                 </span>
                 <span className="insight-value tabular">
                   {totals.chatCount + totals.subagentCount === 0 ? (
@@ -353,7 +519,25 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
               {(subagentCount > 0 || swarmCount > 0) && (
                 <div className="insight-row">
-                  <span className="insight-label">Orchestration</span>
+                  <span className="insight-label">
+                    <KpiInfoTip
+                      idPrefix="insight-orchestration"
+                      label="Orchestration"
+                      ariaLabel="Orchestration — subagent and Swarm worker sessions"
+                      title="Subagents & Swarm Orchestration"
+                      summary="Tracks child subagents and Swarm worker runs spawned from root conversations in this window."
+                      facts={[
+                        {
+                          label: "Subagents / workers",
+                          value: String(subagentCount)
+                        },
+                        ...(swarmCount > 0
+                          ? [{ label: "Swarms", value: String(swarmCount) }]
+                          : [])
+                      ]}
+                      note="Delegated subagents run in separate context windows so heavy searches and parallel edits do not bloat parent chats."
+                    />
+                  </span>
                   <span className="insight-value tabular">
                     <strong>{formatCountLabel(subagentCount, "subagent", "subagents")}</strong>
                     {swarmCount > 0 && (

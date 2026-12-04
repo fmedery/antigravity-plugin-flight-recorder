@@ -59,6 +59,7 @@ function ensurePopoverHintFallback(): void {
 
 export interface KpiPopoverProps {
   idPrefix: string;
+  wrapClassName?: string;
   triggerClassName: string;
   triggerAriaLabel: string;
   triggerContent: React.ReactNode;
@@ -67,6 +68,7 @@ export interface KpiPopoverProps {
 
 export const KpiPopover: React.FC<KpiPopoverProps> = ({
   idPrefix,
+  wrapClassName,
   triggerClassName,
   triggerAriaLabel,
   triggerContent,
@@ -265,7 +267,7 @@ export const KpiPopover: React.FC<KpiPopoverProps> = ({
   return (
     <span
       ref={wrapRef}
-      className="kpi-help-wrap"
+      className={wrapClassName ? `kpi-help-wrap ${wrapClassName}` : "kpi-help-wrap"}
       onMouseEnter={handlePointerEnter}
       onMouseLeave={handlePointerLeave}
       onFocus={handleFocus}

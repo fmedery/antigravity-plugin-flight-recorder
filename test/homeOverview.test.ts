@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import type {
+  ActivityGranularity,
   ActivitySeries,
   ConversationSummary,
   DashboardData,
@@ -208,10 +209,10 @@ test("computeActivityRibbonBars scales daily and cumulative modes and handles em
   }
 });
 
-test("TokenActivityRibbon SSR renders header, Daily/Cumulative toggle, bar buttons, axis labels, and empty state", async () => {
+test("TokenActivityRibbon SSR renders header, adaptive granularity/Cumulative toggle, tooltips, bar buttons, axis labels, and empty state", async () => {
   const { mod, cleanup } = await bundleUiModule(
     [
-      'export { TokenActivityRibbon } from "./src/ui/components/TokenActivityRibbon.tsx";'
+      'export { formatGranularityModeLabel, TokenActivityRibbon } from "./src/ui/components/TokenActivityRibbon.tsx";'
     ],
     "fr-ribbon-ssr-"
   );
@@ -221,6 +222,42 @@ test("TokenActivityRibbon SSR renders header, Daily/Cumulative toggle, bar butto
     const TokenActivityRibbon = mod.TokenActivityRibbon as React.ComponentType<
       Record<string, unknown>
     >;
+    const formatGranularityModeLabel = mod.formatGranularityModeLabel as (
+      granularity: ActivityGranularity
+    ) => string;
+
+    const granularityCases: Array<{
+      granularity: ActivityGranularity;
+      expectedLabel: string;
+      rangeLabel: string;
+    }> = [
+      { granularity: "30m", expectedLabel: "30m", rangeLabel: "Last 5 hours" },
+      { granularity: "hour", expectedLabel: "Hourly", rangeLabel: "Today" },
+      { granularity: "day", expectedLabel: "Daily", rangeLabel: "Last 30 days" },
+      { granularity: "week", expectedLabel: "Weekly", rangeLabel: "All time" },
+      { granularity: "month", expectedLabel: "Monthly", rangeLabel: "All time" }
+    ];
+
+    for (const { granularity, expectedLabel, rangeLabel } of granularityCases) {
+      assert.equal(formatGranularityModeLabel(granularity), expectedLabel);
+      const rendered = renderToStaticMarkup(
+        React.createElement(TokenActivityRibbon, {
+          series: { ...makeSampleSeries(), granularity },
+          rangeLabel,
+          quotaMode: true
+        })
+      );
+      assert.match(
+        rendered,
+        new RegExp(
+          `aria-pressed="true"[^>]*title="Show tokens per [^"]+"[^>]*>${expectedLabel}<`
+        )
+      );
+      assert.match(
+        rendered,
+        /aria-pressed="false"[^>]*title="Show running total of tokens across the selected window"[^>]*>Cumulative</
+      );
+    }
 
     const html = renderToStaticMarkup(
       React.createElement(TokenActivityRibbon, {
@@ -243,11 +280,12 @@ test("TokenActivityRibbon SSR renders header, Daily/Cumulative toggle, bar butto
 
     const emptyHtml = renderToStaticMarkup(
       React.createElement(TokenActivityRibbon, {
-        series: makeEmptySeries(),
+        series: { ...makeEmptySeries(), granularity: "30m" },
         rangeLabel: "Last 5 hours",
         quotaMode: false
       })
     );
+    assert.match(emptyHtml, /aria-pressed="true"[^>]*>30m</);
     assert.match(emptyHtml, /No token activity in this window/);
     const emptyTracks = emptyHtml.match(/class="activity-bar-track(?:\s|")/g) ?? [];
     assert.equal(emptyTracks.length, 7);
@@ -883,6 +921,338 @@ test("review fixes: SettingsModal focusModel pre-adds rule, resolveOverviewListM
       })
     );
     assert.doesNotMatch(emptyPaygHtml, />Cache savings</);
+  } finally {
+    cleanup();
+  }
+});
+
+test("KPI labels, delta pills, units, sub-labels, and Activity insights all expose KpiPopover mouseovers", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const css = fs.readFileSync(path.join(repoRoot, "src/ui/styles.css"), "utf8");
+  assert.match(css, /\.kpi-help-btn\.kpi-help-label-btn\s*\{[^}]*margin:\s*-4px 0[^}]*white-space:\s*nowrap/s);
+  assert.match(
+    css,
+    /\.kpi-sub-tip,\s*\.kpi-unit-tip\s*\{[^}]*margin:\s*0;[^}]*border:\s*1px solid var\(--bdr-secondary\);[^}]*background:\s*var\(--bg-tertiary\);[^}]*font-size:\s*11px;[^}]*color:\s*var\(--txt-secondary\);/s
+  );
+  const sharedTipRule = css.match(/\.kpi-sub-tip,\s*\.kpi-unit-tip\s*\{([^}]*)\}/s)?.[1] ?? "";
+  assert.doesNotMatch(sharedTipRule, /font-size:\s*inherit/);
+  assert.doesNotMatch(sharedTipRule, /color:\s*inherit/);
+  assert.match(
+    css,
+    /\.kpi-sub-tip\s*\{[^}]*min-block-size:\s*24px;[^}]*padding:\s*1px 7px;/s
+  );
+  assert.match(
+    css,
+    /\.kpi-unit-tip\s*\{[^}]*padding:\s*1px 5px;[^}]*white-space:\s*nowrap;/s
+  );
+  assert.match(css, /\.kpi-info-facts\s*\{/);
+  assert.match(css, /\.badge\.kpi-delta-pill\s*\{/);
+  assert.match(css, /\.insight-rows:has\(\[interestfor\]/);
+  const baseBadgeIdx = css.indexOf(".badge {");
+  const deltaPillIdx = css.indexOf(".badge.kpi-delta-pill {");
+  assert.ok(baseBadgeIdx > -1 && deltaPillIdx > baseBadgeIdx);
+
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { AllProjectsView, ProjectDetailView } from "./src/ui/components/ProjectOverview.tsx";',
+      'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";',
+      'export { HomeOverview } from "./src/ui/components/HomeOverview.tsx";',
+      'export { classifyToolErrorStatus } from "./src/ui/format.ts";'
+    ],
+    "fr-kpi-popovers-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const AllProjectsView = mod.AllProjectsView as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const ProjectDetailView = mod.ProjectDetailView as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const ChatDetailView = mod.ChatDetailView as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const HomeOverview = mod.HomeOverview as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const noop = () => {};
+    const noopAsync = async () => {};
+
+    const periodComparison = {
+      label: "vs prior day",
+      priorSinceMs: 1_794_900_000_000,
+      priorUntilMs: 1_794_986_400_000,
+      hasPriorActivity: true,
+      priorChatCount: 6,
+      priorSubagentCount: 1,
+      priorTotalTokens: 1_500_000,
+      priorFreshOutputTokens: 400_000,
+      priorCacheHitRatio: 0.9,
+      priorActiveMs: 2_400_000,
+      priorEstimatedCostUsd: 24.0,
+      priorAvgPeakContextTokens: 320_000,
+      priorMeasuredChatCount: 4,
+      chatsDeltaPct: 0,
+      tokensDeltaPct: -0.56,
+      freshOutputDeltaPct: -0.55,
+      cacheHitDeltaPp: -10,
+      activeMsDeltaPct: -0.5,
+      costDeltaPct: -0.4,
+      avgPeakContextDeltaPct: -0.12
+    };
+
+    const quotaDash = makeHomeFixtureDashboard({
+      billingPlan: "google_ai",
+      periodComparison
+    });
+    const quotaHomeHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: quotaDash,
+        billingPlan: "google_ai",
+        timeRange: "today",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+
+    // 1. All 5 home strip metric labels use kpi-help-label-btn triggers
+    assert.equal(
+      (quotaHomeHtml.match(/class="kpi-help-btn kpi-help-label-btn"/g) ?? []).length,
+      5
+    );
+    // 2. All delta pills (tokens, cacheHit, freshOutput, active, avgPeakContext, chats) use KpiPopover button triggers
+    assert.equal(
+      (quotaHomeHtml.match(/class="badge badge-(?:success|warning|neutral) kpi-delta-pill"/g) ?? [])
+        .length,
+      6
+    );
+    assert.match(quotaHomeHtml, /Total Token Change/);
+    assert.match(quotaHomeHtml, /Cache Hit Change \(pp\)/);
+    assert.match(quotaHomeHtml, /Fresh \+ Output Change/);
+    assert.match(quotaHomeHtml, /Active Time Change/);
+    assert.match(quotaHomeHtml, /Avg Peak Context Change/);
+    assert.match(quotaHomeHtml, /Chat Volume Change/);
+    // 3. Unit ("avg peak") and sub-labels all have popover triggers
+    assert.match(quotaHomeHtml, /class="kpi-unit kpi-unit-tip"[^>]*>avg peak</);
+    assert.match(quotaHomeHtml, /Average Peak Context Size/);
+    assert.match(quotaHomeHtml, /Uncached Input &amp; Output Breakdown/);
+    assert.match(quotaHomeHtml, /Model vs\. Tool Execution Time/);
+    assert.match(quotaHomeHtml, /Threshold &amp; Compaction Breakdown/);
+    assert.match(quotaHomeHtml, /Projects, Subagents &amp; Swarms/);
+    assert.equal(quotaHomeHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(quotaHomeHtml), false);
+
+    // 4. PAYG mode renders unpriced warning title and cache savings popover when all models are priced
+    const paygDashBase = makeHomeFixtureDashboard({
+      billingPlan: "payg",
+      periodComparison
+    });
+    const paygUnpricedHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: paygDashBase,
+        billingPlan: "payg",
+        timeRange: "today",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(
+      paygUnpricedHtml,
+      /title="Open Pricing settings to set rates for: custom-lab-model"/
+    );
+    assert.match(paygUnpricedHtml, /Estimated Cost Change/);
+
+    const paygHomeHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: {
+          ...paygDashBase,
+          totals: {
+            ...paygDashBase.totals,
+            tokens: {
+              ...paygDashBase.totals.tokens,
+              unpricedModels: []
+            }
+          }
+        },
+        billingPlan: "payg",
+        timeRange: "today",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(paygHomeHtml, /Estimated Prompt Cache Savings/);
+    assert.match(paygHomeHtml, /Estimated Cost Change/);
+
+    // 5. HomeOverview Activity insights labels expose popovers
+    const overviewHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: quotaDash,
+        billingPlan: "google_ai",
+        timeRange: "today",
+        rangeLabel: "Today",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenTab: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(overviewHtml, /Context Ceiling Health/);
+    assert.match(overviewHtml, /Context Threshold &amp; Compaction Counts/);
+    assert.match(overviewHtml, /Longest Active Chat/);
+    assert.match(overviewHtml, /Fresh Input &amp; Output Workload/);
+    assert.match(overviewHtml, /Subagents &amp; Swarm Orchestration/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(overviewHtml), false);
+
+    // 6. ProjectDetailView KPI cards expose label, unit, delta, and sub popovers
+    const projSummary = quotaDash.projects[0];
+    const projHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: projSummary,
+          chats: quotaDash.recentChats,
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          timeRange: quotaDash.timeRange,
+          periodComparison
+        },
+        billingPlan: "google_ai",
+        timeRange: "today",
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.equal(
+      (projHtml.match(/class="kpi-help-btn kpi-help-label-btn"/g) ?? []).length,
+      5
+    );
+    assert.match(projHtml, /class="kpi-unit kpi-unit-tip"[^>]*>\(\+2 sub\)</);
+    assert.match(projHtml, /Spawned Subagents &amp; Workers/);
+    assert.match(projHtml, /badge badge-success kpi-status-pill"[^>]*aria-label="No tool errors — Clean \(Green\)/);
+    assert.match(projHtml, /Swarm Coordinator Runs/);
+    assert.match(projHtml, /Tool error color scale/);
+    assert.match(projHtml, /Excluded Idle &amp; Breakdown/);
+    assert.match(projHtml, /Peak Context Ceiling Summary/);
+    assert.equal(projHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(projHtml), false);
+
+    // 6b. classifyToolErrorStatus and ProjectDetailView Watch (Yellow) / High (Red) tool-error pills
+    const classifyToolErrorStatus = mod.classifyToolErrorStatus as (
+      errorCount: number,
+      totalToolCalls: number,
+      sessionCount: number
+    ) => {
+      tone: "success" | "warning" | "danger";
+      label: string;
+      colorLabel: string;
+      errorRatePct: number | null;
+    };
+    assert.equal(classifyToolErrorStatus(0, 100, 10).tone, "success");
+    assert.equal(classifyToolErrorStatus(2, 100, 10).tone, "warning");
+    assert.equal(classifyToolErrorStatus(2, 5, 1).tone, "warning");
+    assert.equal(classifyToolErrorStatus(12, 100, 10).tone, "danger");
+    assert.equal(classifyToolErrorStatus(357, 10_000, 58).tone, "danger");
+    assert.equal(classifyToolErrorStatus(15, 0, 1).tone, "danger");
+    assert.equal(classifyToolErrorStatus(15, 0, 1).errorRatePct, null);
+
+    const watchProjHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: { ...projSummary, errorCount: 3, swarmCount: 0 },
+          chats: quotaDash.recentChats.map((c) => ({ ...c, toolCallCount: 50 })),
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          timeRange: quotaDash.timeRange,
+          periodComparison
+        },
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(
+      watchProjHtml,
+      /badge badge-warning kpi-status-pill"[^>]*aria-label="3 tool errors — Watch \(Yellow\)/
+    );
+    assert.match(watchProjHtml, /Color scale/);
+
+    const dangerProjHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: {
+            ...projSummary,
+            chatCount: 31,
+            subagentCount: 27,
+            errorCount: 357,
+            swarmCount: 0
+          },
+          chats: quotaDash.recentChats.map((c) => ({ ...c, toolCallCount: 5_000 })),
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          timeRange: quotaDash.timeRange,
+          periodComparison
+        },
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(
+      dangerProjHtml,
+      /badge badge-danger kpi-status-pill"[^>]*aria-label="357 tool errors — High \(Red\)/
+    );
+    assert.equal(dangerProjHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(dangerProjHtml), false);
+
+    // 6c. App.tsx defaults initial timeRange to "7d" so period trends show on open
+    const appSrc = fs.readFileSync(path.join(repoRoot, "src/ui/App.tsx"), "utf8");
+    assert.match(appSrc, /useState<TimeRangePreset>\("7d"\)/);
+    assert.match(appSrc, /useRef<TimeRangePreset>\("7d"\)/);
+
+    // 7. ChatDetailView KPI cards expose label and sub popovers
+    const chatHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: quotaDash.recentChats[0],
+          subagents: [],
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: []
+        },
+        billingPlan: "google_ai",
+        knownProjects: [],
+        canSendMessage: false,
+        onAssignProject: noopAsync,
+        onSelectChat: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.equal(
+      (chatHtml.match(/class="kpi-help-btn kpi-help-label-btn"/g) ?? []).length,
+      4
+    );
+    assert.match(chatHtml, /Model vs\. Tool Execution Time/);
+    assert.match(chatHtml, /User Wait &amp; Idle Time/);
+    assert.match(chatHtml, /Peak Single-Step Context/);
+    assert.match(chatHtml, /Uncached Input &amp; Output Breakdown/);
+    assert.equal(chatHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(chatHtml), false);
   } finally {
     cleanup();
   }

@@ -13,6 +13,7 @@ import {
 import { isStandaloneConversationsProject } from "../../shared/projects";
 import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format";
 import { KpiHelpTip } from "./KpiHelpTip";
+import { KpiInfoTip, type KpiInfoFact } from "./KpiInfoTip";
 import { KpiStatusPill } from "./KpiStatusPill";
 import { ModelBreakdownPanel, ModelInlinePill } from "./ModelBreakdown";
 import { OpenChatIcon } from "./OpenChatIcon";
@@ -464,28 +465,84 @@ export const ChatDetailView: React.FC<Props> = ({
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Active Time</span>
-            <KpiHelpTip helpKey="activeAgentTime" />
+            <KpiHelpTip helpKey="activeAgentTime" label="Active Time" />
           </div>
           <div className="kpi-value">{fmtDuration(kpiActiveMs)}</div>
           <div className="kpi-sub">
-            {usingCombinedKpis
-              ? `Merged wall time · Coord ${fmtDuration(s.time.activeMs)} · ${detail.subagents.length} worker${detail.subagents.length === 1 ? "" : "s"}`
-              : `${fmtDuration(s.time.modelMs)} model · ${fmtDuration(s.time.toolWallMs)} tools`}
+            <KpiInfoTip
+              idPrefix="kpi-chat-active-sub"
+              label={
+                usingCombinedKpis
+                  ? `Merged wall time · Coord ${fmtDuration(s.time.activeMs)} · ${detail.subagents.length} worker${detail.subagents.length === 1 ? "" : "s"}`
+                  : `${fmtDuration(s.time.modelMs)} model · ${fmtDuration(s.time.toolWallMs)} tools`
+              }
+              ariaLabel={
+                usingCombinedKpis
+                  ? `Merged wall time ${fmtDuration(kpiActiveMs)}, coordinator ${fmtDuration(s.time.activeMs)}, ${detail.subagents.length} workers`
+                  : `${fmtDuration(s.time.modelMs)} model reasoning and ${fmtDuration(s.time.toolWallMs)} tool wall time`
+              }
+              title={
+                usingCombinedKpis
+                  ? "Combined Swarm Active Time"
+                  : "Model vs. Tool Execution Time"
+              }
+              summary={
+                usingCombinedKpis
+                  ? "Merges overlapping coordinator and worker intervals into true wall-clock duration."
+                  : "Splits active agent wall time into model inference and tool/command execution."
+              }
+              facts={
+                usingCombinedKpis
+                  ? [
+                      { label: "Merged wall time", value: fmtDuration(kpiActiveMs) },
+                      { label: "Coordinator active", value: fmtDuration(s.time.activeMs) },
+                      {
+                        label: "Workers sum",
+                        value: fmtDuration(subagentTotals.totalActiveMs)
+                      },
+                      { label: "Workers count", value: String(detail.subagents.length) },
+                      { label: "User idle (excl.)", value: fmtDuration(s.time.userIdleMs) }
+                    ]
+                  : [
+                      { label: "Model reasoning", value: fmtDuration(s.time.modelMs) },
+                      { label: "Tool wall time", value: fmtDuration(s.time.toolWallMs) },
+                      { label: "Merged active", value: fmtDuration(s.time.activeMs) },
+                      { label: "User idle (excl.)", value: fmtDuration(s.time.userIdleMs) }
+                    ]
+              }
+              note={
+                usingCombinedKpis
+                  ? "Concurrent workers overlap in wall time, so Coordinator + Workers sums higher than Merged wall time."
+                  : "Overlapping parallel tool calls are merged into active wall time."
+              }
+            />
           </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Turns &amp; Wait</span>
-            <KpiHelpTip helpKey="userWaitIdle" />
+            <KpiHelpTip helpKey="userWaitIdle" label="Turns & Wait" />
           </div>
           <div className="kpi-value">{s.turnCount} turns</div>
-          <div className="kpi-sub">{fmtDuration(s.time.userIdleMs)} idle</div>
+          <div className="kpi-sub">
+            <KpiInfoTip
+              idPrefix="kpi-chat-wait-sub"
+              label={`${fmtDuration(s.time.userIdleMs)} idle`}
+              ariaLabel={`${fmtDuration(s.time.userIdleMs)} user wait and idle time across ${s.turnCount} turns`}
+              title="User Wait & Idle Time"
+              summary="Elapsed time spent waiting between turns or during manual approval prompts when no step or tool was running."
+              facts={[
+                { label: "User idle / wait", value: fmtDuration(s.time.userIdleMs) },
+                { label: "Active agent time", value: fmtDuration(s.time.activeMs) },
+                { label: "Total wall clock", value: fmtDuration(s.time.wallClockMs) },
+                { label: "User turns", value: String(s.turnCount) }
+              ]}
+              note="Idle gaps longer than ~4–5 minutes can expire the prompt cache TTL before the next message."
+            />
+          </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Tokens &amp; Cache</span>
-            <KpiHelpTip helpKey="tokensAndCache" />
+            <KpiHelpTip helpKey="tokensAndCache" label="Tokens & Cache" />
           </div>
           <div className="kpi-value">
             {kpiTokens.hasTokenTelemetry ? fmtK(kpiTotalTokens) : "N/A (legacy)"}
@@ -501,52 +558,153 @@ export const ChatDetailView: React.FC<Props> = ({
                   title="Prompt Cache Hit"
                   detail={`${fmtPct(kpiTokens.cacheHitRatio)} of input context (${fmtK(kpiTokens.cacheReadTokens)} cached ÷ ${fmtK(kpiTokens.cacheReadTokens + kpiTokens.inputTokens)} total input; output excluded) was served from prompt cache.`}
                 />
-                <span>
-                  {usingCombinedKpis
-                    ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
-                    : `Peak ${fmtK(kpiTokens.peakContextTokens)}`}
-                  {thinkingSuffix}
-                </span>
+                <KpiInfoTip
+                  idPrefix="kpi-chat-tokens-sub"
+                  label={`${
+                    usingCombinedKpis
+                      ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
+                      : `Peak ${fmtK(kpiTokens.peakContextTokens)}`
+                  }${thinkingSuffix}`}
+                  ariaLabel={`${
+                    usingCombinedKpis
+                      ? `Coordinator ${fmtK(parentTotalTokens)} and workers ${fmtK(subagentTotals.totalTokens)}`
+                      : `Peak context ${fmtK(kpiTokens.peakContextTokens)}`
+                  }${thinkingSuffix}`}
+                  title={
+                    usingCombinedKpis
+                      ? "Coordinator vs. Worker Token Split"
+                      : "Peak Single-Step Context"
+                  }
+                  summary={
+                    usingCombinedKpis
+                      ? "Breaks down total billed tokens between the coordinator chat and spawned Swarm workers."
+                      : "Largest prompt context size reached on any step in this chat."
+                  }
+                  facts={(() => {
+                    const facts: KpiInfoFact[] = [];
+                    if (usingCombinedKpis) {
+                      facts.push(
+                        { label: "Coordinator", value: fmtK(parentTotalTokens) },
+                        { label: "Workers", value: fmtK(subagentTotals.totalTokens) },
+                        { label: "Combined total", value: fmtK(kpiTotalTokens) }
+                      );
+                    }
+                    facts.push({
+                      label: "Peak context",
+                      value: fmtK(kpiTokens.peakContextTokens)
+                    });
+                    if (
+                      kpiTokens.contextLimitTokens &&
+                      kpiTokens.peakFillRatio !== undefined
+                    ) {
+                      facts.push({
+                        label: "Ceiling fill",
+                        value: `${fmtPct(kpiTokens.peakFillRatio)} of ${fmtK(kpiTokens.contextLimitTokens)}`
+                      });
+                    }
+                    if (
+                      kpiTokens.hasThinkingTelemetry &&
+                      kpiTokens.outputTokens > 0
+                    ) {
+                      const thinkTok = kpiTokens.thinkingTokens ?? 0;
+                      const replyTok =
+                        kpiTokens.responseTokens ??
+                        Math.max(0, kpiTokens.outputTokens - thinkTok);
+                      facts.push(
+                        { label: "Thinking tokens", value: fmtK(thinkTok) },
+                        { label: "Reply tokens", value: fmtK(replyTok) }
+                      );
+                    }
+                    return facts;
+                  })()}
+                  note={
+                    kpiTokens.peakFillRatio !== undefined &&
+                    kpiTokens.peakFillRatio >= 0.8
+                      ? "Crossing 80% of the calibrated context ceiling risks recall degradation or context compaction."
+                      : "Keeping peak context below 80% preserves recall and avoids forced context compaction."
+                  }
+                />
               </>
             ) : kpiTokens.hasTokenTelemetry ? (
-              <span>
-                {usingCombinedKpis
-                  ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
-                  : "No input tokens"}
-                {thinkingSuffix}
-              </span>
+              <KpiInfoTip
+                idPrefix="kpi-chat-tokens-zero"
+                label={`${
+                  usingCombinedKpis
+                    ? `Coord ${fmtK(parentTotalTokens)} · Workers ${fmtK(subagentTotals.totalTokens)}`
+                    : "No input tokens"
+                }${thinkingSuffix}`}
+                ariaLabel="Zero input tokens recorded in this chat"
+                title={
+                  usingCombinedKpis
+                    ? "Coordinator vs. Worker Token Split"
+                    : "Zero Input Tokens"
+                }
+                summary={
+                  usingCombinedKpis
+                    ? "Token distribution across the coordinator and spawned workers (no input context tokens recorded)."
+                    : "This chat recorded output tokens without billed input or cache-read tokens, so cache hit ratio is not applicable."
+                }
+              />
             ) : (
-              <span>Legacy transcript without token counters</span>
+              <KpiInfoTip
+                idPrefix="kpi-chat-tokens-legacy"
+                label="Legacy transcript without token counters"
+                ariaLabel="Legacy transcript without token counters"
+                title="Token Telemetry Unavailable"
+                summary="This older transcript or DB-only entry does not contain per-step input, cache-read, or output token counts."
+              />
             )}
           </div>
         </div>
         {quotaMode ? (
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>{getCostKpiLabel(billingPlan)}</span>
-              <KpiHelpTip helpKey="freshOutput" />
+              <KpiHelpTip
+                helpKey="freshOutput"
+                label={getCostKpiLabel(billingPlan)}
+              />
             </div>
             <div className="kpi-value">
               {kpiTokens.hasTokenTelemetry ? fmtK(kpiFreshOutput) : "N/A (legacy)"}
             </div>
-            <div
-              className="kpi-sub"
-              title={
-                kpiTokens.hasTokenTelemetry
-                  ? `${activePlan.label} · ${fmtK(kpiTokens.inputTokens)} uncached input + ${fmtK(kpiTokens.outputTokens)} output (excluding prompt cache reads)`
-                  : undefined
-              }
-            >
-              {kpiTokens.hasTokenTelemetry
-                ? `${fmtK(kpiTokens.inputTokens)} in · ${fmtK(kpiTokens.outputTokens)} out`
-                : "Legacy transcript without token counters"}
+            <div className="kpi-sub">
+              {kpiTokens.hasTokenTelemetry ? (
+                <KpiInfoTip
+                  idPrefix="kpi-chat-fresh-sub"
+                  label={`${fmtK(kpiTokens.inputTokens)} in · ${fmtK(kpiTokens.outputTokens)} out`}
+                  ariaLabel={`${fmtK(kpiTokens.inputTokens)} uncached input and ${fmtK(kpiTokens.outputTokens)} output under ${activePlan.label}`}
+                  title="Uncached Input & Output Breakdown"
+                  summary="Exact non-cached workload recorded for this chat (excluding prompt cache reads)."
+                  facts={[
+                    { label: "Uncached input", value: fmtK(kpiTokens.inputTokens) },
+                    { label: "Generated output", value: fmtK(kpiTokens.outputTokens) },
+                    { label: "Fresh + Output", value: fmtK(kpiFreshOutput) },
+                    {
+                      label: "Cache reads (excl.)",
+                      value: fmtK(kpiTokens.cacheReadTokens)
+                    },
+                    { label: "Active plan", value: activePlan.label }
+                  ]}
+                  note="Matches the non-cached token workload counted against individual plan quotas or enterprise credits."
+                />
+              ) : (
+                <KpiInfoTip
+                  idPrefix="kpi-chat-fresh-legacy"
+                  label="Legacy transcript without token counters"
+                  ariaLabel="Legacy transcript without token counters"
+                  title="Missing Token Counters"
+                  summary="This legacy transcript lacks per-step input and output token telemetry."
+                />
+              )}
             </div>
           </div>
         ) : (
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>{getCostKpiLabel(billingPlan)}</span>
-              <KpiHelpTip helpKey="estCost" />
+              <KpiHelpTip
+                helpKey="estCost"
+                label={getCostKpiLabel(billingPlan)}
+              />
             </div>
             <div className="kpi-value">
               {kpiTokens.estimatedCostUsd === null &&
@@ -559,14 +717,46 @@ export const ChatDetailView: React.FC<Props> = ({
                 <button
                   type="button"
                   className="kpi-warning-btn"
+                  title={`Open Pricing settings to set rates for: ${kpiTokens.unpricedModels.join(", ")}`}
                   onClick={onOpenSettings}
                 >
                   Add model rate
                 </button>
               ) : kpiTokens.cacheSavingsUsd !== null ? (
-                `Saved ~${fmtUsdCompact(kpiTokens.cacheSavingsUsd)}`
+                <KpiInfoTip
+                  idPrefix="kpi-chat-cost-savings"
+                  label={`Saved ~${fmtUsdCompact(kpiTokens.cacheSavingsUsd)}`}
+                  ariaLabel={`Estimated cache savings of ${fmtUsdCompact(kpiTokens.cacheSavingsUsd)}`}
+                  title="Estimated Prompt Cache Savings"
+                  summary="Estimated discount saved by reading prior context from prompt cache instead of paying full uncached input rates."
+                  facts={[
+                    {
+                      label: "Est. cache savings",
+                      value: fmtUsdCompact(kpiTokens.cacheSavingsUsd)
+                    },
+                    {
+                      label: "Cached reads",
+                      value: fmtK(kpiTokens.cacheReadTokens)
+                    },
+                    {
+                      label: "Uncached input",
+                      value: fmtK(kpiTokens.inputTokens)
+                    },
+                    {
+                      label: "Cache hit rate",
+                      value: fmtPct(kpiTokens.cacheHitRatio)
+                    }
+                  ]}
+                  note="Estimated using active per-1M model pricing rules (input rate minus cache-read rate)."
+                />
               ) : (
-                "No rateable model"
+                <KpiInfoTip
+                  idPrefix="kpi-chat-cost-unrateable"
+                  label="No rateable model"
+                  ariaLabel="No rateable model recorded in this chat"
+                  title="No Rateable Model"
+                  summary="This chat did not record a priced model with token counts (for example, legacy metadata or unattributed steps)."
+                />
               )}
             </div>
           </div>

@@ -1,8 +1,53 @@
 import React, { useEffect, useMemo, useState } from "react";
-import type { ActivityBucket, ActivitySeries } from "../../shared/types";
+import type {
+  ActivityBucket,
+  ActivityGranularity,
+  ActivitySeries
+} from "../../shared/types";
 import { fmtK } from "../format";
 
 export type ActivityChartMode = "daily" | "cumulative";
+
+const GRANULARITY_MODE_META: Record<
+  ActivityGranularity,
+  { label: string; tooltip: string }
+> = {
+  "30m": {
+    label: "30m",
+    tooltip: "Show tokens per 30-minute interval"
+  },
+  hour: {
+    label: "Hourly",
+    tooltip: "Show tokens per hour"
+  },
+  day: {
+    label: "Daily",
+    tooltip: "Show tokens per day"
+  },
+  week: {
+    label: "Weekly",
+    tooltip: "Show tokens per week"
+  },
+  month: {
+    label: "Monthly",
+    tooltip: "Show tokens per month"
+  }
+};
+
+/** Returns the per-interval toggle label matching the active bucket granularity. */
+export function formatGranularityModeLabel(
+  granularity: ActivityGranularity
+): string {
+  return GRANULARITY_MODE_META[granularity]?.label ?? "Daily";
+}
+
+function formatGranularityModeTooltip(
+  granularity: ActivityGranularity
+): string {
+  return (
+    GRANULARITY_MODE_META[granularity]?.tooltip ?? "Show tokens per interval"
+  );
+}
 
 export interface ComputedActivityBar {
   bucket: ActivityBucket;
@@ -107,6 +152,9 @@ export const TokenActivityRibbon: React.FC<{
         : "Hover or focus a bar to inspect usage"
     : "No token activity in this window";
 
+  const intervalLabel = formatGranularityModeLabel(series.granularity);
+  const intervalTooltip = formatGranularityModeTooltip(series.granularity);
+
   const colStyle = useMemo(
     () =>
       ({
@@ -139,14 +187,16 @@ export const TokenActivityRibbon: React.FC<{
             type="button"
             className={`activity-mode-btn${mode === "daily" ? " active" : ""}`}
             aria-pressed={mode === "daily"}
+            title={intervalTooltip}
             onClick={() => setMode("daily")}
           >
-            Daily
+            {intervalLabel}
           </button>
           <button
             type="button"
             className={`activity-mode-btn${mode === "cumulative" ? " active" : ""}`}
             aria-pressed={mode === "cumulative"}
+            title="Show running total of tokens across the selected window"
             onClick={() => setMode("cumulative")}
           >
             Cumulative

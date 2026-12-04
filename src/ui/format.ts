@@ -298,6 +298,80 @@ export function classifyPctStatus(
   };
 }
 
+export const TOOL_ERROR_SCALE_BANDS: readonly PctScaleBand[] = [
+  {
+    tone: "success",
+    glyph: "●",
+    range: "0",
+    label: "Clean",
+    colorLabel: "Green"
+  },
+  {
+    tone: "warning",
+    glyph: "▲",
+    range: "<10%",
+    label: "Watch",
+    colorLabel: "Yellow"
+  },
+  {
+    tone: "danger",
+    glyph: "◆",
+    range: "≥10%",
+    label: "High",
+    colorLabel: "Red"
+  }
+];
+
+export interface ToolErrorStatusInfo {
+  tone: StatusBadgeTone;
+  glyph: string;
+  label: string;
+  colorLabel: string;
+  errorRatePct: number | null;
+  errorsPerSession: number;
+}
+
+export function classifyToolErrorStatus(
+  errorCount: number,
+  totalToolCalls: number,
+  sessionCount: number
+): ToolErrorStatusInfo {
+  const safeErrors = Number.isFinite(errorCount) ? Math.max(0, errorCount) : 0;
+  const safeCalls = Number.isFinite(totalToolCalls) ? Math.max(0, totalToolCalls) : 0;
+  const safeSessions = Number.isFinite(sessionCount) ? Math.max(0, sessionCount) : 0;
+
+  const errorRatePct =
+    safeErrors <= 0
+      ? 0
+      : safeCalls > 0
+        ? Math.round((safeErrors / safeCalls) * 100)
+        : null;
+  const errorsPerSession = safeSessions > 0 ? safeErrors / safeSessions : safeErrors;
+
+  let band: PctScaleBand;
+  if (safeErrors <= 0) {
+    band = TOOL_ERROR_SCALE_BANDS[0];
+  } else if (
+    safeErrors >= 3 &&
+    ((safeCalls > 0 && safeErrors / safeCalls >= 0.1) ||
+      (safeSessions > 0 && safeErrors / safeSessions >= 5) ||
+      (safeCalls === 0 && safeErrors >= 10))
+  ) {
+    band = TOOL_ERROR_SCALE_BANDS[2];
+  } else {
+    band = TOOL_ERROR_SCALE_BANDS[1];
+  }
+
+  return {
+    tone: band.tone,
+    glyph: band.glyph,
+    label: band.label,
+    colorLabel: band.colorLabel,
+    errorRatePct,
+    errorsPerSession
+  };
+}
+
 export type KpiHelpKey =
   | "projects"
   | "chatsSubagents"
@@ -330,7 +404,11 @@ export const KPI_HELP_COPY: Record<KpiHelpKey, KpiHelpEntry> = {
     meaning:
       "Top-level conversations you started in this project (including Swarm coordinators) alongside background subagents or Swarm workers they launched.",
     impact:
-      "Subagents and Swarm workers run in isolated context windows so parallel edits and searches do not bloat your coordinator chat's prompt cache or push it toward compaction."
+      "Subagents and Swarm workers run in isolated context windows so parallel edits and searches do not bloat your coordinator chat's prompt cache or push it toward compaction.",
+    legend: {
+      title: "Tool error color scale",
+      bands: TOOL_ERROR_SCALE_BANDS
+    }
   },
   totalTokens: {
     title: "Total Tokens & Cache Hit",

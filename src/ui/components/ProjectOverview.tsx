@@ -41,7 +41,9 @@ import {
 import { CostCell } from "./CostCell";
 import { HomeOverview } from "./HomeOverview";
 import { KpiHelpTip } from "./KpiHelpTip";
-import { KpiStatusPill } from "./KpiStatusPill";
+import { KpiInfoTip, type KpiInfoFact } from "./KpiInfoTip";
+import { KpiPopover } from "./KpiPopover";
+import { KpiStatusPill, KpiToolErrorPill } from "./KpiStatusPill";
 import {
   ModelBreakdownPanel,
   ModelInlinePill,
@@ -107,21 +109,42 @@ const EMPTY_CONTEXT_HEALTH: ContextHealthSummary = {
 };
 
 interface DeltaPillProps {
+  idPrefix?: string;
   text: string | null;
   tone: "success" | "warning" | "neutral";
+  title?: string;
+  detail?: string;
+  impact?: string;
   tooltip?: string;
 }
 
-const DeltaPill: React.FC<DeltaPillProps> = ({ text, tone, tooltip }) => {
+const DeltaPill: React.FC<DeltaPillProps> = ({
+  idPrefix = "kpi-delta",
+  text,
+  tone,
+  title,
+  detail,
+  impact,
+  tooltip
+}) => {
   if (!text) return null;
+  const bodyText = detail ?? tooltip ?? `${text} vs prior period`;
+  const ariaLabel = tooltip ?? detail ?? `${title ?? "Period Comparison"}: ${text}`;
+
   return (
-    <span
-      className={`badge badge-${tone} kpi-delta-pill`}
-      title={tooltip}
-      aria-label={tooltip}
+    <KpiPopover
+      idPrefix={idPrefix}
+      triggerClassName={`badge badge-${tone} kpi-delta-pill`}
+      triggerAriaLabel={ariaLabel}
+      triggerContent={<span>{text}</span>}
     >
-      {text}
-    </span>
+      <div className="kpi-help-title kpi-status-pop-head">
+        <span>{title ?? "Period Comparison"}</span>
+        <span className={`badge badge-${tone} kpi-status-pop-badge`}>{text}</span>
+      </div>
+      <div className="kpi-help-row">{bodyText}</div>
+      {impact && <div className="kpi-help-row kpi-help-impact">{impact}</div>}
+    </KpiPopover>
   );
 };
 
@@ -147,6 +170,18 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
   const deltaTooltip =
     cmp && deltaText
       ? `${deltaText} avg peak context ${cmp.label} (${fmtK(ch.avgPeakContextTokens)} vs ${fmtK(cmp.priorAvgPeakContextTokens)})`
+      : undefined;
+  const deltaDetail =
+    cmp && deltaText
+      ? `${deltaText} ${cmp.label} (${fmtK(ch.avgPeakContextTokens)} avg peak vs ${fmtK(cmp.priorAvgPeakContextTokens)} prior).`
+      : undefined;
+  const deltaImpact =
+    cmp && deltaText
+      ? deltaTone === "success"
+        ? "Lower average peak context keeps more headroom below the 80% recall threshold."
+        : deltaTone === "warning"
+          ? "Higher average peak context pushes sessions closer to the 80% threshold and compaction."
+          : "Average peak context stayed roughly unchanged vs. the prior window."
       : undefined;
 
   let subDetail = "";
@@ -178,12 +213,50 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
       ? `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (max ${fmtK(ch.maxPeakContextTokens)}).`
       : `${fmtPct(ch.under80PctRatio)} of ${ch.measuredChatCount} measured ${sessionNoun} stayed under 80% of calibrated ceiling (${subDetail}).`;
 
+  const hasElevations =
+    ch.warning80PctChats > 0 ||
+    ch.critical95PctChats > 0 ||
+    ch.compactionEventCount > 0;
+  const subFacts: KpiInfoFact[] = [
+    { label: "Max peak context", value: fmtK(ch.maxPeakContextTokens) },
+    { label: "Avg peak context", value: fmtK(ch.avgPeakContextTokens) },
+    {
+      label: "Stayed <80%",
+      value: `${ch.under80PctCount} / ${ch.measuredChatCount}`
+    },
+    { label: "Reached ≥80%", value: String(ch.warning80PctChats) },
+    { label: "Reached ≥95%", value: String(ch.critical95PctChats) },
+    { label: "True compactions", value: String(ch.compactionEventCount) }
+  ];
+
   const valueContent =
     ch.measuredChatCount > 0 ? (
       <>
         <span>{fmtK(ch.avgPeakContextTokens)}</span>
-        <span className="kpi-unit">avg peak</span>
-        <DeltaPill text={deltaText} tone={deltaTone} tooltip={deltaTooltip} />
+        <KpiInfoTip
+          variant="unit"
+          idPrefix="kpi-ctx-avg-peak"
+          label="avg peak"
+          ariaLabel={`Average peak context: ${fmtK(ch.avgPeakContextTokens)} across ${ch.measuredChatCount} measured ${sessionNoun}`}
+          title="Average Peak Context Size"
+          summary="Mean highest single-step context size across measured sessions in this window."
+          facts={[
+            { label: "Avg peak", value: fmtK(ch.avgPeakContextTokens) },
+            { label: "Avg ceiling fill", value: fmtPct(ch.avgPeakFillRatio) },
+            { label: "Max peak", value: fmtK(ch.maxPeakContextTokens) },
+            { label: "Measured sessions", value: String(ch.measuredChatCount) }
+          ]}
+          note="Uses Antigravity's live context window counter when available so heavy sessions stand out early."
+        />
+        <DeltaPill
+          idPrefix="kpi-delta-context"
+          text={deltaText}
+          tone={deltaTone}
+          title="Avg Peak Context Change"
+          detail={deltaDetail}
+          impact={deltaImpact}
+          tooltip={deltaTooltip}
+        />
       </>
     ) : (
       <span>{hasAnyChats ? "N/A (legacy)" : "—"}</span>
@@ -199,14 +272,48 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
           title="Context Health"
           detail={healthDetail}
         />
-        <span>{subDetail}</span>
+        <KpiInfoTip
+          idPrefix="kpi-ctx-sub"
+          label={subDetail}
+          ariaLabel={`${subDetail} — inspect peak context and compaction counts`}
+          title={
+            hasElevations
+              ? "Threshold & Compaction Breakdown"
+              : "Peak Context Ceiling Summary"
+          }
+          summary={
+            hasElevations
+              ? "Counts of measured sessions crossing 80% warning or 95% critical context ceilings, plus true context compactions."
+              : `Largest single-step context reached across ${ch.measuredChatCount} measured ${sessionNoun}; none crossed 80%.`
+          }
+          facts={subFacts}
+          note={
+            hasElevations
+              ? "True compactions shrink prompt history mid-chat and force subsequent files and skills to re-read uncached."
+              : "Keeping max peak under 80% preserves model recall and prevents surprise cache resets."
+          }
+        />
       </>
     ) : (
-      <span>
-        {hasAnyChats
-          ? "Legacy transcripts without context size"
-          : "No sessions in range"}
-      </span>
+      <KpiInfoTip
+        idPrefix="kpi-ctx-empty"
+        label={
+          hasAnyChats
+            ? "Legacy transcripts without context size"
+            : "No sessions in range"
+        }
+        ariaLabel={
+          hasAnyChats
+            ? "Legacy transcripts without context size — why context health is unavailable"
+            : "No sessions in range — why context health is empty"
+        }
+        title={hasAnyChats ? "No Context Size Telemetry" : "No Activity in Window"}
+        summary={
+          hasAnyChats
+            ? "Sessions in this scope came from legacy transcripts or DB entries that lack per-step context window size."
+            : "No tracked sessions fell inside this time range, so peak context fill could not be computed."
+        }
+      />
     );
 
   if (variant === "strip") {
@@ -214,8 +321,7 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
       <div className="home-stat-cell">
         <div className="home-stat-value tabular">{valueContent}</div>
         <div className="home-stat-label">
-          <span>Context Health</span>
-          <KpiHelpTip helpKey="contextHealth" />
+          <KpiHelpTip helpKey="contextHealth" label="Context Health" />
         </div>
         <div className="home-stat-sub">{subContent}</div>
       </div>
@@ -225,14 +331,190 @@ const ContextHealthCard: React.FC<ContextHealthCardProps> = ({
   return (
     <div className="kpi-card">
       <div className="kpi-label">
-        <span>Context Health</span>
-        <KpiHelpTip helpKey="contextHealth" />
+        <KpiHelpTip helpKey="contextHealth" label="Context Health" />
       </div>
       <div className="kpi-value">{valueContent}</div>
       <div className="kpi-sub">{subContent}</div>
     </div>
   );
 };
+
+function renderTokenEmptySubTip(
+  idPrefix: string,
+  hasSessions: boolean,
+  hasTokenTelemetry: boolean,
+  legacyLabel: string
+): React.ReactNode {
+  if (!hasSessions) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-no-sessions`}
+        label="No sessions in range"
+        ariaLabel="No sessions in range — why token cache metrics are empty"
+        title="No Sessions in Range"
+        summary="No tracked conversations fell inside the selected time window."
+      />
+    );
+  }
+  if (hasTokenTelemetry) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-no-input`}
+        label="No input tokens"
+        ariaLabel="No input tokens — why cache hit ratio is unavailable"
+        title="Zero Input Tokens"
+        summary="Sessions in this scope recorded output tokens without billed input or cache-read tokens, so prompt cache hit ratio does not apply."
+      />
+    );
+  }
+  return (
+    <KpiInfoTip
+      idPrefix={`${idPrefix}-legacy`}
+      label={legacyLabel}
+      ariaLabel={`${legacyLabel} — why token metrics are unavailable`}
+      title="Token Telemetry Unavailable"
+      summary="These older transcripts or DB-only entries do not include per-step input, cache-read, and output token counters."
+    />
+  );
+}
+
+function renderFreshOutputSubTip(args: {
+  idPrefix: string;
+  hasSessions: boolean;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  hasTokenTelemetry: boolean;
+  activePlanLabel: string;
+}): React.ReactNode {
+  const {
+    idPrefix,
+    hasSessions,
+    inputTokens,
+    cacheReadTokens,
+    outputTokens,
+    hasTokenTelemetry,
+    activePlanLabel
+  } = args;
+
+  if (!hasSessions) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-empty`}
+        label="No sessions in range"
+        ariaLabel="No sessions in range — why Fresh + Output is empty"
+        title="No Sessions in Range"
+        summary="No tracked conversations fell inside the selected time window."
+      />
+    );
+  }
+  if (!hasTokenTelemetry) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-legacy`}
+        label="Legacy transcripts without token counters"
+        ariaLabel="Legacy transcripts without token counters"
+        title="Missing Token Counters"
+        summary="These legacy transcripts or DB entries do not include uncached input and output token counts."
+      />
+    );
+  }
+
+  const freshTotal = inputTokens + outputTokens;
+  return (
+    <KpiInfoTip
+      idPrefix={idPrefix}
+      label={`${fmtK(inputTokens)} in · ${fmtK(outputTokens)} out`}
+      ariaLabel={`${fmtK(inputTokens)} uncached input and ${fmtK(outputTokens)} output under ${activePlanLabel}`}
+      title="Uncached Input & Output Breakdown"
+      summary="Splits your non-cached workload into new prompt input tokens and generated output tokens."
+      facts={[
+        { label: "Uncached input", value: fmtK(inputTokens) },
+        { label: "Generated output", value: fmtK(outputTokens) },
+        { label: "Fresh + Output", value: fmtK(freshTotal) },
+        { label: "Cache reads (excl.)", value: fmtK(cacheReadTokens) },
+        { label: "Active plan", value: activePlanLabel }
+      ]}
+      note="Prompt cache reads are excluded so this matches the new workload counting against plan quotas or org credits."
+    />
+  );
+}
+
+function renderEstCostSubTip(args: {
+  idPrefix: string;
+  estimatedCostUsd: number | null;
+  cacheSavingsUsd: number | null;
+  cacheReadTokens: number;
+  inputTokens: number;
+  cacheHitRatio: number;
+  unpricedModels: string[];
+  warningLabel: string;
+  onOpenSettings: () => void;
+}): React.ReactNode {
+  const {
+    idPrefix,
+    estimatedCostUsd,
+    cacheSavingsUsd,
+    cacheReadTokens,
+    inputTokens,
+    cacheHitRatio,
+    unpricedModels,
+    warningLabel,
+    onOpenSettings
+  } = args;
+
+  if (unpricedModels.length > 0) {
+    return (
+      <button
+        type="button"
+        className="kpi-warning-btn"
+        title={`Open Pricing settings to set rates for: ${unpricedModels.join(", ")}`}
+        onClick={onOpenSettings}
+      >
+        {warningLabel}
+      </button>
+    );
+  }
+  if (cacheSavingsUsd !== null) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-savings`}
+        label={`Saved ~${fmtUsdCompact(cacheSavingsUsd)}`}
+        ariaLabel={`Estimated prompt cache savings of ${fmtUsdCompact(cacheSavingsUsd)}`}
+        title="Estimated Prompt Cache Savings"
+        summary="Discount saved by serving prior context from prompt cache instead of paying full uncached input rates."
+        facts={[
+          { label: "Est. cache savings", value: fmtUsdCompact(cacheSavingsUsd) },
+          { label: "Cached reads", value: fmtK(cacheReadTokens) },
+          { label: "Uncached input", value: fmtK(inputTokens) },
+          { label: "Cache hit rate", value: fmtPct(cacheHitRatio) }
+        ]}
+        note="Computed from active per-1M model pricing rules (input rate minus cache-read rate)."
+      />
+    );
+  }
+  if (estimatedCostUsd === null) {
+    return (
+      <KpiInfoTip
+        idPrefix={`${idPrefix}-unrateable`}
+        label="No rateable model"
+        ariaLabel="No rateable model — why cost could not be estimated"
+        title="No Rateable Model"
+        summary="Sessions in this scope did not record a priced model with token counts (for example, empty range or legacy DB records)."
+      />
+    );
+  }
+  return (
+    <KpiInfoTip
+      idPrefix={`${idPrefix}-all-priced`}
+      label="All models priced"
+      ariaLabel="All models priced — pricing coverage status"
+      title="Full Pricing Coverage"
+      summary="Every model used in this scope matched a configured USD pricing rule."
+      note="Open Pricing in the top bar anytime to inspect or customize per-1M token rates."
+    />
+  );
+}
 
 function buildKpiDeltas(
   periodComparison: PeriodComparison | null | undefined,
@@ -259,6 +541,13 @@ function buildKpiDeltas(
     chats: {
       text: chatsText,
       tone: "neutral" as const,
+      title: "Chat Volume Change",
+      detail:
+        cmp && chatsText
+          ? `${chatsText} ${cmp.label} (${curr.chatCount} root chats vs ${cmp.priorChatCount} prior).`
+          : undefined,
+      impact:
+        "Reflects root session count compared to the prior matching window (informational).",
       tooltip:
         cmp && chatsText
           ? `${chatsText} chats ${cmp.label} (${curr.chatCount} vs ${cmp.priorChatCount})`
@@ -269,6 +558,13 @@ function buildKpiDeltas(
       tone: cmp
         ? deltaBadgeTone(cmp.tokensDeltaPct, "lower-is-better")
         : ("neutral" as const),
+      title: "Total Token Change",
+      detail:
+        cmp && tokensText
+          ? `${tokensText} ${cmp.label} (${fmtK(curr.totalTokens)} total tokens vs ${fmtK(cmp.priorTotalTokens)} prior).`
+          : undefined,
+      impact:
+        "Lower total tokens than the prior window generally indicates lighter context carry or fewer sessions.",
       tooltip:
         cmp && tokensText
           ? `${tokensText} tokens ${cmp.label} (${fmtK(curr.totalTokens)} vs ${fmtK(cmp.priorTotalTokens)})`
@@ -279,6 +575,13 @@ function buildKpiDeltas(
       tone: cmp
         ? deltaBadgeTone(cmp.freshOutputDeltaPct ?? null, "lower-is-better")
         : ("neutral" as const),
+      title: "Fresh + Output Change",
+      detail:
+        cmp && freshOutputText
+          ? `${freshOutputText} ${cmp.label} (${fmtK(curr.freshOutputTokens)} fresh+output vs ${fmtK(cmp.priorFreshOutputTokens ?? 0)} prior).`
+          : undefined,
+      impact:
+        "Tracks uncached input + output workload change against the previous matching window (lower saves quota).",
       tooltip:
         cmp && freshOutputText
           ? `${freshOutputText} fresh + output ${cmp.label} (${fmtK(curr.freshOutputTokens)} vs ${fmtK(cmp.priorFreshOutputTokens ?? 0)})`
@@ -290,6 +593,13 @@ function buildKpiDeltas(
         cmp && cmp.cacheHitDeltaPp !== null
           ? deltaBadgeTone(cmp.cacheHitDeltaPp / 100, "higher-is-better")
           : ("neutral" as const),
+      title: "Cache Hit Change (pp)",
+      detail:
+        cmp && cacheHitText
+          ? `${cacheHitText} ${cmp.label} (${fmtPct(curr.cacheHitRatio)} vs ${fmtPct(cmp.priorCacheHitRatio)} prior).`
+          : undefined,
+      impact:
+        "pp = percentage points (absolute difference between cache hit % rates). Higher cache hit cuts input cost and prefill latency.",
       tooltip:
         cmp && cacheHitText
           ? `${cacheHitText} cache hit ${cmp.label} (${fmtPct(curr.cacheHitRatio)} vs ${fmtPct(cmp.priorCacheHitRatio)})`
@@ -300,6 +610,13 @@ function buildKpiDeltas(
       tone: cmp
         ? deltaBadgeTone(cmp.activeMsDeltaPct, "lower-is-better")
         : ("neutral" as const),
+      title: "Active Time Change",
+      detail:
+        cmp && activeText
+          ? `${activeText} ${cmp.label} (${fmtDuration(curr.activeMs)} active vs ${fmtDuration(cmp.priorActiveMs)} prior).`
+          : undefined,
+      impact:
+        "Compares merged wall-clock model + tool execution time against the prior window (user idle time excluded).",
       tooltip:
         cmp && activeText
           ? `${activeText} active time ${cmp.label} (${fmtDuration(curr.activeMs)} vs ${fmtDuration(cmp.priorActiveMs)})`
@@ -310,6 +627,13 @@ function buildKpiDeltas(
       tone: cmp
         ? deltaBadgeTone(cmp.costDeltaPct, "lower-is-better")
         : ("neutral" as const),
+      title: "Estimated Cost Change",
+      detail:
+        cmp && costText
+          ? `${costText} ${cmp.label} (${fmtUsdCompact(curr.estimatedCostUsd)} vs ${fmtUsdCompact(cmp.priorEstimatedCostUsd)} prior).`
+          : undefined,
+      impact:
+        "Compares estimated API-equivalent USD across priced models against the prior window.",
       tooltip:
         cmp && costText
           ? `${costText} est. cost ${cmp.label} (${fmtUsdCompact(curr.estimatedCostUsd)} vs ${fmtUsdCompact(cmp.priorEstimatedCostUsd)})`
@@ -570,14 +894,17 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
             <div className="home-stat-value tabular">
               <span>{fmtK(grandTokens)}</span>
               <DeltaPill
+                idPrefix="kpi-delta-tokens"
                 text={deltas.tokens.text}
                 tone={deltas.tokens.tone}
+                title={deltas.tokens.title}
+                detail={deltas.tokens.detail}
+                impact={deltas.tokens.impact}
                 tooltip={deltas.tokens.tooltip}
               />
             </div>
             <div className="home-stat-label">
-              <span>Total Tokens</span>
-              <KpiHelpTip helpKey="totalTokens" />
+              <KpiHelpTip helpKey="totalTokens" label="Total Tokens" />
             </div>
             <div className="home-stat-sub">
               {tot.tokens.hasTokenTelemetry &&
@@ -591,17 +918,22 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                     detail={`${fmtPct(tot.tokens.cacheHitRatio)} of input context (${fmtK(tot.tokens.cacheReadTokens)} cached ÷ ${fmtK(tot.tokens.cacheReadTokens + tot.tokens.inputTokens)} total input; output excluded) was served from prompt cache.`}
                   />
                   <DeltaPill
+                    idPrefix="kpi-delta-cache"
                     text={deltas.cacheHit.text}
                     tone={deltas.cacheHit.tone}
+                    title={deltas.cacheHit.title}
+                    detail={deltas.cacheHit.detail}
+                    impact={deltas.cacheHit.impact}
                     tooltip={deltas.cacheHit.tooltip}
                   />
                 </>
-              ) : tot.chatCount + tot.subagentCount === 0 ? (
-                <span>No sessions in range</span>
-              ) : tot.tokens.hasTokenTelemetry ? (
-                <span>No input tokens</span>
               ) : (
-                <span>No token telemetry</span>
+                renderTokenEmptySubTip(
+                  "kpi-home-tokens-empty",
+                  tot.chatCount + tot.subagentCount > 0,
+                  tot.tokens.hasTokenTelemetry,
+                  "No token telemetry"
+                )
               )}
             </div>
           </div>
@@ -617,28 +949,31 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                       : "N/A (legacy)"}
                 </span>
                 <DeltaPill
+                  idPrefix="kpi-delta-fresh"
                   text={deltas.freshOutput.text}
                   tone={deltas.freshOutput.tone}
+                  title={deltas.freshOutput.title}
+                  detail={deltas.freshOutput.detail}
+                  impact={deltas.freshOutput.impact}
                   tooltip={deltas.freshOutput.tooltip}
                 />
               </div>
               <div className="home-stat-label">
-                <span>{getCostKpiLabel(effectivePlan)}</span>
-                <KpiHelpTip helpKey="freshOutput" />
+                <KpiHelpTip
+                  helpKey="freshOutput"
+                  label={getCostKpiLabel(effectivePlan)}
+                />
               </div>
-              <div
-                className="home-stat-sub"
-                title={
-                  tot.tokens.hasTokenTelemetry
-                    ? `${activePlan.label} · ${fmtK(tot.tokens.inputTokens)} uncached input + ${fmtK(tot.tokens.outputTokens)} output (excluding prompt cache reads)`
-                    : undefined
-                }
-              >
-                {tot.chatCount + tot.subagentCount === 0
-                  ? "No sessions in range"
-                  : tot.tokens.hasTokenTelemetry
-                    ? `${fmtK(tot.tokens.inputTokens)} in · ${fmtK(tot.tokens.outputTokens)} out`
-                    : "Legacy transcripts without token counters"}
+              <div className="home-stat-sub">
+                {renderFreshOutputSubTip({
+                  idPrefix: "kpi-home-fresh-sub",
+                  hasSessions: tot.chatCount + tot.subagentCount > 0,
+                  inputTokens: tot.tokens.inputTokens,
+                  cacheReadTokens: tot.tokens.cacheReadTokens,
+                  outputTokens: tot.tokens.outputTokens,
+                  hasTokenTelemetry: tot.tokens.hasTokenTelemetry,
+                  activePlanLabel: activePlan.label
+                })}
               </div>
             </div>
           ) : (
@@ -651,31 +986,33 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                     : fmtUsdCompact(tot.tokens.estimatedCostUsd)}
                 </span>
                 <DeltaPill
+                  idPrefix="kpi-delta-cost"
                   text={deltas.cost.text}
                   tone={deltas.cost.tone}
+                  title={deltas.cost.title}
+                  detail={deltas.cost.detail}
+                  impact={deltas.cost.impact}
                   tooltip={deltas.cost.tooltip}
                 />
               </div>
               <div className="home-stat-label">
-                <span>{getCostKpiLabel(effectivePlan)}</span>
-                <KpiHelpTip helpKey="estCost" />
+                <KpiHelpTip
+                  helpKey="estCost"
+                  label={getCostKpiLabel(effectivePlan)}
+                />
               </div>
               <div className="home-stat-sub">
-                {tot.tokens.unpricedModels.length > 0 ? (
-                  <button
-                    type="button"
-                    className="kpi-warning-btn"
-                    onClick={() => onOpenSettings()}
-                  >
-                    {tot.tokens.unpricedModels.length} unpriced model(s)
-                  </button>
-                ) : tot.tokens.cacheSavingsUsd !== null ? (
-                  `Saved ~${fmtUsdCompact(tot.tokens.cacheSavingsUsd)}`
-                ) : tot.tokens.estimatedCostUsd === null ? (
-                  "No rateable model"
-                ) : (
-                  "All models priced"
-                )}
+                {renderEstCostSubTip({
+                  idPrefix: "kpi-home-cost-sub",
+                  estimatedCostUsd: tot.tokens.estimatedCostUsd,
+                  cacheSavingsUsd: tot.tokens.cacheSavingsUsd,
+                  cacheReadTokens: tot.tokens.cacheReadTokens,
+                  inputTokens: tot.tokens.inputTokens,
+                  cacheHitRatio: tot.tokens.cacheHitRatio,
+                  unpricedModels: tot.tokens.unpricedModels,
+                  warningLabel: `${tot.tokens.unpricedModels.length} unpriced model(s)`,
+                  onOpenSettings: () => onOpenSettings()
+                })}
               </div>
             </div>
           )}
@@ -684,17 +1021,33 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
             <div className="home-stat-value tabular">
               <span>{fmtDuration(tot.time.activeMs)}</span>
               <DeltaPill
+                idPrefix="kpi-delta-active"
                 text={deltas.active.text}
                 tone={deltas.active.tone}
+                title={deltas.active.title}
+                detail={deltas.active.detail}
+                impact={deltas.active.impact}
                 tooltip={deltas.active.tooltip}
               />
             </div>
             <div className="home-stat-label">
-              <span>Active Time</span>
-              <KpiHelpTip helpKey="activeAgentTime" />
+              <KpiHelpTip helpKey="activeAgentTime" label="Active Time" />
             </div>
             <div className="home-stat-sub">
-              {fmtDuration(tot.time.modelMs)} model · {fmtDuration(tot.time.toolWallMs)} tools
+              <KpiInfoTip
+                idPrefix="kpi-home-active-sub"
+                label={`${fmtDuration(tot.time.modelMs)} model · ${fmtDuration(tot.time.toolWallMs)} tools`}
+                ariaLabel={`${fmtDuration(tot.time.modelMs)} model reasoning and ${fmtDuration(tot.time.toolWallMs)} tool execution`}
+                title="Model vs. Tool Execution Time"
+                summary="Splits active agent wall time into model inference and tool/command execution."
+                facts={[
+                  { label: "Model reasoning", value: fmtDuration(tot.time.modelMs) },
+                  { label: "Tool wall time", value: fmtDuration(tot.time.toolWallMs) },
+                  { label: "Merged active", value: fmtDuration(tot.time.activeMs) },
+                  { label: "User idle (excl.)", value: fmtDuration(tot.time.userIdleMs) }
+                ]}
+                note="Overlapping parallel tools and concurrent workers are merged into Active Time, so model + tools can exceed the merged total."
+              />
             </div>
           </div>
 
@@ -709,27 +1062,46 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
             <div className="home-stat-value tabular">
               <span>{tot.chatCount}</span>
               <DeltaPill
+                idPrefix="kpi-delta-chats"
                 text={deltas.chats.text}
                 tone={deltas.chats.tone}
+                title={deltas.chats.title}
+                detail={deltas.chats.detail}
+                impact={deltas.chats.impact}
                 tooltip={deltas.chats.tooltip}
               />
             </div>
             <div className="home-stat-label">
-              <span>Chats</span>
-              <KpiHelpTip helpKey="projects" />
+              <KpiHelpTip helpKey="projects" label="Chats" />
             </div>
             <div className="home-stat-sub">
-              <span>
-                {displayProjectCount}{" "}
-                {displayProjectCount === 1 ? "project" : "projects"}
-                {tot.subagentCount > 0 || (tot.swarmCount ?? 0) > 0
-                  ? ` · +${tot.subagentCount} sub${
-                      (tot.swarmCount ?? 0) > 0
-                        ? ` · ${tot.swarmCount} swarm${tot.swarmCount === 1 ? "" : "s"}`
-                        : ""
-                    }`
-                  : ""}
-              </span>
+              <KpiInfoTip
+                idPrefix="kpi-home-chats-sub"
+                label={`${displayProjectCount} ${
+                  displayProjectCount === 1 ? "project" : "projects"
+                }${
+                  tot.subagentCount > 0 || (tot.swarmCount ?? 0) > 0
+                    ? ` · +${tot.subagentCount} sub${
+                        (tot.swarmCount ?? 0) > 0
+                          ? ` · ${tot.swarmCount} swarm${tot.swarmCount === 1 ? "" : "s"}`
+                          : ""
+                      }`
+                    : ""
+                }`}
+                ariaLabel={`${displayProjectCount} active ${displayProjectCount === 1 ? "project" : "projects"}, ${tot.chatCount} root chats, ${tot.subagentCount} spawned subagents`}
+                title="Projects, Subagents & Swarms"
+                summary="Workspaces active in this window alongside child subagent and Swarm worker runs spawned from root chats."
+                facts={[
+                  { label: "Active projects", value: String(displayProjectCount) },
+                  { label: "Root chats", value: String(tot.chatCount) },
+                  { label: "Subagents / workers", value: String(tot.subagentCount) },
+                  ...((tot.swarmCount ?? 0) > 0
+                    ? [{ label: "Swarms", value: String(tot.swarmCount) }]
+                    : []),
+                  { label: "Tool errors", value: String(tot.errorCount) }
+                ]}
+                note="Subagents and Swarm workers run in separate context windows so parallel work stays isolated from your main chat."
+              />
             </div>
           </div>
         </div>
@@ -1489,6 +1861,11 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   const totalTokens =
     s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens;
   const projectFreshOutput = s.tokens.inputTokens + s.tokens.outputTokens;
+  const totalToolCalls = useMemo(
+    () => detail.chats.reduce((sum, c) => sum + c.toolCallCount, 0),
+    [detail.chats]
+  );
+  const totalSessions = Math.max(1, s.chatCount + s.subagentCount);
   const quotaMode = isQuotaBillingPlan(billingPlan);
   const activePlan = getBillingPlanOption(billingPlan);
   const effectiveTimeRange = fallbackProjectTimeRange(detail);
@@ -1580,33 +1957,97 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
         <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Chats</span>
-            <KpiHelpTip helpKey="chatsSubagents" />
+            <KpiHelpTip helpKey="chatsSubagents" label="Chats" />
           </div>
           <div className="kpi-value">
             <span>{s.chatCount}</span>
-            <span className="kpi-unit">(+{s.subagentCount} sub)</span>
+            <KpiInfoTip
+              variant="unit"
+              idPrefix="kpi-proj-sub-unit"
+              label={`(+${s.subagentCount} sub)`}
+              ariaLabel={`${s.subagentCount} spawned subagent or Swarm worker sessions`}
+              title="Spawned Subagents & Workers"
+              summary="Child sessions launched by root chats in this project via invoke_subagent or Swarm."
+              facts={[
+                { label: "Root chats", value: String(s.chatCount) },
+                { label: "Subagents / workers", value: String(s.subagentCount) },
+                ...((s.swarmCount ?? 0) > 0
+                  ? [{ label: "Swarms", value: String(s.swarmCount) }]
+                  : [])
+              ]}
+              note="Subagents isolate exploratory searches and parallel edits in separate context windows."
+            />
             <DeltaPill
+              idPrefix="kpi-proj-delta-chats"
               text={deltas.chats.text}
               tone={deltas.chats.tone}
+              title={deltas.chats.title}
+              detail={deltas.chats.detail}
+              impact={deltas.chats.impact}
               tooltip={deltas.chats.tooltip}
             />
           </div>
           <div className="kpi-sub">
-            {(s.swarmCount ?? 0) > 0 && (
-              <span>
-                {s.swarmCount} swarm{s.swarmCount === 1 ? "" : "s"} ·{" "}
-              </span>
+            {detail.chats.length > 0 && (s.errorCount > 0 || totalToolCalls > 0) ? (
+              <>
+                <KpiToolErrorPill
+                  errorCount={s.errorCount}
+                  totalToolCalls={totalToolCalls}
+                  sessionCount={totalSessions}
+                  chatCount={s.chatCount}
+                  subagentCount={s.subagentCount}
+                  swarmCount={s.swarmCount}
+                />
+                {(s.swarmCount ?? 0) > 0 && (
+                  <KpiInfoTip
+                    idPrefix="kpi-proj-swarms-sub"
+                    label={`${s.swarmCount} swarm${s.swarmCount === 1 ? "" : "s"}`}
+                    ariaLabel={`${s.swarmCount} Swarm coordinator run${s.swarmCount === 1 ? "" : "s"}`}
+                    title="Swarm Coordinator Runs"
+                    summary="Root conversations in this project that coordinated multi-worker Swarm sessions."
+                    facts={[
+                      { label: "Swarms", value: String(s.swarmCount) },
+                      { label: "Root chats", value: String(s.chatCount) },
+                      { label: "Subagents / workers", value: String(s.subagentCount) }
+                    ]}
+                  />
+                )}
+              </>
+            ) : (
+              <KpiInfoTip
+                idPrefix="kpi-proj-chats-sub"
+                label={`${
+                  (s.swarmCount ?? 0) > 0
+                    ? `${s.swarmCount} swarm${s.swarmCount === 1 ? "" : "s"} · `
+                    : ""
+                }${
+                  s.errorCount > 0
+                    ? `${s.errorCount} tool error${s.errorCount === 1 ? "" : "s"}`
+                    : "No tool errors"
+                }`}
+                ariaLabel={`${s.errorCount} tool errors recorded across ${s.chatCount} root chats`}
+                title="Swarms & Tool Errors"
+                summary="Counts Swarm coordinator runs and failed tool, CLI, MCP, or skill-file calls across this project."
+                facts={[
+                  { label: "Root chats", value: String(s.chatCount) },
+                  { label: "Subagents / workers", value: String(s.subagentCount) },
+                  ...((s.swarmCount ?? 0) > 0
+                    ? [{ label: "Swarms", value: String(s.swarmCount) }]
+                    : []),
+                  { label: "Tool errors", value: String(s.errorCount) }
+                ]}
+                note={
+                  detail.chats.length === 0
+                    ? "No tracked sessions fell inside the selected time range."
+                    : "No failed tool or skill-file calls were recorded in this range."
+                }
+              />
             )}
-            {s.errorCount > 0
-              ? `${s.errorCount} tool error${s.errorCount === 1 ? "" : "s"}`
-              : "No tool errors"}
           </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Total Tokens</span>
-            <KpiHelpTip helpKey="totalTokens" />
+            <KpiHelpTip helpKey="totalTokens" label="Total Tokens" />
           </div>
           <div className="kpi-value">
             <span>
@@ -1617,8 +2058,12 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                   : "N/A (legacy)"}
             </span>
             <DeltaPill
+              idPrefix="kpi-proj-delta-tokens"
               text={deltas.tokens.text}
               tone={deltas.tokens.tone}
+              title={deltas.tokens.title}
+              detail={deltas.tokens.detail}
+              impact={deltas.tokens.impact}
               tooltip={deltas.tokens.tooltip}
             />
           </div>
@@ -1634,35 +2079,56 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                   detail={`${fmtPct(s.tokens.cacheHitRatio)} of input context (${fmtK(s.tokens.cacheReadTokens)} cached ÷ ${fmtK(s.tokens.cacheReadTokens + s.tokens.inputTokens)} total input; output excluded) was served from prompt cache.`}
                 />
                 <DeltaPill
+                  idPrefix="kpi-proj-delta-cache"
                   text={deltas.cacheHit.text}
                   tone={deltas.cacheHit.tone}
+                  title={deltas.cacheHit.title}
+                  detail={deltas.cacheHit.detail}
+                  impact={deltas.cacheHit.impact}
                   tooltip={deltas.cacheHit.tooltip}
                 />
               </>
-            ) : detail.chats.length === 0 ? (
-              <span>No sessions in range</span>
-            ) : s.tokens.hasTokenTelemetry ? (
-              <span>No input tokens</span>
             ) : (
-              <span>Legacy transcripts without token counters</span>
+              renderTokenEmptySubTip(
+                "kpi-proj-tokens-empty",
+                detail.chats.length > 0,
+                s.tokens.hasTokenTelemetry,
+                "Legacy transcripts without token counters"
+              )
             )}
           </div>
         </div>
         <div className="kpi-card">
           <div className="kpi-label">
-            <span>Active Time</span>
-            <KpiHelpTip helpKey="activeAgentTime" />
+            <KpiHelpTip helpKey="activeAgentTime" label="Active Time" />
           </div>
           <div className="kpi-value">
             <span>{fmtDuration(s.time.activeMs)}</span>
             <DeltaPill
+              idPrefix="kpi-proj-delta-active"
               text={deltas.active.text}
               tone={deltas.active.tone}
+              title={deltas.active.title}
+              detail={deltas.active.detail}
+              impact={deltas.active.impact}
               tooltip={deltas.active.tooltip}
             />
           </div>
           <div className="kpi-sub">
-            {fmtDuration(s.time.userIdleMs)} idle excluded
+            <KpiInfoTip
+              idPrefix="kpi-proj-active-sub"
+              label={`${fmtDuration(s.time.userIdleMs)} idle excluded`}
+              ariaLabel={`${fmtDuration(s.time.userIdleMs)} user idle time excluded from active time`}
+              title="Excluded Idle & Breakdown"
+              summary="Time spent waiting between prompts or on approval prompts is excluded so Active Time reflects real agent work."
+              facts={[
+                { label: "Active wall time", value: fmtDuration(s.time.activeMs) },
+                { label: "Model reasoning", value: fmtDuration(s.time.modelMs) },
+                { label: "Tool wall time", value: fmtDuration(s.time.toolWallMs) },
+                { label: "User idle (excl.)", value: fmtDuration(s.time.userIdleMs) }
+              ]}
+              note="Idle gaps longer than ~4–5 minutes can expire the prompt cache TTL before your next turn."
+            />
           </div>
         </div>
         <ContextHealthCard
@@ -1673,8 +2139,10 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
         {quotaMode ? (
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>{getCostKpiLabel(billingPlan)}</span>
-              <KpiHelpTip helpKey="freshOutput" />
+              <KpiHelpTip
+                helpKey="freshOutput"
+                label={getCostKpiLabel(billingPlan)}
+              />
             </div>
             <div className="kpi-value">
               <span>
@@ -1685,31 +2153,34 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                     : "N/A (legacy)"}
               </span>
               <DeltaPill
+                idPrefix="kpi-proj-delta-fresh"
                 text={deltas.freshOutput.text}
                 tone={deltas.freshOutput.tone}
+                title={deltas.freshOutput.title}
+                detail={deltas.freshOutput.detail}
+                impact={deltas.freshOutput.impact}
                 tooltip={deltas.freshOutput.tooltip}
               />
             </div>
-            <div
-              className="kpi-sub"
-              title={
-                s.tokens.hasTokenTelemetry
-                  ? `${activePlan.label} · ${fmtK(s.tokens.inputTokens)} uncached input + ${fmtK(s.tokens.outputTokens)} output (excluding prompt cache reads)`
-                  : undefined
-              }
-            >
-              {detail.chats.length === 0
-                ? "No sessions in range"
-                : s.tokens.hasTokenTelemetry
-                  ? `${fmtK(s.tokens.inputTokens)} in · ${fmtK(s.tokens.outputTokens)} out`
-                  : "Legacy transcripts without token counters"}
+            <div className="kpi-sub">
+              {renderFreshOutputSubTip({
+                idPrefix: "kpi-proj-fresh-sub",
+                hasSessions: detail.chats.length > 0,
+                inputTokens: s.tokens.inputTokens,
+                cacheReadTokens: s.tokens.cacheReadTokens,
+                outputTokens: s.tokens.outputTokens,
+                hasTokenTelemetry: s.tokens.hasTokenTelemetry,
+                activePlanLabel: activePlan.label
+              })}
             </div>
           </div>
         ) : (
           <div className="kpi-card">
             <div className="kpi-label">
-              <span>{getCostKpiLabel(billingPlan)}</span>
-              <KpiHelpTip helpKey="estCost" />
+              <KpiHelpTip
+                helpKey="estCost"
+                label={getCostKpiLabel(billingPlan)}
+              />
             </div>
             <div className="kpi-value">
               <span>
@@ -1719,25 +2190,27 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                   : fmtUsdCompact(s.tokens.estimatedCostUsd)}
               </span>
               <DeltaPill
+                idPrefix="kpi-proj-delta-cost"
                 text={deltas.cost.text}
                 tone={deltas.cost.tone}
+                title={deltas.cost.title}
+                detail={deltas.cost.detail}
+                impact={deltas.cost.impact}
                 tooltip={deltas.cost.tooltip}
               />
             </div>
             <div className="kpi-sub">
-              {s.tokens.unpricedModels.length > 0 ? (
-                <button
-                  type="button"
-                  className="kpi-warning-btn"
-                  onClick={onOpenSettings}
-                >
-                  Set pricing
-                </button>
-              ) : s.tokens.cacheSavingsUsd !== null ? (
-                `Saved ~${fmtUsdCompact(s.tokens.cacheSavingsUsd)}`
-              ) : (
-                "No rateable model"
-              )}
+              {renderEstCostSubTip({
+                idPrefix: "kpi-proj-cost-sub",
+                estimatedCostUsd: s.tokens.estimatedCostUsd,
+                cacheSavingsUsd: s.tokens.cacheSavingsUsd,
+                cacheReadTokens: s.tokens.cacheReadTokens,
+                inputTokens: s.tokens.inputTokens,
+                cacheHitRatio: s.tokens.cacheHitRatio,
+                unpricedModels: s.tokens.unpricedModels,
+                warningLabel: "Set pricing",
+                onOpenSettings
+              })}
             </div>
           </div>
         )}
