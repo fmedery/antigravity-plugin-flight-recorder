@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-04
+
+### Added
+
+- **ui:** Unified `KpiPopover` mouseover popovers across all KPI labels, period delta pills, units (`avg peak`, `(+N sub)`), sub-labels, and Overview `Activity insights` rows, with neutral gray pill cues on informational hover targets.
+- **ui:** Green/yellow/red `KpiToolErrorPill` status pill with color-scale legend on the Project Detail `Chats` card (`No tool errors` / Watch / High).
+- **ui:** Adaptive interval toggle label (`30m` / `Hourly` / `Daily` / `Weekly` / `Monthly`) and tooltips in `TokenActivityRibbon` matching the active bucket granularity.
+
+### Changed
+
+- **ui:** Default the dashboard's initial time range to `7d` so period-over-period trend delta pills display immediately on open (`All time` remains one click away).
+
+### Documentation
+
+- Updated `README.md` for adaptive `TokenActivityRibbon` granularity labels.
+
 ## [0.9.2] - 2026-12-02
 
 ### Added
@@ -202,7 +218,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.8.4...v0.9.0
