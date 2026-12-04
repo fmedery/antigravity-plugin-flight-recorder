@@ -5,10 +5,14 @@ import {
   isWindowsPath,
   pathBaseName,
   pathDirName,
-  pathTailSegments
+  pathTailSegments,
+  unwrapFileUri
 } from "../shared/paths.js";
+import { isVirtualProjectPath } from "../shared/projects.js";
 import type {
   PluginSkillChildKind,
+  PluginSkillOrigin,
+  PluginSkillScope,
   ToolCallRecord
 } from "../shared/types.js";
 import { resolveStepContextLimit } from "./antigravityDb.js";
@@ -23,6 +27,9 @@ export interface InstalledPluginInfo {
   id: string;
   dirName: string;
   displayName: string;
+  installPath: string;
+  origin: PluginSkillOrigin;
+  scope: "builtin" | "global" | "project";
   cliNames: string[];
   mcpServerNames: string[];
   skills: Map<string, InstalledSkillMeta>;
@@ -33,12 +40,16 @@ export interface InstalledPluginRegistry {
   byId: Map<string, InstalledPluginInfo>;
   cliToPlugin: Map<string, string>;
   mcpToPlugin: Map<string, string>;
+  builtinSkillNames?: Set<string>;
+  globalSkillNames?: Set<string>;
 }
 
 export interface ResolvedPluginSkillHit {
   parentId: string;
   parentName: string;
   parentKind: "Plugin" | "Skill";
+  origin?: PluginSkillOrigin;
+  scope?: "builtin" | "global" | "project";
   childKey: string;
   childName: string;
   childKind: PluginSkillChildKind;
@@ -146,18 +157,141 @@ function textMentionsAnyToken(body: string, tokens: string[]): boolean {
   return false;
 }
 
+const DOT_CONFIG_DIRS = [
+  ".gemini",
+  ".agents",
+  ".agent",
+  "_agents",
+  "_agent",
+  ".claude",
+  ".codex",
+  ".cursor"
+] as const;
+
+const WORKSPACE_CUSTOMIZATION_ROOTS = [".agents", ".agent", "_agents", "_agent"] as const;
+
+function normalizeSlashes(raw: string): string {
+  return unwrapFileUri(raw).trim().replace(/\\/g, "/");
+}
+
+function isWithinDirectory(candidateNorm: string, dirNorm: string, caseInsensitive: boolean): boolean {
+  const cleanDir = dirNorm.replace(/\/+$/, "");
+  if (!cleanDir) return false;
+  if (caseInsensitive) {
+    const lc = candidateNorm.toLowerCase();
+    const ld = cleanDir.toLowerCase();
+    return lc === ld || lc.startsWith(`${ld}/`);
+  }
+  return candidateNorm === cleanDir || candidateNorm.startsWith(`${cleanDir}/`);
+}
+
+/**
+ * Classifies a plugin or skill path by provenance (builtin vs external)
+ * and configuration scope (builtin, global, or project).
+ */
+export function classifyCustomizationPath(
+  rawPath: string,
+  projectPath?: string | null,
+  homeDir = os.homedir()
+): { origin: PluginSkillOrigin; scope: "builtin" | "global" | "project" } | null {
+  const norm = normalizeSlashes(rawPath);
+  if (!norm) return null;
+
+  // 1. Built-in Antigravity plugins/skills always take highest precedence
+  if (
+    /(?:^|\/)\.gemini\/antigravity\/builtin\/(?:plugins|skills)(?:\/|$)/i.test(norm) ||
+    /(?:^|\/)builtin\/(?:plugins|skills)(?:\/|$)/i.test(norm)
+  ) {
+    return { origin: "builtin", scope: "builtin" };
+  }
+
+  // 2. Global user configuration directories
+  if (
+    /(?:^|\/)\.gemini\/config\/(?:plugins|skills)(?:\/|$)/i.test(norm) ||
+    /(?:^|\/)\.gemini\/antigravity\/(?:plugins|skills)(?:\/|$)/i.test(norm) ||
+    /^~\/(?:\.gemini|\.agents|\.agent|_agents|_agent|\.claude|\.codex|\.cursor)\//i.test(norm) ||
+    /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)\/(?:\.gemini|\.agents|\.agent|_agents|_agent|\.claude|\.codex|\.cursor)\//i.test(
+      norm
+    )
+  ) {
+    return { origin: "external", scope: "global" };
+  }
+
+  const homeNorm = normalizeSlashes(homeDir).replace(/\/+$/, "");
+  if (homeNorm) {
+    const winHome = isWindowsPath(homeDir) || isWindowsPath(rawPath);
+    for (const dotDir of DOT_CONFIG_DIRS) {
+      if (isWithinDirectory(norm, `${homeNorm}/${dotDir}`, winHome)) {
+        return { origin: "external", scope: "global" };
+      }
+    }
+  }
+
+  // 3. Project-scoped customizations
+  if (projectPath && !isVirtualProjectPath(projectPath)) {
+    const projNorm = normalizeSlashes(projectPath).replace(/\/+$/, "");
+    const winProj = isWindowsPath(projectPath) || isWindowsPath(rawPath);
+    if (projNorm && isWithinDirectory(norm, projNorm, winProj)) {
+      return { origin: "external", scope: "project" };
+    }
+  }
+
+  if (
+    /(?:^|\/)(?:\.agents|\.agent|_agents|_agent|\.gemini|\.claude|\.codex|\.cursor)\/(?:plugins|skills)(?:\/|$)/i.test(
+      norm
+    )
+  ) {
+    return { origin: "external", scope: "project" };
+  }
+
+  return null;
+}
+
+function collectStandaloneSkillNames(dirPath: string, target: Set<string>): void {
+  try {
+    if (!fs.existsSync(dirPath)) return;
+    for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      const skillDir = path.join(dirPath, ent.name);
+      target.add(ent.name);
+      const skillMd = readTextSafe(path.join(skillDir, "SKILL.md"));
+      const yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
+      if (yamlName) target.add(yamlName);
+    }
+  } catch {
+    // Ignore inaccessible standalone skills directory
+  }
+}
+
 export function discoverInstalledPlugins(
-  pluginsDirs?: string | string[]
+  pluginsDirs?: string | string[],
+  options?: { projectPath?: string | null }
 ): InstalledPluginRegistry {
-  const dirs = Array.isArray(pluginsDirs)
-    ? pluginsDirs
-    : typeof pluginsDirs === "string"
-      ? [pluginsDirs]
-      : [
-          path.join(os.homedir(), ".gemini", "config", "plugins"),
-          path.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
-        ];
-  const cacheKey = dirs.join(path.delimiter);
+  const hasExplicitDirs = Array.isArray(pluginsDirs) || typeof pluginsDirs === "string";
+  let dirs: string[];
+  if (Array.isArray(pluginsDirs)) {
+    dirs = pluginsDirs;
+  } else if (typeof pluginsDirs === "string") {
+    dirs = [pluginsDirs];
+  } else {
+    dirs = [];
+    const proj = options?.projectPath;
+    if (proj && !isVirtualProjectPath(proj)) {
+      for (const rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
+        const candidate = path.join(proj, rootName, "plugins");
+        try {
+          if (fs.existsSync(candidate)) dirs.push(candidate);
+        } catch {
+          // Ignore inaccessible workspace plugin dir
+        }
+      }
+    }
+    dirs.push(
+      path.join(os.homedir(), ".gemini", "config", "plugins"),
+      path.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
+    );
+  }
+  const cacheKey = `${dirs.join(path.delimiter)}|proj=${options?.projectPath ?? ""}|explicit=${hasExplicitDirs ? 1 : 0}`;
   const now = Date.now();
   const cached = pluginRegistryCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -167,6 +301,23 @@ export function discoverInstalledPlugins(
   const byId = new Map<string, InstalledPluginInfo>();
   const cliToPlugin = new Map<string, string>();
   const mcpToPlugin = new Map<string, string>();
+  const builtinSkillNames = new Set<string>();
+  const globalSkillNames = new Set<string>();
+
+  if (!hasExplicitDirs) {
+    collectStandaloneSkillNames(
+      path.join(os.homedir(), ".gemini", "antigravity", "builtin", "skills"),
+      builtinSkillNames
+    );
+    for (const globalDir of [
+      path.join(os.homedir(), ".agents", "skills"),
+      path.join(os.homedir(), ".gemini", "config", "skills"),
+      path.join(os.homedir(), ".gemini", "antigravity", "skills"),
+      path.join(os.homedir(), ".claude", "skills")
+    ]) {
+      collectStandaloneSkillNames(globalDir, globalSkillNames);
+    }
+  }
 
   for (const pluginsDir of dirs) {
     try {
@@ -279,10 +430,18 @@ export function discoverInstalledPlugins(
           skills.set(sk.dirName, meta);
         }
 
+        const classification = classifyCustomizationPath(
+          pluginPath,
+          options?.projectPath
+        ) ?? { origin: "external" as const, scope: "global" as const };
+
         const info: InstalledPluginInfo = {
           id,
           dirName: entry.name,
           displayName,
+          installPath: pluginPath,
+          origin: classification.origin,
+          scope: classification.scope,
           cliNames,
           mcpServerNames,
           skills,
@@ -305,7 +464,13 @@ export function discoverInstalledPlugins(
     }
   }
 
-  const registry: InstalledPluginRegistry = { byId, cliToPlugin, mcpToPlugin };
+  const registry: InstalledPluginRegistry = {
+    byId,
+    cliToPlugin,
+    mcpToPlugin,
+    ...(builtinSkillNames.size > 0 ? { builtinSkillNames } : {}),
+    ...(globalSkillNames.size > 0 ? { globalSkillNames } : {})
+  };
   pluginRegistryCache.set(cacheKey, {
     registry,
     expiresAt: now + PLUGIN_REGISTRY_TTL_MS
@@ -331,6 +496,51 @@ function isSkillRequiresExecution(
   return false;
 }
 
+function resolveMergedOriginScope(
+  origins: Iterable<PluginSkillOrigin>,
+  scopes: Iterable<PluginSkillScope>
+): { origin?: PluginSkillOrigin; scope?: PluginSkillScope } {
+  let hasBuiltinOrigin = false;
+  let hasExternalOrigin = false;
+  for (const o of origins) {
+    if (o === "external") hasExternalOrigin = true;
+    else if (o === "builtin") hasBuiltinOrigin = true;
+  }
+
+  let hasBuiltinScope = false;
+  let hasGlobalScope = false;
+  let hasProjectScope = false;
+  let hasMixedScope = false;
+  for (const s of scopes) {
+    if (s === "mixed") hasMixedScope = true;
+    else if (s === "project") hasProjectScope = true;
+    else if (s === "global") hasGlobalScope = true;
+    else if (s === "builtin") hasBuiltinScope = true;
+  }
+
+  const origin: PluginSkillOrigin | undefined = hasExternalOrigin
+    ? "external"
+    : hasBuiltinOrigin
+      ? "builtin"
+      : undefined;
+
+  let scope: PluginSkillScope | undefined;
+  if (hasMixedScope || (hasProjectScope && hasGlobalScope)) {
+    scope = "mixed";
+  } else if (hasProjectScope) {
+    scope = "project";
+  } else if (hasGlobalScope) {
+    scope = "global";
+  } else if (hasBuiltinScope) {
+    scope = "builtin";
+  }
+
+  return {
+    ...(origin ? { origin } : {}),
+    ...(scope ? { scope } : {})
+  };
+}
+
 export function resolveToolPluginAndChild(
   tc: Pick<
     ToolCallRecord,
@@ -342,21 +552,31 @@ export function resolveToolPluginAndChild(
     | "targetPath"
     | "argsPreview"
   >,
-  registry: InstalledPluginRegistry
+  registry: InstalledPluginRegistry,
+  projectPath?: string | null
 ): ResolvedPluginSkillHit | null {
   const makePluginHit = (
     rawPluginId: string,
     childKind: PluginSkillChildKind,
     childName: string,
     footprint: "instruction" | "execution",
-    skillNameForExecCheck: string | null
+    skillNameForExecCheck: string | null,
+    pathOverride?: string | null
   ): ResolvedPluginSkillHit => {
     const info = registry.byId.get(rawPluginId);
     const resolvedId = info?.id ?? rawPluginId;
+    const candidatePath = pathOverride ?? tc.targetPath;
+    const pathClass = candidatePath
+      ? classifyCustomizationPath(candidatePath, projectPath)
+      : null;
+    const origin = pathClass?.origin ?? info?.origin;
+    const scope = pathClass?.scope ?? info?.scope;
     return {
       parentId: `plugin:${resolvedId}`,
       parentName: info?.displayName ?? rawPluginId,
       parentKind: "Plugin",
+      ...(origin ? { origin } : {}),
+      ...(scope ? { scope } : {}),
       childKey: `${childKind}:${childName}`,
       childName,
       childKind,
@@ -393,10 +613,29 @@ export function resolveToolPluginAndChild(
         );
       }
       const refName = tc.targetPath ? pathBaseName(tc.targetPath) : "SKILL.md";
+      const pathClass = tc.targetPath
+        ? classifyCustomizationPath(tc.targetPath, projectPath)
+        : null;
+      let origin: PluginSkillOrigin | undefined = pathClass?.origin;
+      let scope: "builtin" | "global" | "project" | undefined = pathClass?.scope;
+      if (!origin) {
+        if (
+          tc.skillPlugin === "builtin" ||
+          registry.builtinSkillNames?.has(tc.skillName)
+        ) {
+          origin = "builtin";
+          scope = "builtin";
+        } else if (registry.globalSkillNames?.has(tc.skillName)) {
+          origin = "external";
+          scope = "global";
+        }
+      }
       return {
         parentId: `skill:${tc.skillName}`,
         parentName: tc.skillName,
         parentKind: "Skill",
+        ...(origin ? { origin } : {}),
+        ...(scope ? { scope } : {}),
         childKey: `Reference:${refName}`,
         childName: refName,
         childKind: "Reference",
@@ -470,11 +709,18 @@ export function resolveToolPluginAndChild(
 
       const normSeg = seg.replace(/\\/g, "/");
       const scriptMatch = normSeg.match(
-        /^(?:(?:bash|sh|zsh|python3?|py|node|cmd(?:\.exe)?\s+\/c)\s+)?["']?([^\s"']*\.gemini\/(?:config|antigravity\/builtin)\/plugins\/([^/\s"']+)\/(?:skills|scripts|bin)\/([^\s"']+))/i
+        /^(?:(?:bash|sh|zsh|python3?|py|node|cmd(?:\.exe)?\s+\/c)\s+)?["']?([^\s"']*(?:\.gemini\/(?:config|antigravity\/builtin)|(?:\.agents|\.agent|_agents|_agent))\/plugins\/([^/\s"']+)\/(?:skills|scripts|bin)\/([^\s"']+))/i
       );
       if (scriptMatch && scriptMatch[2]) {
         const scriptBase = pathBaseName(scriptMatch[3] || scriptMatch[2]);
-        return makePluginHit(scriptMatch[2], "CLI", scriptBase, "execution", null);
+        return makePluginHit(
+          scriptMatch[2],
+          "CLI",
+          scriptBase,
+          "execution",
+          null,
+          scriptMatch[1]
+        );
       }
 
       const firstTokMatch = seg.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/);
@@ -719,6 +965,8 @@ interface ParentAccumulator {
   id: string;
   name: string;
   kind: "Plugin" | "Skill";
+  origins: Set<PluginSkillOrigin>;
+  scopes: Set<"builtin" | "global" | "project">;
   calls: number;
   errors: number;
   errorSamples: Map<string, ToolErrorSample>;
@@ -793,9 +1041,17 @@ export function computeScopeSkillEfficiency(
     scopeActiveMsOverride?: number;
     registry?: InstalledPluginRegistry;
     fallbackChatCount?: number;
+    projectPath?: string | null;
   } = {}
 ): ScopeEfficiencyResult {
-  const registry = options.registry ?? discoverInstalledPlugins();
+  const registry =
+    options.registry ??
+    discoverInstalledPlugins(
+      undefined,
+      options.projectPath !== undefined
+        ? { projectPath: options.projectPath }
+        : undefined
+    );
   const fallbackChatCount = options.fallbackChatCount ?? 1;
   const orderedConvs = sortConversationsParentsFirst(conversations);
   const scopeConvIds = new Set(orderedConvs.map((c) => c.conversationId));
@@ -832,7 +1088,7 @@ export function computeScopeSkillEfficiency(
     const hitMap = new Map<ToolCallRecord, ResolvedPluginSkillHit>();
     const execSet = new Set<string>();
     for (const tc of c.toolCalls) {
-      const hit = resolveToolPluginAndChild(tc, registry);
+      const hit = resolveToolPluginAndChild(tc, registry, options.projectPath);
       if (hit) {
         hitMap.set(tc, hit);
         if (hit.footprint === "execution") {
@@ -874,6 +1130,8 @@ export function computeScopeSkillEfficiency(
         id: hit.parentId,
         name: hit.parentName,
         kind: hit.parentKind,
+        origins: new Set<PluginSkillOrigin>(),
+        scopes: new Set<"builtin" | "global" | "project">(),
         calls: 0,
         errors: 0,
         errorSamples: new Map<string, ToolErrorSample>(),
@@ -972,6 +1230,8 @@ export function computeScopeSkillEfficiency(
 
       const p = getOrCreateParent(hit);
       const ch = getOrCreateChild(p, hit);
+      if (hit.origin) p.origins.add(hit.origin);
+      if (hit.scope) p.scopes.add(hit.scope);
       p.calls += 1;
       ch.calls += 1;
       p.chatIds.add(rootConvById.get(c.conversationId) ?? c.conversationId);
@@ -1374,10 +1634,12 @@ export function computeScopeSkillEfficiency(
           ? Math.min(1, totalTokens / scopeContextTokens)
           : 0;
 
+      const originScope = resolveMergedOriginScope(p.origins, p.scopes);
       return {
         id: p.id,
         name: p.name,
         kind: p.kind,
+        ...originScope,
         calls: p.calls,
         errors: p.errors,
         ...(parentSamples.length > 0 ? { errorSamples: parentSamples } : {}),
@@ -1973,6 +2235,8 @@ export function mergePluginSkillMetrics(
       id: string;
       name: string;
       kind: "Plugin" | "Skill";
+      origins: Set<PluginSkillOrigin>;
+      scopes: Set<PluginSkillScope>;
       calls: number;
       errors: number;
       errorSamplesMap: Map<string, ToolErrorSample>;
@@ -2011,6 +2275,8 @@ export function mergePluginSkillMetrics(
         id: m.id,
         name: m.name,
         kind: m.kind,
+        origins: new Set<PluginSkillOrigin>(),
+        scopes: new Set<PluginSkillScope>(),
         calls: 0,
         errors: 0,
         errorSamplesMap: new Map<string, ToolErrorSample>(),
@@ -2032,6 +2298,8 @@ export function mergePluginSkillMetrics(
         projects: new Set<string>()
       };
 
+      if (m.origin) cur.origins.add(m.origin);
+      if (m.scope) cur.scopes.add(m.scope);
       cur.calls += m.calls;
       cur.errors += m.errors;
       for (const s of m.errorSamples ?? []) {
@@ -2158,10 +2426,12 @@ export function mergePluginSkillMetrics(
 
       const warnings = Array.from(e.warnings);
       const mergedSamples = finalizeErrorSamples(e.errorSamplesMap, 5);
+      const originScope = resolveMergedOriginScope(e.origins, e.scopes);
       return {
         id: e.id,
         name: e.name,
         kind: e.kind,
+        ...originScope,
         calls: e.calls,
         errors: e.errors,
         ...(mergedSamples.length > 0 ? { errorSamples: mergedSamples } : {}),

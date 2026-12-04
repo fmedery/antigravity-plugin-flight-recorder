@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  classifyCustomizationPath,
   clearInstalledPluginsCache,
   computeScopeSkillEfficiency,
   discoverInstalledPlugins,
@@ -1843,6 +1844,263 @@ test("guiding skill survives Prefix change or cache eviction and resets only on 
     const crit = critCliffs.find((d) => d.severity === "critical")!;
     assert.match(crit.title + " " + crit.detail, /-464\.0k/);
     assert.match(crit.title + " " + crit.detail, /512k/);
+  } finally {
+    clearInstalledPluginsCache();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("classifyCustomizationPath, discoverInstalledPlugins, computeScopeSkillEfficiency, and mergePluginSkillMetrics track Built-in vs External and Project vs Global", () => {
+  // 1. Path classification across POSIX, Windows, home-relative, and workspace-relative paths
+  assert.deepEqual(
+    classifyCustomizationPath(
+      "/Users/alice/.gemini/antigravity/builtin/plugins/core-helper/skills/ask/SKILL.md",
+      "/Users/alice/git/demo",
+      "/Users/alice"
+    ),
+    { origin: "builtin", scope: "builtin" }
+  );
+  assert.deepEqual(
+    classifyCustomizationPath(
+      "/Users/alice/.gemini/antigravity/builtin/skills/plugin/SKILL.md",
+      "/Users/alice/git/demo",
+      "/Users/alice"
+    ),
+    { origin: "builtin", scope: "builtin" }
+  );
+  assert.deepEqual(
+    classifyCustomizationPath(
+      "C:\\Users\\alice\\.gemini\\config\\plugins\\superpowers\\skills\\tdd\\SKILL.md",
+      "C:\\Users\\alice\\git\\demo",
+      "C:\\Users\\alice"
+    ),
+    { origin: "external", scope: "global" }
+  );
+  assert.deepEqual(
+    classifyCustomizationPath("~/.agents/skills/frontend-design/SKILL.md"),
+    { origin: "external", scope: "global" }
+  );
+  assert.deepEqual(
+    classifyCustomizationPath(
+      "/Users/alice/git/demo/.agents/plugins/team-kit/skills/deploy/SKILL.md",
+      "/Users/alice/git/demo",
+      "/Users/alice"
+    ),
+    { origin: "external", scope: "project" }
+  );
+  assert.deepEqual(
+    classifyCustomizationPath(
+      "/Users/alice/git/demo/tools/agents/skills/shared-lint/SKILL.md",
+      "/Users/alice/git/demo",
+      "/Users/alice"
+    ),
+    { origin: "external", scope: "project" }
+  );
+  assert.equal(
+    classifyCustomizationPath("/tmp/random/file.txt", "/Users/alice/git/demo", "/Users/alice"),
+    null
+  );
+
+  // 2. Registry discovery, scope efficiency propagation, and project+global -> mixed merge
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-origin-scope-"));
+  try {
+    const projRoot = path.join(tmp, "repo");
+    const projPluginsDir = path.join(projRoot, ".agents", "plugins");
+    const globalPluginsDir = path.join(tmp, ".gemini", "config", "plugins");
+    const builtinPluginsDir = path.join(tmp, ".gemini", "antigravity", "builtin", "plugins");
+
+    // Project plugin
+    fs.mkdirSync(path.join(projPluginsDir, "team-kit", "skills", "deploy"), { recursive: true });
+    fs.writeFileSync(
+      path.join(projPluginsDir, "team-kit", "plugin.json"),
+      JSON.stringify({ name: "team-kit", displayName: "Team Kit" })
+    );
+    fs.writeFileSync(
+      path.join(projPluginsDir, "team-kit", "skills", "deploy", "SKILL.md"),
+      "---\nname: deploy\n---\n# Deploy"
+    );
+
+    // Global plugin
+    fs.mkdirSync(path.join(globalPluginsDir, "superpowers", "skills", "tdd"), { recursive: true });
+    fs.writeFileSync(
+      path.join(globalPluginsDir, "superpowers", "plugin.json"),
+      JSON.stringify({ name: "superpowers", displayName: "Superpowers" })
+    );
+    fs.writeFileSync(
+      path.join(globalPluginsDir, "superpowers", "skills", "tdd", "SKILL.md"),
+      "---\nname: tdd\n---\n# TDD"
+    );
+
+    // Built-in plugin
+    fs.mkdirSync(path.join(builtinPluginsDir, "core-tools", "skills", "guide"), { recursive: true });
+    fs.writeFileSync(
+      path.join(builtinPluginsDir, "core-tools", "plugin.json"),
+      JSON.stringify({ name: "core-tools", displayName: "Core Tools" })
+    );
+    fs.writeFileSync(
+      path.join(builtinPluginsDir, "core-tools", "skills", "guide", "SKILL.md"),
+      "---\nname: guide\n---\n# Guide"
+    );
+
+    const reg = discoverInstalledPlugins(
+      [projPluginsDir, globalPluginsDir, builtinPluginsDir],
+      { projectPath: projRoot }
+    );
+    assert.equal(reg.byId.get("team-kit")?.origin, "external");
+    assert.equal(reg.byId.get("team-kit")?.scope, "project");
+    assert.equal(reg.byId.get("superpowers")?.origin, "external");
+    assert.equal(reg.byId.get("superpowers")?.scope, "global");
+    assert.equal(reg.byId.get("core-tools")?.origin, "builtin");
+    assert.equal(reg.byId.get("core-tools")?.scope, "builtin");
+
+    const scriptHit = resolveToolPluginAndChild(
+      {
+        category: "command",
+        toolName: "run_command",
+        mcpServer: null,
+        skillName: null,
+        skillPlugin: null,
+        targetPath: null,
+        argsPreview: `sh "${path.join(projPluginsDir, "team-kit", "scripts", "deploy.sh")}"`
+      },
+      reg,
+      projRoot
+    );
+    assert.equal(scriptHit?.parentId, "plugin:team-kit");
+    assert.equal(scriptHit?.origin, "external");
+    assert.equal(scriptHit?.scope, "project");
+
+    const t0 = Date.parse("2026-12-01T10:00:00Z");
+    const makeConv = (
+      id: string,
+      skillName: string,
+      skillPlugin: string | null,
+      targetPath: string
+    ): ConversationEfficiencyInput => ({
+      conversationId: id,
+      parentConversationId: null,
+      activeMs: 5_000,
+      hasTokenTelemetry: true,
+      filesTouched: [],
+      plannerSteps: [
+        {
+          stepIndex: 1,
+          turnIndex: 0,
+          model: "gemini-4-neon-high",
+          createdAtMs: t0,
+          completedAtMs: t0 + 5_000,
+          modelDurationMs: 5_000,
+          inputTokens: 1_000,
+          cacheReadTokens: 0,
+          outputTokens: 100,
+          totalContextTokens: 1_000,
+          cacheHitRatio: 0,
+          isCacheMiss: false,
+          cacheMissCause: null,
+          thinkingChars: 0,
+          contentChars: 50,
+          toolCallCount: 1,
+          status: "DONE",
+          attributedSummary: ""
+        }
+      ],
+      toolCalls: [
+        {
+          id: 1,
+          stepIndex: 2,
+          plannerStepIndex: 1,
+          turnIndex: 0,
+          toolCallId: `tc-${id}`,
+          toolName: "read_file",
+          category: "skill",
+          mcpServer: null,
+          skillName,
+          skillPlugin,
+          targetPath,
+          childConversationId: null,
+          startedAtMs: t0 + 5_100,
+          completedAtMs: t0 + 5_500,
+          durationMs: 400,
+          argsPreview: "",
+          resultBytes: 500,
+          estResultTokens: 125,
+          attributedInputTokens: 500,
+          compoundedCacheTokens: 0,
+          isError: false,
+          errorPreview: null
+        }
+      ]
+    });
+
+    const projEff = computeScopeSkillEfficiency(
+      [
+        makeConv(
+          "c-proj-plug",
+          "deploy",
+          "team-kit",
+          path.join(projPluginsDir, "team-kit", "skills", "deploy", "SKILL.md")
+        ),
+        makeConv(
+          "c-glob-plug",
+          "tdd",
+          "superpowers",
+          path.join(globalPluginsDir, "superpowers", "skills", "tdd", "SKILL.md")
+        ),
+        makeConv(
+          "c-built-plug",
+          "guide",
+          "core-tools",
+          path.join(builtinPluginsDir, "core-tools", "skills", "guide", "SKILL.md")
+        ),
+        makeConv(
+          "c-built-skill",
+          "plugin",
+          "builtin",
+          "/Users/alice/.gemini/antigravity/builtin/skills/plugin/SKILL.md"
+        ),
+        makeConv(
+          "c-proj-skill",
+          "repo-lint",
+          null,
+          path.join(projRoot, ".agents", "skills", "repo-lint", "SKILL.md")
+        )
+      ],
+      DEFAULT_PRICING_RULES,
+      { registry: reg, projectPath: projRoot }
+    );
+
+    const byId = new Map(projEff.pluginSkillMetrics.map((m) => [m.id, m]));
+    assert.equal(byId.get("plugin:team-kit")?.origin, "external");
+    assert.equal(byId.get("plugin:team-kit")?.scope, "project");
+    assert.equal(byId.get("plugin:superpowers")?.origin, "external");
+    assert.equal(byId.get("plugin:superpowers")?.scope, "global");
+    assert.equal(byId.get("plugin:core-tools")?.origin, "builtin");
+    assert.equal(byId.get("plugin:core-tools")?.scope, "builtin");
+    assert.equal(byId.get("skill:plugin")?.origin, "builtin");
+    assert.equal(byId.get("skill:plugin")?.scope, "builtin");
+    assert.equal(byId.get("skill:repo-lint")?.origin, "external");
+    assert.equal(byId.get("skill:repo-lint")?.scope, "project");
+
+    // Merging project-scoped + global usage of the same skill/plugin produces scope: "mixed"
+    const otherProjEff = computeScopeSkillEfficiency(
+      [
+        makeConv(
+          "c-other-glob",
+          "repo-lint",
+          null,
+          "/Users/alice/.agents/skills/repo-lint/SKILL.md"
+        )
+      ],
+      DEFAULT_PRICING_RULES,
+      { registry: reg, projectPath: "/tmp/other-repo" }
+    );
+    const merged = mergePluginSkillMetrics([
+      { projectPath: projRoot, metrics: projEff.pluginSkillMetrics },
+      { projectPath: "/tmp/other-repo", metrics: otherProjEff.pluginSkillMetrics }
+    ]);
+    const mergedRepoLint = merged.find((m) => m.id === "skill:repo-lint");
+    assert.equal(mergedRepoLint?.origin, "external");
+    assert.equal(mergedRepoLint?.scope, "mixed");
   } finally {
     clearInstalledPluginsCache();
     fs.rmSync(tmp, { recursive: true, force: true });

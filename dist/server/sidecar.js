@@ -4644,14 +4644,105 @@ function textMentionsAnyToken(body, tokens) {
   }
   return !1;
 }
-function discoverInstalledPlugins(pluginsDirs) {
-  let dirs = Array.isArray(pluginsDirs) ? pluginsDirs : typeof pluginsDirs == "string" ? [pluginsDirs] : [
-    path2.join(os.homedir(), ".gemini", "config", "plugins"),
-    path2.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
-  ], cacheKey = dirs.join(path2.delimiter), now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
+var DOT_CONFIG_DIRS = [
+  ".gemini",
+  ".agents",
+  ".agent",
+  "_agents",
+  "_agent",
+  ".claude",
+  ".codex",
+  ".cursor"
+], WORKSPACE_CUSTOMIZATION_ROOTS = [".agents", ".agent", "_agents", "_agent"];
+function normalizeSlashes(raw) {
+  return unwrapFileUri(raw).trim().replace(/\\/g, "/");
+}
+function isWithinDirectory(candidateNorm, dirNorm, caseInsensitive) {
+  let cleanDir = dirNorm.replace(/\/+$/, "");
+  if (!cleanDir) return !1;
+  if (caseInsensitive) {
+    let lc = candidateNorm.toLowerCase(), ld = cleanDir.toLowerCase();
+    return lc === ld || lc.startsWith(`${ld}/`);
+  }
+  return candidateNorm === cleanDir || candidateNorm.startsWith(`${cleanDir}/`);
+}
+function classifyCustomizationPath(rawPath, projectPath, homeDir = os.homedir()) {
+  let norm = normalizeSlashes(rawPath);
+  if (!norm) return null;
+  if (/(?:^|\/)\.gemini\/antigravity\/builtin\/(?:plugins|skills)(?:\/|$)/i.test(norm) || /(?:^|\/)builtin\/(?:plugins|skills)(?:\/|$)/i.test(norm))
+    return { origin: "builtin", scope: "builtin" };
+  if (/(?:^|\/)\.gemini\/config\/(?:plugins|skills)(?:\/|$)/i.test(norm) || /(?:^|\/)\.gemini\/antigravity\/(?:plugins|skills)(?:\/|$)/i.test(norm) || /^~\/(?:\.gemini|\.agents|\.agent|_agents|_agent|\.claude|\.codex|\.cursor)\//i.test(norm) || /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)\/(?:\.gemini|\.agents|\.agent|_agents|_agent|\.claude|\.codex|\.cursor)\//i.test(
+    norm
+  ))
+    return { origin: "external", scope: "global" };
+  let homeNorm = normalizeSlashes(homeDir).replace(/\/+$/, "");
+  if (homeNorm) {
+    let winHome = isWindowsPath(homeDir) || isWindowsPath(rawPath);
+    for (let dotDir of DOT_CONFIG_DIRS)
+      if (isWithinDirectory(norm, `${homeNorm}/${dotDir}`, winHome))
+        return { origin: "external", scope: "global" };
+  }
+  if (projectPath && !isVirtualProjectPath(projectPath)) {
+    let projNorm = normalizeSlashes(projectPath).replace(/\/+$/, ""), winProj = isWindowsPath(projectPath) || isWindowsPath(rawPath);
+    if (projNorm && isWithinDirectory(norm, projNorm, winProj))
+      return { origin: "external", scope: "project" };
+  }
+  return /(?:^|\/)(?:\.agents|\.agent|_agents|_agent|\.gemini|\.claude|\.codex|\.cursor)\/(?:plugins|skills)(?:\/|$)/i.test(
+    norm
+  ) ? { origin: "external", scope: "project" } : null;
+}
+function collectStandaloneSkillNames(dirPath, target) {
+  try {
+    if (!fs3.existsSync(dirPath)) return;
+    for (let ent of fs3.readdirSync(dirPath, { withFileTypes: !0 })) {
+      if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
+      let skillDir = path2.join(dirPath, ent.name);
+      target.add(ent.name);
+      let skillMd = readTextSafe(path2.join(skillDir, "SKILL.md")), yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
+      yamlName && target.add(yamlName);
+    }
+  } catch {
+  }
+}
+function discoverInstalledPlugins(pluginsDirs, options) {
+  let hasExplicitDirs = Array.isArray(pluginsDirs) || typeof pluginsDirs == "string", dirs;
+  if (Array.isArray(pluginsDirs))
+    dirs = pluginsDirs;
+  else if (typeof pluginsDirs == "string")
+    dirs = [pluginsDirs];
+  else {
+    dirs = [];
+    let proj = options?.projectPath;
+    if (proj && !isVirtualProjectPath(proj))
+      for (let rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
+        let candidate = path2.join(proj, rootName, "plugins");
+        try {
+          fs3.existsSync(candidate) && dirs.push(candidate);
+        } catch {
+        }
+      }
+    dirs.push(
+      path2.join(os.homedir(), ".gemini", "config", "plugins"),
+      path2.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
+    );
+  }
+  let cacheKey = `${dirs.join(path2.delimiter)}|proj=${options?.projectPath ?? ""}|explicit=${hasExplicitDirs ? 1 : 0}`, now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
   if (cached && cached.expiresAt > now)
     return cached.registry;
-  let byId = /* @__PURE__ */ new Map(), cliToPlugin = /* @__PURE__ */ new Map(), mcpToPlugin = /* @__PURE__ */ new Map();
+  let byId = /* @__PURE__ */ new Map(), cliToPlugin = /* @__PURE__ */ new Map(), mcpToPlugin = /* @__PURE__ */ new Map(), builtinSkillNames = /* @__PURE__ */ new Set(), globalSkillNames = /* @__PURE__ */ new Set();
+  if (!hasExplicitDirs) {
+    collectStandaloneSkillNames(
+      path2.join(os.homedir(), ".gemini", "antigravity", "builtin", "skills"),
+      builtinSkillNames
+    );
+    for (let globalDir of [
+      path2.join(os.homedir(), ".agents", "skills"),
+      path2.join(os.homedir(), ".gemini", "config", "skills"),
+      path2.join(os.homedir(), ".gemini", "antigravity", "skills"),
+      path2.join(os.homedir(), ".claude", "skills")
+    ])
+      collectStandaloneSkillNames(globalDir, globalSkillNames);
+  }
   for (let pluginsDir of dirs)
     try {
       if (fs3.existsSync(pluginsDir)) {
@@ -4726,10 +4817,16 @@ function discoverInstalledPlugins(pluginsDirs) {
             };
             skills.set(sk.name, meta), skills.set(sk.dirName, meta);
           }
-          let info = {
+          let classification = classifyCustomizationPath(
+            pluginPath,
+            options?.projectPath
+          ) ?? { origin: "external", scope: "global" }, info = {
             id,
             dirName: entry.name,
             displayName,
+            installPath: pluginPath,
+            origin: classification.origin,
+            scope: classification.scope,
             cliNames,
             mcpServerNames,
             skills,
@@ -4744,7 +4841,13 @@ function discoverInstalledPlugins(pluginsDirs) {
       }
     } catch {
     }
-  let registry = { byId, cliToPlugin, mcpToPlugin };
+  let registry = {
+    byId,
+    cliToPlugin,
+    mcpToPlugin,
+    ...builtinSkillNames.size > 0 ? { builtinSkillNames } : {},
+    ...globalSkillNames.size > 0 ? { globalSkillNames } : {}
+  };
   return pluginRegistryCache.set(cacheKey, {
     registry,
     expiresAt: now + PLUGIN_REGISTRY_TTL_MS
@@ -4758,13 +4861,28 @@ function isSkillRequiresExecution(plugin, skillName) {
   let singleSkill = distinctSkillNames.size <= 1, mentions = !!(skillName ? plugin.skills.get(skillName) : void 0)?.mentionsMcpOrCli;
   return !!(plugin.cliNames.length > 0 && (singleSkill || mentions) || plugin.mcpServerNames.length > 0 && (singleSkill || mentions));
 }
-function resolveToolPluginAndChild(tc, registry) {
-  let makePluginHit = (rawPluginId, childKind, childName, footprint, skillNameForExecCheck) => {
-    let info = registry.byId.get(rawPluginId);
+function resolveMergedOriginScope(origins, scopes) {
+  let hasBuiltinOrigin = !1, hasExternalOrigin = !1;
+  for (let o of origins)
+    o === "external" ? hasExternalOrigin = !0 : o === "builtin" && (hasBuiltinOrigin = !0);
+  let hasBuiltinScope = !1, hasGlobalScope = !1, hasProjectScope = !1, hasMixedScope = !1;
+  for (let s of scopes)
+    s === "mixed" ? hasMixedScope = !0 : s === "project" ? hasProjectScope = !0 : s === "global" ? hasGlobalScope = !0 : s === "builtin" && (hasBuiltinScope = !0);
+  let origin = hasExternalOrigin ? "external" : hasBuiltinOrigin ? "builtin" : void 0, scope;
+  return hasMixedScope || hasProjectScope && hasGlobalScope ? scope = "mixed" : hasProjectScope ? scope = "project" : hasGlobalScope ? scope = "global" : hasBuiltinScope && (scope = "builtin"), {
+    ...origin ? { origin } : {},
+    ...scope ? { scope } : {}
+  };
+}
+function resolveToolPluginAndChild(tc, registry, projectPath) {
+  let makePluginHit = (rawPluginId, childKind, childName, footprint, skillNameForExecCheck, pathOverride) => {
+    let info = registry.byId.get(rawPluginId), resolvedId = info?.id ?? rawPluginId, candidatePath = pathOverride ?? tc.targetPath, pathClass = candidatePath ? classifyCustomizationPath(candidatePath, projectPath) : null, origin = pathClass?.origin ?? info?.origin, scope = pathClass?.scope ?? info?.scope;
     return {
-      parentId: `plugin:${info?.id ?? rawPluginId}`,
+      parentId: `plugin:${resolvedId}`,
       parentName: info?.displayName ?? rawPluginId,
       parentKind: "Plugin",
+      ...origin ? { origin } : {},
+      ...scope ? { scope } : {},
       childKey: `${childKind}:${childName}`,
       childName,
       childKind,
@@ -4793,11 +4911,13 @@ function resolveToolPluginAndChild(tc, registry) {
           "instruction",
           tc.skillName
         );
-      let refName = tc.targetPath ? pathBaseName(tc.targetPath) : "SKILL.md";
-      return {
+      let refName = tc.targetPath ? pathBaseName(tc.targetPath) : "SKILL.md", pathClass = tc.targetPath ? classifyCustomizationPath(tc.targetPath, projectPath) : null, origin = pathClass?.origin, scope = pathClass?.scope;
+      return origin || (tc.skillPlugin === "builtin" || registry.builtinSkillNames?.has(tc.skillName) ? (origin = "builtin", scope = "builtin") : registry.globalSkillNames?.has(tc.skillName) && (origin = "external", scope = "global")), {
         parentId: `skill:${tc.skillName}`,
         parentName: tc.skillName,
         parentKind: "Skill",
+        ...origin ? { origin } : {},
+        ...scope ? { scope } : {},
         childKey: `Reference:${refName}`,
         childName: refName,
         childKind: "Reference",
@@ -4845,11 +4965,18 @@ function resolveToolPluginAndChild(tc, registry) {
         seg = seg.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S+)\s+/, "").trim();
       if (!seg) continue;
       let scriptMatch = seg.replace(/\\/g, "/").match(
-        /^(?:(?:bash|sh|zsh|python3?|py|node|cmd(?:\.exe)?\s+\/c)\s+)?["']?([^\s"']*\.gemini\/(?:config|antigravity\/builtin)\/plugins\/([^/\s"']+)\/(?:skills|scripts|bin)\/([^\s"']+))/i
+        /^(?:(?:bash|sh|zsh|python3?|py|node|cmd(?:\.exe)?\s+\/c)\s+)?["']?([^\s"']*(?:\.gemini\/(?:config|antigravity\/builtin)|(?:\.agents|\.agent|_agents|_agent))\/plugins\/([^/\s"']+)\/(?:skills|scripts|bin)\/([^\s"']+))/i
       );
       if (scriptMatch && scriptMatch[2]) {
         let scriptBase = pathBaseName(scriptMatch[3] || scriptMatch[2]);
-        return makePluginHit(scriptMatch[2], "CLI", scriptBase, "execution", null);
+        return makePluginHit(
+          scriptMatch[2],
+          "CLI",
+          scriptBase,
+          "execution",
+          null,
+          scriptMatch[1]
+        );
       }
       let firstTokMatch = seg.match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/);
       if (firstTokMatch) {
@@ -4961,7 +5088,10 @@ function comparePluginSkillMetricsByImpact(a, b) {
   return aCost !== bCost && (aCost >= 0 || bCost >= 0) ? bCost - aCost : b.drivenActiveMs - a.drivenActiveMs || b.totalTokens - a.totalTokens || b.calls - a.calls || a.name.localeCompare(b.name);
 }
 function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) {
-  let registry = options.registry ?? discoverInstalledPlugins(), fallbackChatCount = options.fallbackChatCount ?? 1, orderedConvs = sortConversationsParentsFirst(conversations), scopeConvIds = new Set(orderedConvs.map((c) => c.conversationId)), childrenMap = /* @__PURE__ */ new Map(), parentById = /* @__PURE__ */ new Map();
+  let registry = options.registry ?? discoverInstalledPlugins(
+    void 0,
+    options.projectPath !== void 0 ? { projectPath: options.projectPath } : void 0
+  ), fallbackChatCount = options.fallbackChatCount ?? 1, orderedConvs = sortConversationsParentsFirst(conversations), scopeConvIds = new Set(orderedConvs.map((c) => c.conversationId)), childrenMap = /* @__PURE__ */ new Map(), parentById = /* @__PURE__ */ new Map();
   for (let c of orderedConvs)
     if (c.parentConversationId && scopeConvIds.has(c.parentConversationId)) {
       let list = childrenMap.get(c.parentConversationId) ?? [];
@@ -4981,7 +5111,7 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
   for (let c of orderedConvs) {
     let hitMap = /* @__PURE__ */ new Map(), execSet = /* @__PURE__ */ new Set();
     for (let tc of c.toolCalls) {
-      let hit = resolveToolPluginAndChild(tc, registry);
+      let hit = resolveToolPluginAndChild(tc, registry, options.projectPath);
       hit && (hitMap.set(tc, hit), hit.footprint === "execution" && execSet.add(hit.parentId));
     }
     toolHitByConv.set(c.conversationId, hitMap), execParentsByConv.set(c.conversationId, execSet);
@@ -5003,6 +5133,8 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
       id: hit.parentId,
       name: hit.parentName,
       kind: hit.parentKind,
+      origins: /* @__PURE__ */ new Set(),
+      scopes: /* @__PURE__ */ new Set(),
       calls: 0,
       errors: 0,
       errorSamples: /* @__PURE__ */ new Map(),
@@ -5054,7 +5186,7 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
       let hit = hitMap.get(tc);
       if (!hit) continue;
       let p = getOrCreateParent(hit), ch = getOrCreateChild(p, hit);
-      if (p.calls += 1, ch.calls += 1, p.chatIds.add(rootConvById.get(c.conversationId) ?? c.conversationId), tc.isError) {
+      if (hit.origin && p.origins.add(hit.origin), hit.scope && p.scopes.add(hit.scope), p.calls += 1, ch.calls += 1, p.chatIds.add(rootConvById.get(c.conversationId) ?? c.conversationId), tc.isError) {
         p.errors += 1, ch.errors += 1;
         let sample = {
           message: normalizeErrorSampleMessage(tc.errorPreview),
@@ -5218,11 +5350,12 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
         totalTokens,
         unusedChildren,
         dupChildren
-      ), warnings = Array.from(p.warnings), parentSamples = finalizeErrorSamples(p.errorSamples, 5), timeShare = effectiveScopeActiveMs > 0 ? Math.min(1, drivenActiveMs / effectiveScopeActiveMs) : 0, costShare = scopeCostUsd !== null && scopeCostUsd > 0 && drivenCostUsd !== null ? Math.min(1, drivenCostUsd / scopeCostUsd) : null, tokenShare = scopeContextTokens > 0 ? Math.min(1, totalTokens / scopeContextTokens) : 0;
+      ), warnings = Array.from(p.warnings), parentSamples = finalizeErrorSamples(p.errorSamples, 5), timeShare = effectiveScopeActiveMs > 0 ? Math.min(1, drivenActiveMs / effectiveScopeActiveMs) : 0, costShare = scopeCostUsd !== null && scopeCostUsd > 0 && drivenCostUsd !== null ? Math.min(1, drivenCostUsd / scopeCostUsd) : null, tokenShare = scopeContextTokens > 0 ? Math.min(1, totalTokens / scopeContextTokens) : 0, originScope = resolveMergedOriginScope(p.origins, p.scopes);
       return {
         id: p.id,
         name: p.name,
         kind: p.kind,
+        ...originScope,
         calls: p.calls,
         errors: p.errors,
         ...parentSamples.length > 0 ? { errorSamples: parentSamples } : {},
@@ -5598,6 +5731,8 @@ function mergePluginSkillMetrics(projectLists, globalTotals) {
         id: m.id,
         name: m.name,
         kind: m.kind,
+        origins: /* @__PURE__ */ new Set(),
+        scopes: /* @__PURE__ */ new Set(),
         calls: 0,
         errors: 0,
         errorSamplesMap: /* @__PURE__ */ new Map(),
@@ -5618,7 +5753,7 @@ function mergePluginSkillMetrics(projectLists, globalTotals) {
         chatCount: 0,
         projects: /* @__PURE__ */ new Set()
       };
-      cur.calls += m.calls, cur.errors += m.errors;
+      m.origin && cur.origins.add(m.origin), m.scope && cur.scopes.add(m.scope), cur.calls += m.calls, cur.errors += m.errors;
       for (let s of m.errorSamples ?? [])
         addErrorSample(cur.errorSamplesMap, s);
       cur.totalDurationMs += m.totalDurationMs, cur.drivenActiveMs += m.drivenActiveMs, m.drivenCostUsd !== null && (cur.anyDrivenCost = !0, cur.drivenCostSum += m.drivenCostUsd), m.estimatedCostUsd !== null && (cur.anyEstCost = !0, cur.estCostSum += m.estimatedCostUsd), cur.instructionTokens += m.instructionTokens, cur.executionTokens += m.executionTokens, cur.directTokens += m.directTokens, cur.compoundedCacheTokens += m.compoundedCacheTokens, cur.totalTokens += m.totalTokens, cur.chatCount += m.chatCount, cur.projects.add(projectPath);
@@ -5671,11 +5806,12 @@ function mergePluginSkillMetrics(projectLists, globalTotals) {
       e.totalTokens,
       unusedChildren,
       dupChildren
-    ), warnings = Array.from(e.warnings), mergedSamples = finalizeErrorSamples(e.errorSamplesMap, 5);
+    ), warnings = Array.from(e.warnings), mergedSamples = finalizeErrorSamples(e.errorSamplesMap, 5), originScope = resolveMergedOriginScope(e.origins, e.scopes);
     return {
       id: e.id,
       name: e.name,
       kind: e.kind,
+      ...originScope,
       calls: e.calls,
       errors: e.errors,
       ...mergedSamples.length > 0 ? { errorSamples: mergedSamples } : {},
@@ -6844,7 +6980,8 @@ function buildConversationDetail(db, conversationId) {
       },
       ...subagentEffInputs
     ],
-    pricingRules
+    pricingRules,
+    { projectPath: row.projectPath }
   ), topForRoot = chatEff.topPluginsByConv.get(row.conversationId);
   topForRoot && topForRoot.length > 0 && (summary.topPluginsSkills = topForRoot);
   for (let sub of subagents) {
@@ -7219,7 +7356,8 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     allSteps,
     pricingRules
   ), projEff = computeScopeSkillEfficiency(effInputs, pricingRules, {
-    scopeActiveMsOverride: activeMs
+    scopeActiveMsOverride: activeMs,
+    projectPath
   }), pluginSkillMetrics = projEff.pluginSkillMetrics;
   for (let s of summaries) {
     let convParents = projEff.topPluginsByConv.get(s.conversationId);

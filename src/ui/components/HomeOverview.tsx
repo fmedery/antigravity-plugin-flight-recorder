@@ -24,7 +24,8 @@ import {
   fmtDuration,
   fmtK,
   fmtPct,
-  fmtUsdCompact
+  fmtUsdCompact,
+  formatPluginOriginScope
 } from "../format";
 import { buildModelColorMap } from "../modelColors";
 import { CostCell } from "./CostCell";
@@ -717,18 +718,27 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                     : p.drivenCostUsd !== null
                       ? fmtUsdCompact(p.drivenCostUsd)
                       : fmtK(p.totalTokens);
+                  const originMeta = formatPluginOriginScope(p.origin, p.scope);
                   return (
                     <button
                       key={p.id}
                       type="button"
                       className="overview-plugin-row"
                       onClick={() => onOpenTab("plugins")}
-                      title={`Inspect ${p.name} in Plugins & Models leaderboard`}
+                      title={`Inspect ${p.name}${originMeta.provenanceLabel ? ` (${originMeta.provenanceLabel})` : ""} in Plugins & Models leaderboard`}
                     >
                       <span className="overview-plugin-left">
                         <span className="overview-plugin-chip truncate">
                           {p.name}
                         </span>
+                        {originMeta.badgeText && originMeta.badgeTone && (
+                          <span
+                            className={`overview-flag overview-flag-${originMeta.badgeTone}`}
+                            title={originMeta.badgeTitle ?? undefined}
+                          >
+                            {originMeta.badgeText}
+                          </span>
+                        )}
                         {p.errors > 0 && (
                           <span className="overview-flag overview-flag-danger tabular">
                             {p.errors} err

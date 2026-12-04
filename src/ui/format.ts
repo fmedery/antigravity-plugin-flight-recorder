@@ -150,6 +150,10 @@ import type {
   TimeRangeWindow,
   ToolErrorSample
 } from "../shared/types.js";
+export {
+  formatPluginOriginScope,
+  type PluginOriginScopeMeta
+} from "../shared/plugins.js";
 
 function fmtTimeWindowSpan(startMs: number, endMs: number): string {
   if ((!startMs || startMs <= 0) && (!endMs || endMs <= 0)) return "";

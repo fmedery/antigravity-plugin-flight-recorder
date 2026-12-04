@@ -8,7 +8,8 @@ import {
   fmtDuration,
   fmtK,
   fmtPct,
-  fmtUsdCompact
+  fmtUsdCompact,
+  formatPluginOriginScope
 } from "../format";
 import { CostCell } from "./CostCell";
 import { ErrorGuidanceBlock } from "./ErrorGuidanceBlock";
@@ -309,6 +310,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                 const scopeStat = showProjectsColumn
                   ? `${m.projectCount ?? 1} proj`
                   : `${m.chatCount} chat${m.chatCount === 1 ? "" : "s"}`;
+                const originMeta = formatPluginOriginScope(m.origin, m.scope);
 
                 return (
                   <React.Fragment key={m.id}>
@@ -337,6 +339,14 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                             {isExpanded ? "▾" : "▸"}
                           </span>
                           <strong>{m.name}</strong>
+                          {originMeta.badgeText && originMeta.badgeTone && (
+                            <span
+                              className={`badge badge-${originMeta.badgeTone}`}
+                              title={originMeta.badgeTitle ?? undefined}
+                            >
+                              {originMeta.badgeText}
+                            </span>
+                          )}
                           {m.warningCount > 0 && (
                             <span
                               className="badge badge-warning"
@@ -382,6 +392,7 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                         </div>
                         <div className="cell-sub" style={{ paddingLeft: 16 }}>
                           {m.kind}
+                          {originMeta.scopeLabel ? ` · ${originMeta.scopeLabel}` : ""}
                           {m.children.length > 1 ? ` · ${m.children.length} items` : ""}
                           {` · ${m.calls} calls · ${scopeStat}`}
                         </div>
@@ -519,7 +530,11 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                   color: "var(--txt-secondary)"
                                 }}
                               >
-                                Breakdown under {m.name} ({m.calls} calls · raw tool wall:{" "}
+                                Breakdown under {m.name} (
+                                {originMeta.provenanceLabel
+                                  ? `${originMeta.provenanceLabel} · `
+                                  : ""}
+                                {m.calls} calls · raw tool wall:{" "}
                                 {fmtDuration(m.totalDurationMs)} · +{fmtK(m.instructionTokens)}{" "}
                                 instr / +{fmtK(m.executionTokens)} exec)
                               </span>

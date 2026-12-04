@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { pathBaseName, sameLocalPath, unwrapFileUri } from "../shared/paths.js";
+import { formatPluginOriginScope } from "../shared/plugins.js";
 import {
   formatTokenSharePct,
   getBillingPlanOption,
@@ -235,9 +236,11 @@ function fmtPluginSkillLines(
     const childPart =
       m.children.length > 1 ? ` · ${m.children.length} sub-skills/tools` : ` · ${m.calls} calls`;
     const errPart = m.errors > 0 ? ` · ${m.errors} err` : "";
+    const originMeta = formatPluginOriginScope(m.origin, m.scope);
+    const originPart = originMeta.scopeLabel ? ` · ${originMeta.scopeLabel}` : "";
     const warnPart =
       m.warnings.length > 0 ? ` [${m.warnings.join(", ")}]` : "";
-    return `  - [${m.kind}] **${m.name}**: ${leadPart}${timePart} · +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${errPart}${warnPart}`;
+    return `  - [${m.kind}] **${m.name}**: ${leadPart}${timePart} · +${fmtK(m.totalTokens)} context (+${fmtK(m.instructionTokens)} instr / +${fmtK(m.executionTokens)} exec)${childPart}${scopePart}${originPart}${errPart}${warnPart}`;
   });
 }
 
@@ -1094,8 +1097,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
                 .join(" | ")
             : "Inspect child tools or chat waterfall for details.";
 
+        const originMeta = formatPluginOriginScope(m.origin, m.scope);
         return [
           `## ${idx + 1}. [${m.kind}] ${m.name}`,
+          ...(originMeta.provenanceLabel
+            ? [`- **Origin & Scope**: ${originMeta.provenanceLabel}`]
+            : []),
           ...(quotaMode
             ? [
                 `- **Context Share**: ${Math.round(m.tokenShare * 100)}% of scope (+${fmtK(m.totalTokens)} tokens — +${fmtK(m.instructionTokens)} instruction / +${fmtK(m.executionTokens)} execution)`,

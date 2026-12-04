@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **ui:** Unified `KpiPopover` mouseover popovers across all KPI labels, period delta pills, units (`avg peak`, `(+N sub)`), sub-labels, and Overview `Activity insights` rows, with neutral gray pill cues on informational hover targets.
 - **ui:** Green/yellow/red `KpiToolErrorPill` status pill with color-scale legend on the Project Detail `Chats` card (`No tool errors` / Watch / High).
 - **ui:** Adaptive interval toggle label (`30m` / `Hourly` / `Daily` / `Weekly` / `Monthly`) and tooltips in `TokenActivityRibbon` matching the active bucket granularity.
+- **ui:** Built-in vs. External and Global vs. Project origin/scope indicators for plugins and skills across Overview, Plugins & Skills leaderboard, and MCP tools.
 
 ### Changed
 
@@ -25,6 +26,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Documentation
 
 - Updated `README.md` for adaptive `TokenActivityRibbon` granularity labels.
+- Added a personal-project disclaimer section to `README.md`.
+- Removed internal planning specs under `docs/superpowers/` from the published repository bundle.
 
 ## [0.9.2] - 2026-12-02
 

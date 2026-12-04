@@ -2264,7 +2264,8 @@ export function buildConversationDetail(
       },
       ...subagentEffInputs
     ],
-    pricingRules
+    pricingRules,
+    { projectPath: row.projectPath }
   );
 
   const topForRoot = chatEff.topPluginsByConv.get(row.conversationId);
@@ -2979,7 +2980,8 @@ export function buildProjectDetail(
   );
 
   const projEff = computeScopeSkillEfficiency(effInputs, pricingRules, {
-    scopeActiveMsOverride: activeMs
+    scopeActiveMsOverride: activeMs,
+    projectPath
   });
   const pluginSkillMetrics = projEff.pluginSkillMetrics;
 

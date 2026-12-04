@@ -2983,6 +2983,17 @@ tr.pricing-row-retired td {
   color: var(--txt-warning);
 }
 
+.overview-flag-neutral {
+  background: var(--bg-tertiary);
+  color: var(--txt-secondary);
+  border: 1px solid var(--bdr-secondary);
+}
+
+.overview-flag-info {
+  background: var(--bg-info);
+  color: var(--txt-info);
+}
+
 .overview-plugin-right {
   display: inline-flex;
   align-items: baseline;

@@ -361,3 +361,7 @@ Remember to commit the rebuilt `dist/` — users run the prebuilt bundles direct
 ## License
 
 [MIT](./LICENSE) © Frederic Medery
+
+## Disclaimer
+
+Disclaimer: This is a personal project. The views, code, and opinions expressed here are my own and do not represent those of my current or past employers.

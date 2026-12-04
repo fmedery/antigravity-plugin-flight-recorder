@@ -1257,3 +1257,104 @@ test("KPI labels, delta pills, units, sub-labels, and Activity insights all expo
     cleanup();
   }
 });
+
+test("HomeOverview and PluginSkillLeaderboard render Built-in, Project, and Global indicators cleanly", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const css = fs.readFileSync(path.join(repoRoot, "src/ui/styles.css"), "utf8");
+  assert.match(css, /\.overview-flag-neutral\s*\{/);
+  assert.match(css, /\.overview-flag-info\s*\{/);
+
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { HomeOverview } from "./src/ui/components/HomeOverview.tsx";',
+      'export { PluginSkillLeaderboard } from "./src/ui/components/PluginSkillLeaderboard.tsx";'
+    ],
+    "fr-plugin-origin-ui-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const HomeOverview = mod.HomeOverview as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const PluginSkillLeaderboard = mod.PluginSkillLeaderboard as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const noop = () => {};
+
+    const baseDash = makeHomeFixtureDashboard({ billingPlan: "google_ai" });
+    const metrics: PluginSkillMetric[] = [
+      {
+        ...baseDash.pluginSkillMetrics[0],
+        id: "plugin:superpowers",
+        name: "Superpowers",
+        kind: "Plugin",
+        origin: "external",
+        scope: "global"
+      },
+      {
+        ...baseDash.pluginSkillMetrics[1],
+        id: "skill:plugin",
+        name: "plugin",
+        kind: "Skill",
+        origin: "builtin",
+        scope: "builtin"
+      },
+      {
+        ...baseDash.pluginSkillMetrics[1],
+        id: "skill:repo-helper",
+        name: "repo-helper",
+        kind: "Skill",
+        origin: "external",
+        scope: "project"
+      },
+      {
+        ...baseDash.pluginSkillMetrics[1],
+        id: "skill:shared-guide",
+        name: "shared-guide",
+        kind: "Skill",
+        origin: "external",
+        scope: "mixed"
+      }
+    ];
+
+    const overviewHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: { ...baseDash, pluginSkillMetrics: metrics },
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        rangeLabel: "Last 7 days",
+        onSelectProject: noop,
+        onSelectChat: noop,
+        onOpenTab: noop,
+        onOpenSettings: noop
+      })
+    );
+    assert.match(overviewHtml, /overview-flag overview-flag-neutral[^>]*>Built-in</);
+    assert.match(overviewHtml, /overview-flag overview-flag-info[^>]*>Project</);
+    assert.match(overviewHtml, /overview-flag overview-flag-info[^>]*>Project \+ Global</);
+    assert.match(overviewHtml, /Superpowers \(External · Global\)/);
+    assert.doesNotMatch(overviewHtml, /overview-flag[^>]*>Global</);
+    assert.equal(/\p{Extended_Pictographic}/u.test(overviewHtml), false);
+
+    const leaderboardHtml = renderToStaticMarkup(
+      React.createElement(PluginSkillLeaderboard, {
+        metrics,
+        billingPlan: "google_ai",
+        showProjectsColumn: true
+      })
+    );
+    assert.match(leaderboardHtml, /class="badge badge-neutral"[^>]*>Built-in</);
+    assert.match(leaderboardHtml, /class="badge badge-info"[^>]*>Project</);
+    assert.match(leaderboardHtml, /class="badge badge-info"[^>]*>Project \+ Global</);
+    assert.match(leaderboardHtml, /Plugin · Global · 18 calls/);
+    assert.match(leaderboardHtml, /Skill · Built-in · 9 calls/);
+    assert.match(leaderboardHtml, /Skill · Project · 9 calls/);
+    assert.match(leaderboardHtml, /Skill · Project \+ Global · 9 calls/);
+    assert.doesNotMatch(leaderboardHtml, /class="badge[^"]*"[^>]*>Global</);
+    assert.equal(leaderboardHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(leaderboardHtml), false);
+  } finally {
+    cleanup();
+  }
+});

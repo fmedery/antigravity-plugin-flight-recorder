@@ -252,10 +252,16 @@ export interface PluginSkillChildMetric {
   targetPaths: string[];
 }
 
+export type PluginSkillOrigin = "builtin" | "external";
+
+export type PluginSkillScope = "builtin" | "global" | "project" | "mixed";
+
 export interface PluginSkillMetric {
   id: string;
   name: string;
   kind: "Plugin" | "Skill";
+  origin?: PluginSkillOrigin;
+  scope?: PluginSkillScope;
   calls: number;
   errors: number;
   errorSamples?: ToolErrorSample[];
