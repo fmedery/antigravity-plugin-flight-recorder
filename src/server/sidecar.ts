@@ -17,7 +17,7 @@ import {
   UpdatePricingSchema,
   type TrackerServerContext
 } from "./appService.js";
-import { resolveDataDir } from "./dataDir.js";
+import { resolveAndPrepareDataDir } from "./dataDir.js";
 import { TrackerDatabase } from "./db.js";
 import { resolveHostTheme } from "./hostTheme.js";
 import { readInstalledVersion } from "./updateCheck.js";
@@ -726,7 +726,8 @@ export async function createTrackerSidecarServer(
           status: "ok",
           version,
           mode,
-          pid: process.pid
+          pid: process.pid,
+          dataDir: options.dataDir
         }),
         {
           contentType: "application/json; charset=utf-8",
@@ -934,10 +935,10 @@ export async function startSidecarMain(
   // dist/server/sidecar.js -> dist/ui/index.html and plugin root
   const uiHtmlPath = path.resolve(import.meta.dirname, "..", "ui", "index.html");
   const pluginRoot = path.resolve(import.meta.dirname, "..", "..");
-  const dataDir = resolveDataDir({
+  const dataDir = resolveAndPrepareDataDir({
     argv,
     pluginRoot,
-    preferSharedPluginData: true
+    logPrefix: "[flight-recorder-sidecar]"
   });
   const db = new TrackerDatabase(dataDir);
 

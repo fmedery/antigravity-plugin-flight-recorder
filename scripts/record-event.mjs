@@ -8,6 +8,47 @@ import path from "node:path";
 const MAX_USER_INPUT_CHARS = 500;
 const MAX_ARG_STR_CHARS = 300;
 const MAX_ARG_KEYS = 20;
+const CANONICAL_DATA_DIR_NAME = "flight-recorder";
+const UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/;
+
+function isValidExpandedPath(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (UNEXPANDED_TEMPLATE_RE.test(trimmed)) return false;
+  return true;
+}
+
+function getOsUserDataDir() {
+  const homeDir = os.homedir();
+  if (process.platform === "darwin") {
+    return path.join(
+      homeDir,
+      "Library",
+      "Application Support",
+      CANONICAL_DATA_DIR_NAME
+    );
+  }
+  if (process.platform === "win32") {
+    const baseDir = isValidExpandedPath(process.env.LOCALAPPDATA)
+      ? process.env.LOCALAPPDATA.trim()
+      : path.join(homeDir, "AppData", "Local");
+    return path.join(baseDir, CANONICAL_DATA_DIR_NAME);
+  }
+  const rawXdg = process.env.XDG_DATA_HOME;
+  const baseDir =
+    isValidExpandedPath(rawXdg) && path.posix.isAbsolute(rawXdg.trim())
+      ? rawXdg.trim()
+      : path.join(homeDir, ".local", "share");
+  return path.join(baseDir, CANONICAL_DATA_DIR_NAME);
+}
+
+function resolveDataDir() {
+  if (isValidExpandedPath(process.env.FLIGHT_RECORDER_DATA_DIR)) {
+    return process.env.FLIGHT_RECORDER_DATA_DIR.trim();
+  }
+  return getOsUserDataDir();
+}
 
 function sanitizeText(input, maxChars) {
   if (typeof input !== "string" || !input) return input;
@@ -102,9 +143,7 @@ function main() {
       return;
     }
 
-    const dataDir =
-      (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim()) ||
-      path.join(os.homedir(), ".gemini", "flight-recorder-data");
+    const dataDir = resolveDataDir();
 
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") {

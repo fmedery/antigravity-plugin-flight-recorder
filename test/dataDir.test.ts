@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -471,5 +472,106 @@ test("migrateLegacyDataDirIfNeeded recovers from stale .migration.lock and fails
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("scripts/record-event.mjs matches resolveDataDir OS path, honors FLIGHT_RECORDER_DATA_DIR, and ignores PLUGIN_DATA", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-hook-datadir-"));
+  const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+  const hookScript = path.join(repoRoot, "scripts", "record-event.mjs");
+  const payload = JSON.stringify({
+    hookEventName: "SessionStart",
+    conversationId: "conv-hook-datadir"
+  });
+
+  try {
+    const explicitDir = path.join(tmp, "explicit-data");
+    const ignoredPluginDir = path.join(tmp, "ignored-plugin-data");
+    const explicitRes = spawnSync(process.execPath, [hookScript], {
+      input: payload,
+      env: {
+        ...process.env,
+        FLIGHT_RECORDER_DATA_DIR: explicitDir,
+        PLUGIN_DATA: ignoredPluginDir
+      },
+      encoding: "utf8"
+    });
+    assert.equal(explicitRes.status, 0);
+    assert.equal(explicitRes.stdout.trim(), "{}");
+    assert.ok(fs.existsSync(path.join(explicitDir, "events.jsonl")));
+    assert.equal(fs.existsSync(path.join(ignoredPluginDir, "events.jsonl")), false);
+
+    const isolatedHome = path.join(tmp, "isolated-home");
+    const isolatedXdg = path.join(tmp, "isolated-xdg");
+    const isolatedLocalAppData = path.join(tmp, "isolated-localappdata");
+    fs.mkdirSync(isolatedHome, { recursive: true });
+
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: isolatedHome,
+      USERPROFILE: isolatedHome,
+      XDG_DATA_HOME: isolatedXdg,
+      LOCALAPPDATA: isolatedLocalAppData,
+      FLIGHT_RECORDER_DATA_DIR: "${FLIGHT_RECORDER_DATA_DIR}",
+      PLUGIN_DATA: ignoredPluginDir
+    };
+
+    const osDefaultDir = resolveDataDir({
+      env: childEnv,
+      homeDir: isolatedHome
+    });
+
+    const defaultRes = spawnSync(process.execPath, [hookScript], {
+      input: payload,
+      env: childEnv,
+      encoding: "utf8"
+    });
+    assert.equal(defaultRes.status, 0);
+    assert.equal(defaultRes.stdout.trim(), "{}");
+    assert.ok(
+      fs.existsSync(path.join(osDefaultDir, "events.jsonl")),
+      `Expected hook spooler to write events.jsonl inside ${osDefaultDir}`
+    );
+    assert.equal(fs.existsSync(path.join(ignoredPluginDir, "events.jsonl")), false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("mcp_config.json and sidecars/dashboard/sidecar.json decouple storage from PLUGIN_DATA and declare safe sandbox read_write_paths", () => {
+  const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+  const mcpConfig = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "mcp_config.json"), "utf8")
+  ) as {
+    mcpServers?: { recorder?: { args?: string[] } };
+  };
+  const mcpArgs = mcpConfig.mcpServers?.recorder?.args ?? [];
+  assert.equal(
+    mcpArgs.some((a) => a.includes("PLUGIN_DATA")),
+    false,
+    "Expected mcp_config.json args not to bind storage to PLUGIN_DATA"
+  );
+
+  const sidecarJson = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "sidecars", "dashboard", "sidecar.json"), "utf8")
+  ) as {
+    args?: string[];
+    sandbox?: { read_write_paths?: string[] };
+  };
+  const sidecarArgs = sidecarJson.args ?? [];
+  assert.equal(
+    sidecarArgs.some((a) => a.includes("PLUGIN_DATA")),
+    false,
+    "Expected sidecar.json args not to bind storage to PLUGIN_DATA"
+  );
+
+  const rwPaths = sidecarJson.sandbox?.read_write_paths ?? [];
+  assert.deepEqual(rwPaths, [
+    "${HOME}/Library/Application Support/flight-recorder",
+    "${HOME}/.local/share/flight-recorder",
+    "${HOME}/AppData/Local/flight-recorder"
+  ]);
+  for (const p of rwPaths) {
+    assert.equal(p.includes(".gemini"), false);
   }
 });

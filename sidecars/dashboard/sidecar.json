@@ -1,10 +1,17 @@
 {
   "command": "node",
-  "args": ["run.mjs", "--data-dir=${PLUGIN_DATA}"],
+  "args": ["run.mjs"],
   "restart_policy": "always",
   "display_name": "Flight Recorder",
   "description": "Interactive Flight Recorder dashboard for inspecting Antigravity projects, chats, skills, tokens, cache hits, estimated costs, and step timing.",
   "has_web_ui": true,
+  "sandbox": {
+    "read_write_paths": [
+      "${HOME}/Library/Application Support/flight-recorder",
+      "${HOME}/.local/share/flight-recorder",
+      "${HOME}/AppData/Local/flight-recorder"
+    ]
+  },
   "ui_config": {
     "display_name": "Flight Recorder",
     "views": [

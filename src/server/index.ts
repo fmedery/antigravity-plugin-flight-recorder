@@ -1,6 +1,6 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import path from "node:path";
-import { resolveDataDir } from "./dataDir.js";
+import { resolveAndPrepareDataDir } from "./dataDir.js";
 import { TrackerDatabase } from "./db.js";
 import { runScan } from "./scanner.js";
 import { createTrackerMcpServer } from "./tools.js";
@@ -8,10 +8,10 @@ import { createTrackerMcpServer } from "./tools.js";
 async function main(): Promise<void> {
   // dist/server/index.js -> plugin root
   const pluginRoot = path.resolve(import.meta.dirname, "..", "..");
-  const dataDir = resolveDataDir({
+  const dataDir = resolveAndPrepareDataDir({
     argv: process.argv.slice(2),
     pluginRoot,
-    preferSharedPluginData: false
+    logPrefix: "[flight-recorder]"
   });
   const db = new TrackerDatabase(dataDir);
 

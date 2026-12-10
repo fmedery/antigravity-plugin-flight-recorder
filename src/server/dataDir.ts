@@ -621,3 +621,27 @@ export function migrateLegacyDataDirIfNeeded(
     };
   }
 }
+
+export function resolveAndPrepareDataDir(
+  options: ResolveDataDirOptions & { logPrefix?: string } = {}
+): string {
+  const { dataDir, source } = resolveDataDirWithMeta(options);
+  if (source === "os_default") {
+    const prefix = options.logPrefix ?? "[flight-recorder]";
+    const migration = migrateLegacyDataDirIfNeeded(dataDir, {
+      env: options.env,
+      pluginRoot: options.pluginRoot,
+      homeDir: options.homeDir
+    });
+    if (migration.migrated) {
+      process.stderr.write(
+        `${prefix} migrated legacy data from ${migration.sourceDir} to ${dataDir}\n`
+      );
+    } else if (migration.reason === "error") {
+      process.stderr.write(
+        `${prefix} legacy data migration warning: ${migration.errorMessage ?? "unknown error"}\n`
+      );
+    }
+  }
+  return dataDir;
+}
