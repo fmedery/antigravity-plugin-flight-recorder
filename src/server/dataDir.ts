@@ -509,8 +509,6 @@ export function migrateLegacyDataDirIfNeeded(
             );
           }
 
-          stagedDb.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-
           if (best.hasEvents) {
             const hasIndexedFiles = Boolean(
               stagedDb
@@ -540,6 +538,9 @@ export function migrateLegacyDataDirIfNeeded(
               }
             }
           }
+
+          stagedDb.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+          stagedDb.exec("PRAGMA journal_mode = DELETE;");
         } finally {
           try {
             stagedDb.close();
