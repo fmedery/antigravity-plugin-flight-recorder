@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
   CANONICAL_DATA_DIR_NAME,
+  discoverLegacyDataDirs,
   getOsUserDataDir,
+  migrateLegacyDataDirIfNeeded,
   resolveDataDir,
   resolveDataDirWithMeta
 } from "../src/server/dataDir.js";
+import { TrackerDatabase } from "../src/server/db.js";
+import { ingestHookEvents } from "../src/server/hookIngestor.js";
 
 test("getOsUserDataDir resolves macOS, Linux (XDG + relative fallback), and Windows (LOCALAPPDATA + fallback) paths using plugin name", () => {
   assert.equal(CANONICAL_DATA_DIR_NAME, "flight-recorder");
@@ -152,4 +159,317 @@ test("resolveDataDirWithMeta enforces CLI > FLIGHT_RECORDER_DATA_DIR > OS defaul
     }),
     "/home/alice/.local/share/flight-recorder"
   );
+});
+
+test("discoverLegacyDataDirs collects deduplicated legacy plugin_data, sidecar_data, and fallback dirs while excluding targetDir", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-legacy-disc-"));
+  try {
+    const homeDir = path.join(tmp, "home");
+    const targetDir = path.join(homeDir, "Library", "Application Support", "flight-recorder");
+    const sidecarExec = path.join(
+      tmp,
+      "custom-app-data",
+      "sidecar_data",
+      "flight-recorder",
+      "dashboard",
+      "data"
+    );
+    const dirs = discoverLegacyDataDirs({
+      env: {
+        PLUGIN_DATA: "${PLUGIN_DATA}",
+        ANTIGRAVITY_EXECUTABLE_DATA_DIR: sidecarExec
+      },
+      pluginRoot: path.join(tmp, "plugins", "my-custom-clone"),
+      homeDir,
+      extraDirs: [path.join(tmp, "extra-legacy"), targetDir],
+      excludeDir: targetDir
+    });
+
+    assert.equal(dirs.includes(targetDir), false);
+    assert.ok(dirs.includes(sidecarExec));
+    assert.ok(
+      dirs.includes(path.join(tmp, "custom-app-data", "plugin_data", "flight-recorder"))
+    );
+    assert.ok(
+      dirs.includes(path.join(homeDir, ".gemini", "antigravity", "plugin_data", "flight-recorder"))
+    );
+    assert.ok(
+      dirs.includes(
+        path.join(homeDir, ".gemini", "antigravity", "plugin_data", "my-custom-clone")
+      )
+    );
+    assert.ok(dirs.includes(path.join(homeDir, ".gemini", "flight-recorder-data")));
+    assert.ok(dirs.includes(path.join(tmp, "extra-legacy")));
+    assert.equal(new Set(dirs).size, dirs.length);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("migrateLegacyDataDirIfNeeded migrates newest WAL-mode SQLite DB + events.jsonl without mutating legacy files", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-mig-wal-"));
+  try {
+    const homeDir = path.join(tmp, "home");
+    const olderDir = path.join(homeDir, ".gemini", "flight-recorder-data");
+    const newerDir = path.join(
+      homeDir,
+      ".gemini",
+      "antigravity",
+      "plugin_data",
+      "flight-recorder"
+    );
+    const targetDataDir = path.join(tmp, "target", "flight-recorder");
+
+    const oldDb = new TrackerDatabase(olderDir);
+    oldDb.setProjectOverride("conv-old", "/old/proj");
+    oldDb.close();
+    const pastSec = (Date.now() - 120_000) / 1000;
+    fs.utimesSync(path.join(olderDir, "tracker.sqlite"), pastSec, pastSec);
+
+    const newerDb = new TrackerDatabase(newerDir);
+    const holder = new TrackerDatabase(newerDir);
+    try {
+      // Hold an active WAL read snapshot so writes stay in tracker.sqlite-wal across newerDb.close()
+      holder.db.exec("BEGIN; SELECT count(*) FROM app_meta;");
+      newerDb.db.exec("PRAGMA wal_autocheckpoint = 0;");
+      const rules = newerDb.getPricingRules();
+      newerDb.savePricingRules([
+        ...rules,
+        {
+          id: "custom-wal-rule",
+          pattern: "custom-wal-*",
+          label: "Custom WAL Model",
+          inputPer1M: 1.25,
+          cacheReadPer1M: 0.12,
+          outputPer1M: 5.5,
+          enabled: true
+        }
+      ]);
+      newerDb.setProjectOverride("conv-wal", "/new/wal-proj");
+      newerDb.close();
+
+      const walStat = fs.statSync(path.join(newerDir, "tracker.sqlite-wal"));
+      assert.ok(walStat.size > 0, "Expected non-empty tracker.sqlite-wal before migration");
+
+      const legacyEventsPath = path.join(newerDir, "events.jsonl");
+      fs.writeFileSync(
+        legacyEventsPath,
+        [
+          JSON.stringify({
+            tsMs: 1000,
+            hookEventName: "SessionStart",
+            conversationId: "conv-wal"
+          }),
+          JSON.stringify({
+            tsMs: 2000,
+            hookEventName: "Stop",
+            conversationId: "conv-wal"
+          })
+        ].join("\n") + "\n",
+        "utf8"
+      );
+
+      const res = migrateLegacyDataDirIfNeeded(targetDataDir, {
+        homeDir,
+        pluginRoot: path.join(tmp, "plugins", "flight-recorder")
+      });
+      assert.equal(res.migrated, true);
+      assert.equal(res.reason, "migrated");
+      assert.equal(res.copiedDb, true);
+      assert.equal(res.copiedEvents, true);
+      assert.equal(res.sourceDir, newerDir);
+    } finally {
+      try {
+        holder.db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback failures
+      }
+      holder.close();
+    }
+
+    const migratedDb = new TrackerDatabase(targetDataDir);
+    try {
+      assert.equal(migratedDb.getProjectOverride("conv-wal")?.projectPath, "/new/wal-proj");
+      assert.equal(migratedDb.getProjectOverride("conv-old"), null);
+      assert.ok(
+        migratedDb.getPricingRules().some((r) => r.id === "custom-wal-rule"),
+        "Expected uncheckpointed WAL pricing rule in migrated DB"
+      );
+    } finally {
+      migratedDb.close();
+    }
+
+    assert.ok(fs.existsSync(path.join(newerDir, "tracker.sqlite")));
+    assert.ok(fs.existsSync(path.join(newerDir, "events.jsonl")));
+    assert.ok(fs.existsSync(path.join(targetDataDir, "events.jsonl")));
+
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(targetDataDir).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(path.join(targetDataDir, "tracker.sqlite")).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(path.join(targetDataDir, "events.jsonl")).mode & 0o777, 0o600);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("migrateLegacyDataDirIfNeeded preserves indexed_files offset and merges newly spooled target events.jsonl without duplicates or data loss", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-mig-events-"));
+  try {
+    const legacyDir = path.join(tmp, "legacy");
+    const targetDataDir = path.join(tmp, "target");
+    const legacyEventsPath = path.join(legacyDir, "events.jsonl");
+    const targetEventsPath = path.join(targetDataDir, "events.jsonl");
+
+    fs.mkdirSync(legacyDir, { recursive: true });
+    fs.writeFileSync(
+      legacyEventsPath,
+      [
+        JSON.stringify({
+          tsMs: 1000,
+          hookEventName: "SessionStart",
+          conversationId: "conv-1"
+        }),
+        JSON.stringify({
+          tsMs: 2000,
+          hookEventName: "Stop",
+          conversationId: "conv-1"
+        })
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const legacyDb = new TrackerDatabase(legacyDir);
+    const preIngest = ingestHookEvents(legacyDb, legacyEventsPath);
+    assert.equal(preIngest.ingestedCount, 2);
+    legacyDb.close();
+
+    // Simulate record-event.mjs spooling a brand-new event into targetDataDir milliseconds before migration
+    fs.mkdirSync(targetDataDir, { recursive: true });
+    fs.writeFileSync(
+      targetEventsPath,
+      JSON.stringify({
+        tsMs: 3000,
+        hookEventName: "SessionStart",
+        conversationId: "conv-2"
+      }) + "\n",
+      "utf8"
+    );
+
+    const mig = migrateLegacyDataDirIfNeeded(targetDataDir, {
+      legacyCandidateDirs: [legacyDir]
+    });
+    assert.equal(mig.migrated, true);
+    assert.equal(mig.copiedDb, true);
+    assert.equal(mig.copiedEvents, true);
+
+    const migratedDb = new TrackerDatabase(targetDataDir);
+    try {
+      assert.equal(migratedDb.getIndexedFile(legacyEventsPath), null);
+      assert.ok(migratedDb.getIndexedFile(targetEventsPath));
+
+      const postIngest = ingestHookEvents(migratedDb, targetEventsPath);
+      assert.equal(postIngest.ingestedCount, 1);
+      assert.deepEqual(postIngest.touchedConversationIds, ["conv-2"]);
+
+      const row = migratedDb.db
+        .prepare("SELECT COUNT(*) AS cnt FROM hook_events")
+        .get() as { cnt: number };
+      assert.equal(row.cnt, 3);
+    } finally {
+      migratedDb.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("migrateLegacyDataDirIfNeeded never overwrites an existing target tracker.sqlite", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-mig-existing-"));
+  try {
+    const legacyDir = path.join(tmp, "legacy");
+    const targetDataDir = path.join(tmp, "target");
+
+    const targetDb = new TrackerDatabase(targetDataDir);
+    targetDb.setProjectOverride("conv-target", "/target/proj");
+    targetDb.close();
+
+    const legacyDb = new TrackerDatabase(legacyDir);
+    legacyDb.setProjectOverride("conv-legacy", "/legacy/proj");
+    legacyDb.close();
+
+    const res = migrateLegacyDataDirIfNeeded(targetDataDir, {
+      legacyCandidateDirs: [legacyDir]
+    });
+    assert.equal(res.migrated, false);
+    assert.equal(res.reason, "already_exists");
+
+    const checkDb = new TrackerDatabase(targetDataDir);
+    try {
+      assert.equal(checkDb.getProjectOverride("conv-target")?.projectPath, "/target/proj");
+      assert.equal(checkDb.getProjectOverride("conv-legacy"), null);
+    } finally {
+      checkDb.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("migrateLegacyDataDirIfNeeded recovers from stale .migration.lock and fails open on corrupt legacy SQLite", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-mig-lock-corrupt-"));
+  try {
+    // 1. Stale lock recovery
+    const legacyOk = path.join(tmp, "legacy-ok");
+    const targetOk = path.join(tmp, "target-ok");
+    const okDb = new TrackerDatabase(legacyOk);
+    okDb.setProjectOverride("conv-lock", "/lock/proj");
+    okDb.close();
+
+    fs.mkdirSync(targetOk, { recursive: true });
+    const lockPath = path.join(targetOk, ".migration.lock");
+    fs.writeFileSync(lockPath, "stale", "utf8");
+    const staleTime = (Date.now() - 60_000) / 1000;
+    fs.utimesSync(lockPath, staleTime, staleTime);
+
+    const lockRes = migrateLegacyDataDirIfNeeded(targetOk, {
+      legacyCandidateDirs: [legacyOk],
+      lockStaleMs: 5_000
+    });
+    assert.equal(lockRes.migrated, true);
+    assert.equal(fs.existsSync(lockPath), false);
+
+    const reopened = new TrackerDatabase(targetOk);
+    try {
+      assert.equal(reopened.getProjectOverride("conv-lock")?.projectPath, "/lock/proj");
+    } finally {
+      reopened.close();
+    }
+
+    // 2. Corrupt legacy SQLite fails open cleanly
+    const legacyBad = path.join(tmp, "legacy-bad");
+    const targetBad = path.join(tmp, "target-bad");
+    fs.mkdirSync(legacyBad, { recursive: true });
+    fs.writeFileSync(path.join(legacyBad, "tracker.sqlite"), "not a valid sqlite database!", "utf8");
+
+    const badRes = migrateLegacyDataDirIfNeeded(targetBad, {
+      legacyCandidateDirs: [legacyBad]
+    });
+    assert.equal(badRes.migrated, false);
+    assert.equal(badRes.reason, "error");
+    assert.ok(badRes.errorMessage);
+    assert.equal(fs.existsSync(path.join(targetBad, "tracker.sqlite")), false);
+    assert.equal(fs.existsSync(path.join(targetBad, ".migration.lock")), false);
+    const leftover = fs.readdirSync(targetBad).filter((f) => f.startsWith(".migration-stage-"));
+    assert.deepEqual(leftover, []);
+
+    const freshDb = new TrackerDatabase(targetBad);
+    try {
+      assert.ok(fs.existsSync(path.join(targetBad, "tracker.sqlite")));
+    } finally {
+      freshDb.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
