@@ -10,6 +10,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Added
+
+- **storage:** unify MCP, sidecar, and hook spooler on OS per-user data dir
+- **storage:** add atomic WAL-preserving legacy data migration
+- **storage:** resolve OS-standard per-user data dir by plugin name
+
+### Fixed
+
+- **storage:** checkpoint staged SQLite after indexed_files path rewrite
+
+### Changed
+
+- docs,test: update storage docs, gitignore, and tests for OS per-user data dir
+
+### Maintenance
+
+- **build:** rebuild server and UI bundles for OS per-user data dir
+
 ## [0.9.3] - 2026-12-04
 
 ### Added
@@ -221,7 +241,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.3...v0.10.0
 [0.9.3]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.0...v0.9.1
