@@ -6,6 +6,8 @@ worktrees/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.db
+events.jsonl
 .DS_Store
 *.log
 .env

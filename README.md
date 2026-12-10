@@ -202,9 +202,9 @@ On first run, automatically on upgrade (non-destructively, without touching user
   - **Pay-as-you-go / API** — Consumption-based billing (API, Google Cloud / Gemini Enterprise Pay-as-you-go, AI credit overages, or token-billed third-party models) using local per-1M USD **Est. Cost** rates.
   - **Individual / Google AI Plans** — Individual Free, Google AI Pro, and Google AI Ultra (5-hour & weekly quotas).
   - **Business / Gemini Enterprise** — Business plan via Google Cloud (Gemini Enterprise Standard & Plus with pooled seat credits).
-  On **Google AI Plans** and **Business / Enterprise**, USD estimates and `Unpriced` alerts are hidden across both the dashboard and chat tools and replaced by exact transcript-derived token metrics (**Fresh + Output** workload and **Window Share** / **Project Share** / **Context Share** percentages). All settings are stored locally in `${PLUGIN_DATA}/tracker.sqlite`, and prior `Free` / `AI Pro` / `Ultra 5x` / `Ultra 20x` selections migrate seamlessly to **Google AI Plans**.
+  On **Google AI Plans** and **Business / Enterprise**, USD estimates and `Unpriced` alerts are hidden across both the dashboard and chat tools and replaced by exact transcript-derived token metrics (**Fresh + Output** workload and **Window Share** / **Project Share** / **Context Share** percentages). All settings are stored locally in `tracker.sqlite` inside your per-user Flight Recorder data directory, and prior `Free` / `AI Pro` / `Ultra 5x` / `Ultra 20x` selections migrate seamlessly to **Google AI Plans**.
 - **No guessed prices:** Any unlisted or internal model alias without a published API price stays **`Unpriced`** rather than being guessed.
-- **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `${PLUGIN_DATA}/tracker.sqlite`.
+- **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `tracker.sqlite` inside your per-user Flight Recorder data directory.
 
 ![Billing Plan and Model Pricing modal showing Pay-as-you-go, Google AI Plans, and Business / Enterprise selector, verified API rate sources, search and Show retired toggle, and editable rate table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/billing-pricing-modal.png)
 
@@ -256,7 +256,12 @@ See [SECURITY.md](./SECURITY.md) for the full audit table.
 
 ## Updating & Uninstalling
 
-> **Your data is safe across upgrades:** Indexed history, custom model pricing rules, and project reassignments live outside the plugin folder in `${PLUGIN_DATA}` (`~/.gemini/flight-recorder-data` on macOS/Linux, `%USERPROFILE%\.gemini\flight-recorder-data` on Windows). Pulling, resetting Git, or replacing the plugin folder never deletes your data.
+> **Your data is safe across upgrades, re-clones, and uninstalls:** Indexed history, custom model pricing rules, and project reassignments live outside both the plugin folder and `~/.gemini/` in an OS-standard per-user data directory (requiring zero administrator rights):
+> - **macOS:** `~/Library/Application Support/flight-recorder`
+> - **Linux:** `~/.local/share/flight-recorder` (or `$XDG_DATA_HOME/flight-recorder`)
+> - **Windows:** `%LOCALAPPDATA%\flight-recorder`
+>
+> You can override this location anytime with `FLIGHT_RECORDER_DATA_DIR` (or `--data-dir`). On first launch with an empty OS data directory, Flight Recorder automatically performs a safe one-time migration from legacy `${PLUGIN_DATA}` or `~/.gemini/flight-recorder-data` directories. Unlike Antigravity's built-in `${PLUGIN_DATA}` (which is cleared on plugin uninstall), deleting/renaming/re-cloning the plugin folder or uninstalling and reinstalling the plugin never deletes your data.
 
 You can check whether a newer version is available anytime by clicking **Updates** in the top-right of the Flight Recorder dashboard (manual check only; for Git installs, it also gives you a copyable `git -C ... pull` command for your exact folder). Because prebuilt `dist/` bundles are committed to the repository, **no `npm install` or build step is needed** after updating.
 
@@ -329,7 +334,7 @@ Paste this prompt into any Antigravity conversation, then quit and reopen Antigr
 ### Uninstall
 
 - **In Antigravity 2.x:** open **Left Sidebar → Customizations → Flight Recorder** to disable or uninstall it.
-- **Optional — remove the local index & hook log:** delete `~/.gemini/flight-recorder-data` (`%USERPROFILE%\.gemini\flight-recorder-data` on Windows) or your plugin's `${PLUGIN_DATA}` directory.
+- **Optional — remove the local index & hook log:** delete your per-user Flight Recorder data directory (`~/Library/Application Support/flight-recorder` on macOS, `~/.local/share/flight-recorder` or `$XDG_DATA_HOME/flight-recorder` on Linux, `%LOCALAPPDATA%\flight-recorder` on Windows), or your `FLIGHT_RECORDER_DATA_DIR` path if customized.
 
 ---
 

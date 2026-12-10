@@ -18,9 +18,9 @@ This document describes exactly what **Flight Recorder** (`flight-recorder`) rea
 
 | Process | When It Runs | Purpose & Safety Guarantees |
 | :--- | :--- | :--- |
-| `node ${PLUGIN_ROOT}/dist/server/index.js --data-dir=${PLUGIN_DATA}` | Started by Antigravity over `stdio` while the `flight-recorder` plugin is enabled | Serves the 6 read-only analytics MCP tools for chat and CLI, indexing local transcripts incrementally into `${PLUGIN_DATA}/tracker.sqlite`. |
-| `node sidecars/dashboard/run.mjs` (`dist/server/sidecar.js`) | Started by Antigravity on localhost (`127.0.0.1`) while the `flight-recorder` plugin is enabled | Serves the self-contained single-file dashboard UI (`dist/ui/index.html`) and token-authenticated local `/api/*` endpoints sharing the same WAL-mode `${PLUGIN_DATA}/tracker.sqlite` index. |
-| `node ./scripts/record-event.mjs` | Triggered passively on `SessionStart`, `PreInvocation`, `PostToolUse`, `PostInvocation`, and `Stop` (`timeout: 5s`) | Appends compact lifecycle timing/workspace metadata to `${PLUGIN_DATA}/events.jsonl` and exits `0` printing `{}`. **Never registers `PreToolUse`**, so tool permission prompts and execution policies are never intercepted or modified. |
+| `node ${PLUGIN_ROOT}/dist/server/index.js` | Started by Antigravity over `stdio` while the `flight-recorder` plugin is enabled | Serves the 6 read-only analytics MCP tools for chat and CLI, indexing local transcripts incrementally into `tracker.sqlite` inside the per-user `flight-recorder` OS data directory. |
+| `node sidecars/dashboard/run.mjs` (`dist/server/sidecar.js`) | Started by Antigravity on localhost (`127.0.0.1`) while the `flight-recorder` plugin is enabled | Serves the self-contained single-file dashboard UI (`dist/ui/index.html`) and token-authenticated local `/api/*` endpoints sharing the same WAL-mode `tracker.sqlite` index, scoped to external `sandbox.read_write_paths` declared in `sidecars/dashboard/sidecar.json`. |
+| `node ./scripts/record-event.mjs` | Triggered passively on `SessionStart`, `PreInvocation`, `PostToolUse`, `PostInvocation`, and `Stop` (`timeout: 5s`) | Appends compact lifecycle timing/workspace metadata to `events.jsonl` in the same per-user `flight-recorder` OS data directory and exits `0` printing `{}`. **Never registers `PreToolUse`**, so tool permission prompts and execution policies are never intercepted or modified. |
 
 ---
 
@@ -45,12 +45,12 @@ Flight Recorder reads only local Antigravity metadata on your machine:
 
 ## 4. Files Written & File Permissions
 
-Flight Recorder writes **only** inside its dedicated plugin data directory (`${PLUGIN_DATA}`, or `~/.gemini/flight-recorder-data` when run standalone):
+Flight Recorder writes **only** inside its OS-standard per-user data directory (`~/Library/Application Support/flight-recorder` on macOS, `~/.local/share/flight-recorder` or `$XDG_DATA_HOME/flight-recorder` on Linux, `%LOCALAPPDATA%\flight-recorder` on Windows), overridable via `FLIGHT_RECORDER_DATA_DIR` or `--data-dir` (and declared in `sidecars/dashboard/sidecar.json` `sandbox.read_write_paths`). Legacy `${PLUGIN_DATA}` and `~/.gemini/flight-recorder-data` directories are inspected strictly read-only for one-time migration when the OS data directory has no database yet:
 
 | File | Contents | Permissions |
 | :--- | :--- | :--- |
-| `tracker.sqlite` (`-wal`, `-shm`) | Indexed conversation summaries, step token/timing metrics, redacted previews, and custom model pricing rules | `0700` directory / `0600` files on macOS & Linux; private `%USERPROFILE%` ACLs on Windows |
-| `events.jsonl` | Compact passive hook events (`tsMs`, `conversationId`, `workspacePaths`, step timing, redacted arg summaries) | `0600` on macOS & Linux; private `%USERPROFILE%` ACLs on Windows |
+| `tracker.sqlite` (`-wal`, `-shm`) | Indexed conversation summaries, step token/timing metrics, redacted previews, and custom model pricing rules | `0700` directory / `0600` files on macOS & Linux; private `%LOCALAPPDATA%` ACLs on Windows |
+| `events.jsonl` | Compact passive hook events (`tsMs`, `conversationId`, `workspacePaths`, step timing, redacted arg summaries) | `0600` on macOS & Linux; private `%LOCALAPPDATA%` ACLs on Windows |
 
 Flight Recorder never modifies your workspace source code, Antigravity `config.json`, or conversation transcripts.
 

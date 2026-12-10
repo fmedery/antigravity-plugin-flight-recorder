@@ -9,6 +9,7 @@ import {
   discoverLegacyDataDirs,
   getOsUserDataDir,
   migrateLegacyDataDirIfNeeded,
+  resolveAndPrepareDataDir,
   resolveDataDir,
   resolveDataDirWithMeta
 } from "../src/server/dataDir.js";
@@ -573,5 +574,87 @@ test("mcp_config.json and sidecars/dashboard/sidecar.json decouple storage from 
   ]);
   for (const p of rwPaths) {
     assert.equal(p.includes(".gemini"), false);
+  }
+});
+
+test("user data, pricing overrides, and project reassignments survive deleting and re-cloning under a different folder name", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-reclone-resilience-"));
+  try {
+    const homeDir = path.join(tmp, "home");
+    const cloneA = path.join(tmp, "plugins", "flight-recorder");
+    const cloneB = path.join(tmp, "recloned", "renamed-plugin-clone-b");
+    fs.mkdirSync(cloneA, { recursive: true });
+    fs.writeFileSync(
+      path.join(cloneA, "plugin.json"),
+      JSON.stringify({ name: "flight-recorder", version: "0.9.3" }),
+      "utf8"
+    );
+
+    const env: NodeJS.ProcessEnv = {
+      HOME: homeDir,
+      USERPROFILE: homeDir,
+      XDG_DATA_HOME: path.join(tmp, "xdg-data"),
+      LOCALAPPDATA: path.join(tmp, "local-app-data")
+    };
+
+    const dataDirA = resolveAndPrepareDataDir({
+      pluginRoot: cloneA,
+      env,
+      homeDir
+    });
+    const dbA = new TrackerDatabase(dataDirA);
+    try {
+      dbA.savePricingRules([
+        ...dbA.getPricingRules(),
+        {
+          id: "resilience-custom-model",
+          pattern: "resilience-*",
+          label: "Resilience Model",
+          inputPer1M: 2.5,
+          cacheReadPer1M: 0.25,
+          outputPer1M: 10.0,
+          enabled: true
+        }
+      ]);
+      dbA.setProjectOverride("conv-resilience", "/work/preserved-project");
+    } finally {
+      dbA.close();
+    }
+
+    // Delete the original cloned plugin directory completely
+    fs.rmSync(cloneA, { recursive: true, force: true });
+    assert.equal(fs.existsSync(cloneA), false);
+
+    // Re-clone into a differently named folder
+    fs.mkdirSync(cloneB, { recursive: true });
+    fs.writeFileSync(
+      path.join(cloneB, "plugin.json"),
+      JSON.stringify({ name: "flight-recorder", version: "0.9.3" }),
+      "utf8"
+    );
+
+    const dataDirB = resolveAndPrepareDataDir({
+      pluginRoot: cloneB,
+      env,
+      homeDir
+    });
+    assert.equal(dataDirB, dataDirA);
+    assert.equal(dataDirB.includes("renamed-plugin-clone-b"), false);
+
+    const dbB = new TrackerDatabase(dataDirB);
+    try {
+      assert.equal(
+        dbB.getProjectOverride("conv-resilience")?.projectPath,
+        "/work/preserved-project"
+      );
+      assert.ok(
+        dbB.getPricingRules().some((r) => r.id === "resilience-custom-model"),
+        "Expected custom pricing rule to survive plugin folder deletion and re-clone"
+      );
+    } finally {
+      dbB.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

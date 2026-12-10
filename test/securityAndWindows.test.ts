@@ -350,7 +350,7 @@ test("sanitizePreviewText, scripts/record-event.mjs, POSIX 0600 permissions, ReD
     // 1. Malformed JSON stdin fails open with {} and exit 0
     const badRes = spawnSync(process.execPath, [hookScript], {
       input: "{not valid json",
-      env: { ...process.env, PLUGIN_DATA: tmpDir },
+      env: { ...process.env, FLIGHT_RECORDER_DATA_DIR: tmpDir },
       encoding: "utf8"
     });
     assert.equal(badRes.status, 0);
@@ -371,7 +371,7 @@ test("sanitizePreviewText, scripts/record-event.mjs, POSIX 0600 permissions, ReD
             }
           }
         }),
-        env: { ...process.env, PLUGIN_DATA: tmpDir },
+        env: { ...process.env, FLIGHT_RECORDER_DATA_DIR: tmpDir },
         encoding: "utf8"
       });
       assert.equal(okRes.status, 0);

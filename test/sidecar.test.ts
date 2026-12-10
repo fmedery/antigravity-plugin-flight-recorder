@@ -46,10 +46,11 @@ async function waitForHealth(baseUrl: string, timeoutMs = 8_000): Promise<void> 
   throw new Error(`Sidecar failed to become healthy at ${baseUrl} within ${timeoutMs}ms`);
 }
 
-test("resolveDataDir guards unexpanded templates and discovers shared plugin_data across MCP and sidecar", () => {
+test("resolveDataDir guards unexpanded templates and resolves OS-standard per-user dir across MCP and sidecar", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-datadir-test-"));
   try {
     assert.equal(isValidExpandedPath("${PLUGIN_DATA}"), false);
+    assert.equal(isValidExpandedPath("${FLIGHT_RECORDER_DATA_DIR}"), false);
     assert.equal(isValidExpandedPath("/tmp/${PLUGIN_DATA}/db"), false);
     assert.equal(isValidExpandedPath("/tmp/valid-dir"), true);
 
@@ -66,48 +67,59 @@ test("resolveDataDir guards unexpanded templates and discovers shared plugin_dat
     fs.mkdirSync(pluginDataDir, { recursive: true });
     fs.mkdirSync(sidecarExecDir, { recursive: true });
 
-    // 1. Unexpanded --data-dir=${PLUGIN_DATA} is skipped, discovering existing plugin_data dir
-    const resolvedShared = resolveDataDir({
+    // 1. Unexpanded --data-dir=${PLUGIN_DATA} is skipped, ignoring PLUGIN_DATA and ANTIGRAVITY_EXECUTABLE_DATA_DIR
+    const osEnv: NodeJS.ProcessEnv = {
+      ANTIGRAVITY_EXECUTABLE_DATA_DIR: sidecarExecDir,
+      PLUGIN_DATA: pluginDataDir,
+      XDG_DATA_HOME: path.join(tmp, "xdg-data"),
+      LOCALAPPDATA: path.join(tmp, "local-app-data")
+    };
+    const resolvedSidecar = resolveDataDir({
       argv: ["--data-dir=${PLUGIN_DATA}"],
-      env: { ANTIGRAVITY_EXECUTABLE_DATA_DIR: sidecarExecDir },
+      env: osEnv,
       pluginRoot: path.join(homeDir, ".gemini", "config", "plugins", "flight-recorder"),
       homeDir,
       preferSharedPluginData: true
     });
-    assert.equal(resolvedShared, pluginDataDir);
+    const resolvedMcp = resolveDataDir({
+      argv: ["--data-dir=${PLUGIN_DATA}"],
+      env: osEnv,
+      pluginRoot: path.join(homeDir, ".gemini", "config", "plugins", "renamed-clone"),
+      homeDir,
+      preferSharedPluginData: false
+    });
+    assert.equal(resolvedSidecar, resolvedMcp);
+    assert.equal(path.basename(resolvedSidecar), "flight-recorder");
+    assert.equal(resolvedSidecar.includes(".gemini"), false);
 
-    // 2. Explicit expanded --data-dir always wins
+    // 2. Explicit expanded --data-dir always wins over FLIGHT_RECORDER_DATA_DIR and PLUGIN_DATA
     const explicitDir = path.join(tmp, "explicit");
     assert.equal(
       resolveDataDir({
         argv: [`--data-dir=${explicitDir}`],
-        env: { PLUGIN_DATA: pluginDataDir },
+        env: {
+          FLIGHT_RECORDER_DATA_DIR: path.join(tmp, "env-dir"),
+          PLUGIN_DATA: pluginDataDir
+        },
         homeDir,
         preferSharedPluginData: true
       }),
       explicitDir
     );
 
-    // 3. When no plugin_data dir exists, preferSharedPluginData falls back to ANTIGRAVITY_EXECUTABLE_DATA_DIR
-    const cleanHome = path.join(tmp, "clean-home");
-    const onlySidecarDir = path.join(
-      cleanHome,
-      ".gemini",
-      "antigravity",
-      "sidecar_data",
-      "flight-recorder",
-      "dashboard",
-      "data"
-    );
-    fs.mkdirSync(onlySidecarDir, { recursive: true });
+    // 3. Explicit FLIGHT_RECORDER_DATA_DIR wins over OS default
+    const envDir = path.join(tmp, "env-dir");
     assert.equal(
       resolveDataDir({
         argv: ["--data-dir=${PLUGIN_DATA}"],
-        env: { ANTIGRAVITY_EXECUTABLE_DATA_DIR: onlySidecarDir },
-        homeDir: cleanHome,
+        env: {
+          FLIGHT_RECORDER_DATA_DIR: envDir,
+          ANTIGRAVITY_EXECUTABLE_DATA_DIR: sidecarExecDir
+        },
+        homeDir,
         preferSharedPluginData: true
       }),
-      onlySidecarDir
+      envDir
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -347,9 +359,14 @@ test("UI sidecar HTTP API enforces token/origin security and shares SQLite WAL s
       headers: { "X-Sidecar-Token": token }
     });
     assert.equal(apiHealth.status, 200);
-    const healthJson = (await apiHealth.json()) as { ok: boolean; version: string };
+    const healthJson = (await apiHealth.json()) as {
+      ok: boolean;
+      version: string;
+      dataDir: string;
+    };
     assert.equal(healthJson.ok, true);
     assert.ok(healthJson.version.length > 0);
+    assert.equal(healthJson.dataDir, dataDir);
 
     const dashRes = await fetch(`${handle.url}/api/dashboard`, {
       method: "POST",

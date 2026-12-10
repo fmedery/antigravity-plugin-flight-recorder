@@ -53,7 +53,7 @@ test("scripts/record-event.mjs writes compact JSONL fast and ingestHookEvents tr
     for (const p of payloads) {
       const res = spawnSync(process.execPath, [hookScript], {
         input: JSON.stringify(p),
-        env: { ...process.env, PLUGIN_DATA: tmpDir },
+        env: { ...process.env, FLIGHT_RECORDER_DATA_DIR: tmpDir },
         encoding: "utf8"
       });
       assert.equal(res.status, 0);
