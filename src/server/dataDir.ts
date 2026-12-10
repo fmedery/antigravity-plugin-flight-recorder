@@ -1,6 +1,7 @@
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+export const CANONICAL_DATA_DIR_NAME = "flight-recorder";
 
 const UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/;
 
@@ -12,15 +13,26 @@ export function isValidExpandedPath(raw?: string | null): raw is string {
   return true;
 }
 
+export interface OsUserDataDirOptions {
+  platform?: NodeJS.Platform;
+  homeDir?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface ResolvedDataDir {
+  dataDir: string;
+  source: "cli" | "env" | "os_default";
+}
+
 export interface ResolveDataDirOptions {
   argv?: string[];
   env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
   pluginRoot?: string | null;
   homeDir?: string;
   /**
-   * When true (used by the bundled UI sidecar), checks whether an existing plugin data
-   * directory (from MCP server / hooks) already holds tracker.sqlite or events.jsonl
-   * before falling back to ANTIGRAVITY_EXECUTABLE_DATA_DIR so all components share one DB.
+   * Retained for API compatibility; MCP server, sidecar, and hook spooler all
+   * resolve to the same per-user OS data directory by default.
    */
   preferSharedPluginData?: boolean;
 }
@@ -39,121 +51,63 @@ function parseCliDataDir(argv: string[]): string | null {
   return null;
 }
 
-function deriveAppDataRootFromSidecarDir(sidecarDataDir: string): string | null {
-  const norm = sidecarDataDir.replace(/\\/g, "/");
-  const idx = norm.lastIndexOf("/sidecar_data/");
-  if (idx <= 0) return null;
-  return sidecarDataDir.slice(0, idx);
-}
-
-function newestTelemetryMtimeMs(dirPath: string): number {
-  let newest = 0;
-  for (const filename of ["tracker.sqlite", "events.jsonl"]) {
-    const filePath = path.join(dirPath, filename);
-    try {
-      if (!fs.existsSync(filePath)) continue;
-      const st = fs.statSync(filePath);
-      if (st.isFile() && st.mtimeMs > newest) {
-        newest = st.mtimeMs;
-      }
-    } catch {
-      // Ignore unreadable candidate paths
-    }
-  }
-  return newest;
-}
-
-function directoryExists(dirPath: string): boolean {
-  try {
-    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function discoverSharedPluginDataDir(opts: {
-  env: NodeJS.ProcessEnv;
-  pluginRoot?: string | null;
-  homeDir: string;
-}): string | null {
-  const pluginDirNames = new Set<string>(["flight-recorder"]);
-  if (opts.pluginRoot) {
-    const base = path.basename(opts.pluginRoot).trim();
-    if (base) pluginDirNames.add(base);
-  }
-
-  const pluginDataCandidates: string[] = [];
-  const sidecarExecDir = opts.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
-  if (isValidExpandedPath(sidecarExecDir)) {
-    const appDataRoot = deriveAppDataRootFromSidecarDir(sidecarExecDir);
-    if (appDataRoot) {
-      for (const name of pluginDirNames) {
-        pluginDataCandidates.push(path.join(appDataRoot, "plugin_data", name));
-      }
-    }
-  }
-
-  for (const name of pluginDirNames) {
-    pluginDataCandidates.push(
-      path.join(opts.homeDir, ".gemini", "antigravity", "plugin_data", name)
-    );
-  }
-
-  const fallbackSharedDir = path.join(opts.homeDir, ".gemini", "flight-recorder-data");
-  const allCandidates = Array.from(
-    new Set([...pluginDataCandidates, fallbackSharedDir])
-  );
-
-  let bestDir: string | null = null;
-  let bestMtime = 0;
-  for (const candidate of allCandidates) {
-    const mtime = newestTelemetryMtimeMs(candidate);
-    if (mtime > bestMtime) {
-      bestMtime = mtime;
-      bestDir = candidate;
-    }
-  }
-  if (bestDir) return bestDir;
-
-  // If no SQLite/JSONL file exists yet, prefer an existing Antigravity plugin_data dir
-  // so subsequent MCP server & hook writes automatically land in the same store.
-  for (const candidate of Array.from(new Set(pluginDataCandidates))) {
-    if (directoryExists(candidate)) {
-      return candidate;
-    }
-  }
-
-  return null;
-}
-
-export function resolveDataDir(options: ResolveDataDirOptions = {}): string {
-  const argv = options.argv ?? [];
+export function getOsUserDataDir(options: OsUserDataDirOptions = {}): string {
+  const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? os.homedir();
 
+  if (platform === "darwin") {
+    return path.posix.join(
+      homeDir,
+      "Library",
+      "Application Support",
+      CANONICAL_DATA_DIR_NAME
+    );
+  }
+
+  if (platform === "win32") {
+    const baseDir = isValidExpandedPath(env.LOCALAPPDATA)
+      ? env.LOCALAPPDATA.trim()
+      : path.win32.join(homeDir, "AppData", "Local");
+    return path.win32.join(baseDir, CANONICAL_DATA_DIR_NAME);
+  }
+
+  const rawXdg = env.XDG_DATA_HOME;
+  const baseDir =
+    isValidExpandedPath(rawXdg) && path.posix.isAbsolute(rawXdg.trim())
+      ? rawXdg.trim()
+      : path.posix.join(homeDir, ".local", "share");
+  return path.posix.join(baseDir, CANONICAL_DATA_DIR_NAME);
+}
+
+export function resolveDataDirWithMeta(
+  options: ResolveDataDirOptions = {}
+): ResolvedDataDir {
+  const argv = options.argv ?? [];
+  const env = options.env ?? process.env;
+
   const cliDir = parseCliDataDir(argv);
-  if (cliDir) return cliDir;
+  if (cliDir) {
+    return { dataDir: cliDir, source: "cli" };
+  }
 
   if (isValidExpandedPath(env.FLIGHT_RECORDER_DATA_DIR)) {
-    return env.FLIGHT_RECORDER_DATA_DIR.trim();
+    return {
+      dataDir: env.FLIGHT_RECORDER_DATA_DIR.trim(),
+      source: "env"
+    };
   }
 
-  if (isValidExpandedPath(env.PLUGIN_DATA)) {
-    return env.PLUGIN_DATA.trim();
-  }
+  return {
+    dataDir: getOsUserDataDir({
+      platform: options.platform,
+      homeDir: options.homeDir,
+      env
+    }),
+    source: "os_default"
+  };
+}
 
-  if (options.preferSharedPluginData) {
-    const shared = discoverSharedPluginDataDir({
-      env,
-      pluginRoot: options.pluginRoot,
-      homeDir
-    });
-    if (shared) return shared;
-
-    if (isValidExpandedPath(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR)) {
-      return env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
-    }
-  }
-
-  return path.join(homeDir, ".gemini", "flight-recorder-data");
+export function resolveDataDir(options: ResolveDataDirOptions = {}): string {
+  return resolveDataDirWithMeta(options).dataDir;
 }
