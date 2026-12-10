@@ -10070,9 +10070,23 @@ import path8 from "node:path";
 
 // src/server/dataDir.ts
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-var UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/;
+var CANONICAL_DATA_DIR_NAME = "flight-recorder", UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/, DEFAULT_LOCK_STALE_MS = 3e4, DEFAULT_LOCK_WAIT_TIMEOUT_MS = 3e3, LOCK_POLL_INTERVAL_MS = 50;
+function loadDatabaseSync() {
+  let req = createRequire(import.meta.url), origEmit = process.emitWarning;
+  process.emitWarning = ((warning, ...args) => {
+    let msg = typeof warning == "string" ? warning : warning?.message ?? "";
+    if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
+      return origEmit.call(process, warning, ...args);
+  });
+  try {
+    return req("node:sqlite").DatabaseSync;
+  } finally {
+    process.emitWarning = origEmit;
+  }
+}
 function isValidExpandedPath(raw) {
   if (typeof raw != "string") return !1;
   let trimmed = raw.trim();
@@ -10091,83 +10105,327 @@ function parseCliDataDir(argv) {
   }
   return null;
 }
+function getOsUserDataDir(options = {}) {
+  let platform = options.platform ?? process.platform, env = options.env ?? process.env, homeDir = options.homeDir ?? os.homedir();
+  if (platform === "darwin")
+    return path.posix.join(
+      homeDir,
+      "Library",
+      "Application Support",
+      CANONICAL_DATA_DIR_NAME
+    );
+  if (platform === "win32") {
+    let baseDir2 = isValidExpandedPath(env.LOCALAPPDATA) ? env.LOCALAPPDATA.trim() : path.win32.join(homeDir, "AppData", "Local");
+    return path.win32.join(baseDir2, CANONICAL_DATA_DIR_NAME);
+  }
+  let rawXdg = env.XDG_DATA_HOME, baseDir = isValidExpandedPath(rawXdg) && path.posix.isAbsolute(rawXdg.trim()) ? rawXdg.trim() : path.posix.join(homeDir, ".local", "share");
+  return path.posix.join(baseDir, CANONICAL_DATA_DIR_NAME);
+}
+function resolveDataDirWithMeta(options = {}) {
+  let argv = options.argv ?? [], env = options.env ?? process.env, cliDir = parseCliDataDir(argv);
+  return cliDir ? { dataDir: cliDir, source: "cli" } : isValidExpandedPath(env.FLIGHT_RECORDER_DATA_DIR) ? {
+    dataDir: env.FLIGHT_RECORDER_DATA_DIR.trim(),
+    source: "env"
+  } : {
+    dataDir: getOsUserDataDir({
+      platform: options.platform,
+      homeDir: options.homeDir,
+      env
+    }),
+    source: "os_default"
+  };
+}
+function normalizeComparisonPath(p) {
+  let resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
 function deriveAppDataRootFromSidecarDir(sidecarDataDir) {
   let idx = sidecarDataDir.replace(/\\/g, "/").lastIndexOf("/sidecar_data/");
   return idx <= 0 ? null : sidecarDataDir.slice(0, idx);
 }
-function newestTelemetryMtimeMs(dirPath) {
-  let newest = 0;
-  for (let filename of ["tracker.sqlite", "events.jsonl"]) {
-    let filePath = path.join(dirPath, filename);
-    try {
-      if (!fs.existsSync(filePath)) continue;
-      let st = fs.statSync(filePath);
-      st.isFile() && st.mtimeMs > newest && (newest = st.mtimeMs);
-    } catch {
-    }
+function discoverLegacyDataDirs(options = {}) {
+  let env = options.env ?? process.env, homeDir = options.homeDir ?? os.homedir(), pluginNames = [
+    CANONICAL_DATA_DIR_NAME,
+    "antigravity-plugin-flight-recorder",
+    "antigravity-plugin-tracker"
+  ];
+  if (options.pluginRoot) {
+    let base = path.basename(options.pluginRoot).trim();
+    base && !pluginNames.includes(base) && pluginNames.push(base);
   }
-  return newest;
-}
-function directoryExists(dirPath) {
-  try {
-    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();
-  } catch {
-    return !1;
-  }
-}
-function discoverSharedPluginDataDir(opts) {
-  let pluginDirNames = /* @__PURE__ */ new Set(["flight-recorder"]);
-  if (opts.pluginRoot) {
-    let base = path.basename(opts.pluginRoot).trim();
-    base && pluginDirNames.add(base);
-  }
-  let pluginDataCandidates = [], sidecarExecDir = opts.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
-  if (isValidExpandedPath(sidecarExecDir)) {
+  let rawCandidates = [];
+  if (isValidExpandedPath(env.PLUGIN_DATA) && rawCandidates.push(env.PLUGIN_DATA.trim()), isValidExpandedPath(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR)) {
+    let sidecarExecDir = env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
+    rawCandidates.push(sidecarExecDir);
     let appDataRoot = deriveAppDataRootFromSidecarDir(sidecarExecDir);
     if (appDataRoot)
-      for (let name of pluginDirNames)
-        pluginDataCandidates.push(path.join(appDataRoot, "plugin_data", name));
+      for (let name of pluginNames)
+        rawCandidates.push(path.join(appDataRoot, "plugin_data", name));
   }
-  for (let name of pluginDirNames)
-    pluginDataCandidates.push(
-      path.join(opts.homeDir, ".gemini", "antigravity", "plugin_data", name)
+  for (let name of pluginNames)
+    rawCandidates.push(
+      path.join(homeDir, ".gemini", "antigravity", "plugin_data", name)
     );
-  let fallbackSharedDir = path.join(opts.homeDir, ".gemini", "flight-recorder-data"), allCandidates = Array.from(
-    /* @__PURE__ */ new Set([...pluginDataCandidates, fallbackSharedDir])
-  ), bestDir = null, bestMtime = 0;
-  for (let candidate of allCandidates) {
-    let mtime = newestTelemetryMtimeMs(candidate);
-    mtime > bestMtime && (bestMtime = mtime, bestDir = candidate);
+  for (let name of pluginNames)
+    rawCandidates.push(
+      path.join(
+        homeDir,
+        ".gemini",
+        "antigravity",
+        "sidecar_data",
+        name,
+        "dashboard",
+        "data"
+      )
+    );
+  if (rawCandidates.push(path.join(homeDir, ".gemini", "flight-recorder-data")), options.extraDirs)
+    for (let extra of options.extraDirs)
+      isValidExpandedPath(extra) && rawCandidates.push(extra.trim());
+  let excludedNorm = options.excludeDir ? normalizeComparisonPath(options.excludeDir) : null, seen = /* @__PURE__ */ new Set(), result = [];
+  for (let candidate of rawCandidates) {
+    let resolved = path.resolve(candidate), key = normalizeComparisonPath(resolved);
+    excludedNorm && key === excludedNorm || seen.has(key) || (seen.add(key), result.push(resolved));
   }
-  if (bestDir) return bestDir;
-  for (let candidate of Array.from(new Set(pluginDataCandidates)))
-    if (directoryExists(candidate))
-      return candidate;
-  return null;
+  return result;
 }
-function resolveDataDir(options = {}) {
-  let argv = options.argv ?? [], env = options.env ?? process.env, homeDir = options.homeDir ?? os.homedir(), cliDir = parseCliDataDir(argv);
-  if (cliDir) return cliDir;
-  if (isValidExpandedPath(env.FLIGHT_RECORDER_DATA_DIR))
-    return env.FLIGHT_RECORDER_DATA_DIR.trim();
-  if (isValidExpandedPath(env.PLUGIN_DATA))
-    return env.PLUGIN_DATA.trim();
-  if (options.preferSharedPluginData) {
-    let shared = discoverSharedPluginDataDir({
-      env,
-      pluginRoot: options.pluginRoot,
-      homeDir
-    });
-    if (shared) return shared;
-    if (isValidExpandedPath(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR))
-      return env.ANTIGRAVITY_EXECUTABLE_DATA_DIR.trim();
+function getFileMtimeMs(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return 0;
+    let st = fs.statSync(filePath);
+    return st.isFile() ? st.mtimeMs : 0;
+  } catch {
+    return 0;
   }
-  return path.join(homeDir, ".gemini", "flight-recorder-data");
+}
+function selectBestLegacySource(candidates) {
+  let bestDbDir = null, bestDbMtime = 0, bestEventsDir = null, bestEventsMtime = 0;
+  for (let dir of candidates) {
+    let dbPath = path.join(dir, "tracker.sqlite"), walPath = `${dbPath}-wal`, dbMtime = getFileMtimeMs(dbPath);
+    if (dbMtime > 0) {
+      let effectiveDbMtime = Math.max(dbMtime, getFileMtimeMs(walPath));
+      effectiveDbMtime > bestDbMtime && (bestDbMtime = effectiveDbMtime, bestDbDir = dir);
+    }
+    let eventsMtime = getFileMtimeMs(path.join(dir, "events.jsonl"));
+    eventsMtime > 0 && eventsMtime > bestEventsMtime && (bestEventsMtime = eventsMtime, bestEventsDir = dir);
+  }
+  return bestDbDir ? {
+    dir: bestDbDir,
+    hasDb: !0,
+    hasEvents: getFileMtimeMs(path.join(bestDbDir, "events.jsonl")) > 0
+  } : bestEventsDir ? {
+    dir: bestEventsDir,
+    hasDb: !1,
+    hasEvents: !0
+  } : null;
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function tryAcquireMigrationLock(lockPath, lockStaleMs, lockWaitTimeoutMs) {
+  let deadline = Date.now() + lockWaitTimeoutMs;
+  for (; ; )
+    try {
+      let fd = fs.openSync(lockPath, "wx", 384);
+      try {
+        fs.writeFileSync(fd, `${process.pid}
+`, "utf8");
+      } finally {
+        fs.closeSync(fd);
+      }
+      return !0;
+    } catch (err) {
+      if ((err && typeof err == "object" ? err.code : void 0) !== "EEXIST")
+        throw err;
+      try {
+        let st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > lockStaleMs) {
+          fs.rmSync(lockPath, { force: !0 });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() >= deadline)
+        return !1;
+      sleepSync(LOCK_POLL_INTERVAL_MS);
+    }
+}
+function tightenPosixMode(targetPath, mode) {
+  if (process.platform !== "win32")
+    try {
+      fs.existsSync(targetPath) && fs.chmodSync(targetPath, mode);
+    } catch {
+    }
+}
+function atomicReplaceFile(srcPath, destPath) {
+  try {
+    fs.renameSync(srcPath, destPath);
+  } catch (err) {
+    if ((err && typeof err == "object" ? err.code : void 0) === "EXDEV") {
+      fs.copyFileSync(srcPath, destPath), fs.rmSync(srcPath, { force: !0 });
+      return;
+    }
+    throw err;
+  }
+}
+function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
+  let resolvedTarget = path.resolve(targetDataDir), targetDbPath = path.join(resolvedTarget, "tracker.sqlite"), targetEventsPath = path.join(resolvedTarget, "events.jsonl");
+  try {
+    if (fs.mkdirSync(resolvedTarget, { recursive: !0, mode: 448 }), tightenPosixMode(resolvedTarget, 448), fs.existsSync(targetDbPath))
+      return {
+        migrated: !1,
+        sourceDir: null,
+        copiedDb: !1,
+        copiedEvents: !1,
+        reason: "already_exists"
+      };
+    let lockPath = path.join(resolvedTarget, ".migration.lock"), lockStaleMs = options.lockStaleMs ?? DEFAULT_LOCK_STALE_MS, lockWaitTimeoutMs = options.lockWaitTimeoutMs ?? DEFAULT_LOCK_WAIT_TIMEOUT_MS;
+    if (!tryAcquireMigrationLock(lockPath, lockStaleMs, lockWaitTimeoutMs))
+      return {
+        migrated: !1,
+        sourceDir: null,
+        copiedDb: !1,
+        copiedEvents: !1,
+        reason: "lock_timeout"
+      };
+    let stageDir = path.join(
+      resolvedTarget,
+      `.migration-stage-${process.pid}-${Date.now()}`
+    ), sourceDir = null;
+    try {
+      if (fs.existsSync(targetDbPath))
+        return {
+          migrated: !1,
+          sourceDir: null,
+          copiedDb: !1,
+          copiedEvents: !1,
+          reason: "already_exists"
+        };
+      let excludedNorm = normalizeComparisonPath(resolvedTarget), candidates = options.legacyCandidateDirs ? Array.from(
+        new Set(
+          options.legacyCandidateDirs.filter((d) => isValidExpandedPath(d)).map((d) => path.resolve(d.trim())).filter((d) => normalizeComparisonPath(d) !== excludedNorm)
+        )
+      ) : discoverLegacyDataDirs({
+        env: options.env,
+        pluginRoot: options.pluginRoot,
+        homeDir: options.homeDir,
+        excludeDir: resolvedTarget
+      }), best = selectBestLegacySource(candidates);
+      if (!best)
+        return {
+          migrated: !1,
+          sourceDir: null,
+          copiedDb: !1,
+          copiedEvents: !1,
+          reason: "no_legacy_data"
+        };
+      sourceDir = best.dir;
+      let legacyDbPath = path.join(sourceDir, "tracker.sqlite"), legacyEventsPath = path.join(sourceDir, "events.jsonl");
+      fs.mkdirSync(stageDir, { recursive: !0, mode: 448 });
+      let stagedDbPath = path.join(stageDir, "tracker.sqlite"), copiedDb = !1;
+      if (best.hasDb) {
+        fs.copyFileSync(legacyDbPath, stagedDbPath);
+        for (let suffix of ["-wal", "-shm"]) {
+          let sidecarSrc = `${legacyDbPath}${suffix}`;
+          fs.existsSync(sidecarSrc) && fs.copyFileSync(sidecarSrc, `${stagedDbPath}${suffix}`);
+        }
+        let DatabaseSync3 = loadDatabaseSync(), stagedDb = new DatabaseSync3(stagedDbPath);
+        try {
+          stagedDb.exec("PRAGMA busy_timeout = 5000;");
+          let qcRow = stagedDb.prepare("PRAGMA quick_check;").get(), qcVal = qcRow ? Object.values(qcRow)[0] : null;
+          if (qcVal !== "ok")
+            throw new Error(
+              `Legacy SQLite integrity check returned ${String(qcVal ?? "unknown")}`
+            );
+          if (best.hasEvents && !!stagedDb.prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'indexed_files'"
+          ).get() && stagedDb.prepare("SELECT path FROM indexed_files WHERE path = ?").get(legacyEventsPath)) {
+            stagedDb.exec("BEGIN");
+            try {
+              stagedDb.prepare("DELETE FROM indexed_files WHERE path = ?").run(targetEventsPath), stagedDb.prepare("UPDATE indexed_files SET path = ? WHERE path = ?").run(targetEventsPath, legacyEventsPath), stagedDb.exec("COMMIT");
+            } catch (err) {
+              throw stagedDb.exec("ROLLBACK"), err;
+            }
+          }
+          stagedDb.exec("PRAGMA wal_checkpoint(TRUNCATE);"), stagedDb.exec("PRAGMA journal_mode = DELETE;");
+        } finally {
+          try {
+            stagedDb.close();
+          } catch {
+          }
+        }
+        tightenPosixMode(stagedDbPath, 384), copiedDb = !0;
+      }
+      let copiedEvents = !1, stagedEventsPath = path.join(stageDir, "events.jsonl");
+      if (best.hasEvents) {
+        let legacyBuf = fs.readFileSync(legacyEventsPath);
+        if (fs.existsSync(targetEventsPath)) {
+          let existingTargetBuf = fs.readFileSync(targetEventsPath), mergedBuf = legacyBuf.length > 0 && existingTargetBuf.length > 0 && legacyBuf[legacyBuf.length - 1] !== 10 ? Buffer.concat([legacyBuf, Buffer.from(`
+`, "utf8"), existingTargetBuf]) : Buffer.concat([legacyBuf, existingTargetBuf]);
+          fs.writeFileSync(stagedEventsPath, mergedBuf, { mode: 384 });
+        } else
+          fs.writeFileSync(stagedEventsPath, legacyBuf, { mode: 384 });
+        tightenPosixMode(stagedEventsPath, 384), copiedEvents = !0;
+      }
+      return copiedDb && (atomicReplaceFile(stagedDbPath, targetDbPath), tightenPosixMode(targetDbPath, 384)), copiedEvents && (atomicReplaceFile(stagedEventsPath, targetEventsPath), tightenPosixMode(targetEventsPath, 384)), {
+        migrated: copiedDb || copiedEvents,
+        sourceDir,
+        copiedDb,
+        copiedEvents,
+        reason: copiedDb || copiedEvents ? "migrated" : "no_legacy_data"
+      };
+    } catch (err) {
+      return {
+        migrated: !1,
+        sourceDir,
+        copiedDb: !1,
+        copiedEvents: !1,
+        reason: "error",
+        errorMessage: err instanceof Error ? err.message : String(err)
+      };
+    } finally {
+      try {
+        fs.rmSync(stageDir, { recursive: !0, force: !0 });
+      } catch {
+      }
+      try {
+        fs.rmSync(lockPath, { force: !0 });
+      } catch {
+      }
+    }
+  } catch (err) {
+    return {
+      migrated: !1,
+      sourceDir: null,
+      copiedDb: !1,
+      copiedEvents: !1,
+      reason: "error",
+      errorMessage: err instanceof Error ? err.message : String(err)
+    };
+  }
+}
+function resolveAndPrepareDataDir(options = {}) {
+  let { dataDir, source } = resolveDataDirWithMeta(options);
+  if (source === "os_default") {
+    let prefix = options.logPrefix ?? "[flight-recorder]", migration = migrateLegacyDataDirIfNeeded(dataDir, {
+      env: options.env,
+      pluginRoot: options.pluginRoot,
+      homeDir: options.homeDir
+    });
+    migration.migrated ? process.stderr.write(
+      `${prefix} migrated legacy data from ${migration.sourceDir} to ${dataDir}
+`
+    ) : migration.reason === "error" && process.stderr.write(
+      `${prefix} legacy data migration warning: ${migration.errorMessage ?? "unknown error"}
+`
+    );
+  }
+  return dataDir;
 }
 
 // src/server/db.ts
 import fs3 from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire as createRequire2 } from "node:module";
 import path2 from "node:path";
 
 // src/shared/pricing.ts
@@ -11256,8 +11514,8 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
 }
 
 // src/server/db.ts
-function loadDatabaseSync() {
-  let req = createRequire(import.meta.url), origEmit = process.emitWarning;
+function loadDatabaseSync2() {
+  let req = createRequire2(import.meta.url), origEmit = process.emitWarning;
   process.emitWarning = ((warning, ...args) => {
     let msg = typeof warning == "string" ? warning : warning?.message ?? "";
     if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
@@ -11269,7 +11527,7 @@ function loadDatabaseSync() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync = loadDatabaseSync(), ENRICHMENT_SCHEMA_VERSION = "2", TrackerDatabase = class {
+var DatabaseSync = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", TrackerDatabase = class {
   db;
   dbPath;
   constructor(dataDir) {
@@ -12711,10 +12969,10 @@ function buildActivitySeries(steps, conversations, bounds) {
 
 // src/server/antigravityDb.ts
 import fs4 from "node:fs";
-import { createRequire as createRequire2 } from "node:module";
+import { createRequire as createRequire3 } from "node:module";
 import path3 from "node:path";
-function loadDatabaseSync2() {
-  let req = createRequire2(import.meta.url), origEmit = process.emitWarning;
+function loadDatabaseSync3() {
+  let req = createRequire3(import.meta.url), origEmit = process.emitWarning;
   process.emitWarning = ((warning, ...args) => {
     let msg = typeof warning == "string" ? warning : warning?.message ?? "";
     if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
@@ -12726,7 +12984,7 @@ function loadDatabaseSync2() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync2 = loadDatabaseSync2(), READ_TIMEOUT_MS = 250, MAX_PROTO_STRING_BYTES = 300, MAX_PROTO_DEPTH = 6, DEFAULT_AUTO_COMPACT_WINDOW = 1048576, UTF8_DECODER = new TextDecoder("utf-8", { fatal: !0 }), CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
+var DatabaseSync2 = loadDatabaseSync3(), READ_TIMEOUT_MS = 250, MAX_PROTO_STRING_BYTES = 300, MAX_PROTO_DEPTH = 6, DEFAULT_AUTO_COMPACT_WINDOW = 1048576, UTF8_DECODER = new TextDecoder("utf-8", { fatal: !0 }), CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
 function readVarint(buf, offset) {
   let result = 0n, shift = 0n, pos = offset;
   for (; pos < buf.length; ) {
@@ -24082,10 +24340,10 @@ ${blocks.join(`
 
 // src/server/index.ts
 async function main() {
-  let pluginRoot = path8.resolve(import.meta.dirname, "..", ".."), dataDir = resolveDataDir({
+  let pluginRoot = path8.resolve(import.meta.dirname, "..", ".."), dataDir = resolveAndPrepareDataDir({
     argv: process.argv.slice(2),
     pluginRoot,
-    preferSharedPluginData: !1
+    logPrefix: "[flight-recorder]"
   }), db = new TrackerDatabase(dataDir), server = createTrackerMcpServer({
     db,
     dataDir,
