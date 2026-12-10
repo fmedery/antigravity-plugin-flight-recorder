@@ -10964,11 +10964,49 @@ function safeDecodePercent(raw) {
     }
   });
 }
+function isUncOrDevicePath(p) {
+  let s = (p || "").trim();
+  return /^[\\/]{2}/.test(s);
+}
+function isRemoteFileUri(raw) {
+  let trimmed = (raw || "").trim();
+  if (!/^file:\/\//i.test(trimmed)) return !1;
+  let rest = trimmed.slice(7);
+  if (/^localhost\//i.test(rest)) {
+    if (/^localhost\/\/+/i.test(rest)) return !0;
+    let decoded = safeDecodePercent(rest.slice(9));
+    return isUncOrDevicePath(decoded);
+  }
+  if (rest.startsWith("/")) {
+    if (rest.startsWith("//")) return !0;
+    let decoded = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded);
+  }
+  if (/^[a-zA-Z](?::|%3[aA])(?:[\\/]|$)/.test(rest)) {
+    let decoded = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded);
+  }
+  return !0;
+}
+function isUnsafeRemotePath(raw) {
+  return !raw || typeof raw != "string" ? !1 : isRemoteFileUri(raw) || isUncOrDevicePath(raw) ? !0 : isUncOrDevicePath(unwrapFileUri(raw));
+}
 function unwrapFileUri(raw) {
   let trimmed = (raw || "").trim();
   if (!/^file:\/\//i.test(trimmed)) return trimmed;
+  if (isRemoteFileUri(trimmed)) return "";
   let rest = trimmed.slice(7);
-  return /^localhost\//i.test(rest) && (rest = rest.slice(9)), rest = rest.replace(/^(\/?[a-zA-Z])%3[aA](?=[\\/]|$)/, "$1:"), /^\/[a-zA-Z]:[\\/]/.test(rest) || /^\/[a-zA-Z]:$/.test(rest) ? safeDecodePercent(rest.slice(1)) : /^[a-zA-Z]:[\\/]/.test(rest) || /^[a-zA-Z]:$/.test(rest) ? safeDecodePercent(rest) : !rest.startsWith("/") && rest.includes("/") ? "\\\\" + safeDecodePercent(rest).replace(/\//g, "\\") : safeDecodePercent(rest);
+  if (/^localhost\//i.test(rest) && (rest = rest.slice(9)), rest.startsWith("//")) return "";
+  if (rest = rest.replace(/^(\/?[a-zA-Z])%3[aA](?=[\\/]|$)/, "$1:"), /^\/[a-zA-Z]:[\\/]/.test(rest) || /^\/[a-zA-Z]:$/.test(rest)) {
+    let decoded2 = safeDecodePercent(rest.slice(1));
+    return isUncOrDevicePath(decoded2) ? "" : decoded2;
+  }
+  if (/^[a-zA-Z]:[\\/]/.test(rest) || /^[a-zA-Z]:$/.test(rest)) {
+    let decoded2 = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded2) ? "" : decoded2;
+  }
+  let decoded = safeDecodePercent(rest);
+  return isUncOrDevicePath(decoded) ? "" : decoded;
 }
 function isWindowsPath(p) {
   let s = (p || "").trim();
@@ -10976,7 +11014,7 @@ function isWindowsPath(p) {
 }
 function isAbsoluteLocalPath(p) {
   let s = (p || "").trim();
-  return s.startsWith("/") || isWindowsPath(s);
+  return !s || isUncOrDevicePath(s) || isRemoteFileUri(s) ? !1 : s.startsWith("/") || /^[a-zA-Z]:(?:[\\/]|$)/.test(s);
 }
 function stripTrailingSeparators(p) {
   if (!p) return "";
@@ -11215,9 +11253,11 @@ function extractPathFromArgs(args) {
     args.Cwd
   ];
   for (let c of candidates)
-    if (typeof c == "string" && c.trim()) {
-      let unwrapped = unwrapFileUri(c.trim());
-      if (isAbsoluteLocalPath(unwrapped))
+    if (typeof c == "string") {
+      let trimmed = c.trim();
+      if (!trimmed || isUnsafeRemotePath(trimmed)) continue;
+      let unwrapped = unwrapFileUri(trimmed);
+      if (unwrapped && !isUnsafeRemotePath(unwrapped) && isAbsoluteLocalPath(unwrapped))
         return unwrapped;
     }
   return null;
@@ -13112,10 +13152,11 @@ function parseTimestampMs2(raw) {
 function normalizeWorkspaceUris(candidates, normalizeWorkspacePath) {
   let out = [], seen = /* @__PURE__ */ new Set();
   for (let candidate of candidates) {
+    if (!candidate || isUnsafeRemotePath(candidate)) continue;
     let unwrapped = unwrapFileUri(candidate).trim();
-    if (!unwrapped) continue;
+    if (!unwrapped || isUnsafeRemotePath(unwrapped)) continue;
     let normalized = (normalizeWorkspacePath ? normalizeWorkspacePath(unwrapped) : unwrapped).trim();
-    !normalized || seen.has(normalized) || (seen.add(normalized), out.push(normalized));
+    !normalized || isUnsafeRemotePath(normalized) || seen.has(normalized) || (seen.add(normalized), out.push(normalized));
   }
   return out;
 }
@@ -13333,6 +13374,7 @@ var GENERIC_CLI_NAMES = /* @__PURE__ */ new Set([
   "grep"
 ]);
 function readTextSafe(filePath) {
+  if (!filePath || isUnsafeRemotePath(filePath)) return null;
   try {
     return !fs5.existsSync(filePath) || !fs5.statSync(filePath).isFile() ? null : fs5.readFileSync(filePath, "utf8");
   } catch {
@@ -13441,7 +13483,7 @@ function discoverInstalledPlugins(pluginsDirs, options) {
   else {
     dirs = [];
     let proj = options?.projectPath;
-    if (proj && !isVirtualProjectPath(proj))
+    if (proj && !isVirtualProjectPath(proj) && !isUnsafeRemotePath(proj))
       for (let rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
         let candidate = path4.join(proj, rootName, "plugins");
         try {
@@ -13472,103 +13514,104 @@ function discoverInstalledPlugins(pluginsDirs, options) {
       collectStandaloneSkillNames(globalDir, globalSkillNames);
   }
   for (let pluginsDir of dirs)
-    try {
-      if (fs5.existsSync(pluginsDir)) {
-        let entries = fs5.readdirSync(pluginsDir, { withFileTypes: !0 });
-        for (let entry of entries) {
-          if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-          let pluginPath = path4.join(pluginsDir, entry.name), stat = null;
-          try {
-            stat = fs5.statSync(pluginPath);
-          } catch {
-            stat = null;
-          }
-          if (!stat || !stat.isDirectory()) continue;
-          let id = entry.name, displayName = entry.name, manifestText = readTextSafe(path4.join(pluginPath, "plugin.json"));
-          if (manifestText)
+    if (!(!pluginsDir || isUnsafeRemotePath(pluginsDir)))
+      try {
+        if (fs5.existsSync(pluginsDir)) {
+          let entries = fs5.readdirSync(pluginsDir, { withFileTypes: !0 });
+          for (let entry of entries) {
+            if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+            let pluginPath = path4.join(pluginsDir, entry.name), stat = null;
             try {
-              let parsed = JSON.parse(manifestText);
-              typeof parsed.name == "string" && parsed.name.trim() && (id = parsed.name.trim()), typeof parsed.displayName == "string" && parsed.displayName.trim() ? displayName = parsed.displayName.trim() : displayName = id;
+              stat = fs5.statSync(pluginPath);
             } catch {
+              stat = null;
             }
-          if (byId.has(id)) continue;
-          let mcpSet = /* @__PURE__ */ new Set(), mcpText = readTextSafe(path4.join(pluginPath, "mcp_config.json"));
-          if (mcpText)
+            if (!stat || !stat.isDirectory()) continue;
+            let id = entry.name, displayName = entry.name, manifestText = readTextSafe(path4.join(pluginPath, "plugin.json"));
+            if (manifestText)
+              try {
+                let parsed = JSON.parse(manifestText);
+                typeof parsed.name == "string" && parsed.name.trim() && (id = parsed.name.trim()), typeof parsed.displayName == "string" && parsed.displayName.trim() ? displayName = parsed.displayName.trim() : displayName = id;
+              } catch {
+              }
+            if (byId.has(id)) continue;
+            let mcpSet = /* @__PURE__ */ new Set(), mcpText = readTextSafe(path4.join(pluginPath, "mcp_config.json"));
+            if (mcpText)
+              try {
+                let parsedMcp = JSON.parse(mcpText);
+                if (parsedMcp?.mcpServers && typeof parsedMcp.mcpServers == "object")
+                  for (let serverKey of Object.keys(parsedMcp.mcpServers)) {
+                    let clean = serverKey.trim();
+                    clean && mcpSet.add(clean);
+                  }
+              } catch {
+              }
+            let cliSet = /* @__PURE__ */ new Set(), idLower = id.toLowerCase(), entryLower = entry.name.toLowerCase();
+            collectPluginCliBinaries(path4.join(pluginPath, "bin"), idLower, entryLower, cliSet);
+            let skillsDir = path4.join(pluginPath, "skills"), rawSkills = [];
             try {
-              let parsedMcp = JSON.parse(mcpText);
-              if (parsedMcp?.mcpServers && typeof parsedMcp.mcpServers == "object")
-                for (let serverKey of Object.keys(parsedMcp.mcpServers)) {
-                  let clean = serverKey.trim();
-                  clean && mcpSet.add(clean);
+              if (fs5.existsSync(skillsDir))
+                for (let skillEnt of fs5.readdirSync(skillsDir, { withFileTypes: !0 })) {
+                  if (!skillEnt.isDirectory() && !skillEnt.isSymbolicLink()) continue;
+                  let skillFolder = path4.join(skillsDir, skillEnt.name);
+                  collectPluginCliBinaries(
+                    path4.join(skillFolder, "scripts"),
+                    idLower,
+                    entryLower,
+                    cliSet
+                  );
+                  let skillMd = readTextSafe(path4.join(skillFolder, "SKILL.md")) ?? "", yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
+                  rawSkills.push({
+                    dirName: skillEnt.name,
+                    name: yamlName || skillEnt.name,
+                    body: skillMd
+                  });
                 }
             } catch {
             }
-          let cliSet = /* @__PURE__ */ new Set(), idLower = id.toLowerCase(), entryLower = entry.name.toLowerCase();
-          collectPluginCliBinaries(path4.join(pluginPath, "bin"), idLower, entryLower, cliSet);
-          let skillsDir = path4.join(pluginPath, "skills"), rawSkills = [];
-          try {
-            if (fs5.existsSync(skillsDir))
-              for (let skillEnt of fs5.readdirSync(skillsDir, { withFileTypes: !0 })) {
-                if (!skillEnt.isDirectory() && !skillEnt.isSymbolicLink()) continue;
-                let skillFolder = path4.join(skillsDir, skillEnt.name);
-                collectPluginCliBinaries(
-                  path4.join(skillFolder, "scripts"),
-                  idLower,
-                  entryLower,
-                  cliSet
-                );
-                let skillMd = readTextSafe(path4.join(skillFolder, "SKILL.md")) ?? "", yamlName = skillMd ? extractYamlSkillName(skillMd) : null;
-                rawSkills.push({
-                  dirName: skillEnt.name,
-                  name: yamlName || skillEnt.name,
-                  body: skillMd
-                });
-              }
-          } catch {
-          }
-          let cliNames = Array.from(cliSet).sort(), mcpServerNames = Array.from(mcpSet).sort(), mentionTokens = [
-            ...cliNames,
-            ...mcpServerNames.map((s) => `${id}_${s}`),
-            ...mcpServerNames.map((s) => `${entry.name}_${s}`),
-            ...mcpServerNames.length > 0 ? [
-              `mcp_${id}_`,
-              `mcp_${entry.name}_`,
-              ...mcpServerNames.map((s) => `mcp_${s}_`),
-              "call_mcp_tool"
-            ] : []
-          ], skills = /* @__PURE__ */ new Map();
-          for (let sk of rawSkills) {
-            let mentions = textMentionsAnyToken(sk.body, mentionTokens), meta = {
-              name: sk.name,
-              dirName: sk.dirName,
-              mentionsMcpOrCli: mentions
+            let cliNames = Array.from(cliSet).sort(), mcpServerNames = Array.from(mcpSet).sort(), mentionTokens = [
+              ...cliNames,
+              ...mcpServerNames.map((s) => `${id}_${s}`),
+              ...mcpServerNames.map((s) => `${entry.name}_${s}`),
+              ...mcpServerNames.length > 0 ? [
+                `mcp_${id}_`,
+                `mcp_${entry.name}_`,
+                ...mcpServerNames.map((s) => `mcp_${s}_`),
+                "call_mcp_tool"
+              ] : []
+            ], skills = /* @__PURE__ */ new Map();
+            for (let sk of rawSkills) {
+              let mentions = textMentionsAnyToken(sk.body, mentionTokens), meta = {
+                name: sk.name,
+                dirName: sk.dirName,
+                mentionsMcpOrCli: mentions
+              };
+              skills.set(sk.name, meta), skills.set(sk.dirName, meta);
+            }
+            let classification = classifyCustomizationPath(
+              pluginPath,
+              options?.projectPath
+            ) ?? { origin: "external", scope: "global" }, info = {
+              id,
+              dirName: entry.name,
+              displayName,
+              installPath: pluginPath,
+              origin: classification.origin,
+              scope: classification.scope,
+              cliNames,
+              mcpServerNames,
+              skills,
+              hasExecutableSurface: cliNames.length > 0 || mcpServerNames.length > 0
             };
-            skills.set(sk.name, meta), skills.set(sk.dirName, meta);
+            byId.set(entry.name, info), byId.set(id, info);
+            for (let cli of cliNames)
+              cliToPlugin.set(cli, id);
+            for (let srv of mcpServerNames)
+              mcpToPlugin.has(srv) || mcpToPlugin.set(srv, id), mcpToPlugin.has(`${id}_${srv}`) || mcpToPlugin.set(`${id}_${srv}`, id), mcpToPlugin.has(`${entry.name}_${srv}`) || mcpToPlugin.set(`${entry.name}_${srv}`, id);
           }
-          let classification = classifyCustomizationPath(
-            pluginPath,
-            options?.projectPath
-          ) ?? { origin: "external", scope: "global" }, info = {
-            id,
-            dirName: entry.name,
-            displayName,
-            installPath: pluginPath,
-            origin: classification.origin,
-            scope: classification.scope,
-            cliNames,
-            mcpServerNames,
-            skills,
-            hasExecutableSurface: cliNames.length > 0 || mcpServerNames.length > 0
-          };
-          byId.set(entry.name, info), byId.set(id, info);
-          for (let cli of cliNames)
-            cliToPlugin.set(cli, id);
-          for (let srv of mcpServerNames)
-            mcpToPlugin.has(srv) || mcpToPlugin.set(srv, id), mcpToPlugin.has(`${id}_${srv}`) || mcpToPlugin.set(`${id}_${srv}`, id), mcpToPlugin.has(`${entry.name}_${srv}`) || mcpToPlugin.set(`${entry.name}_${srv}`, id);
         }
+      } catch {
       }
-    } catch {
-    }
   let registry2 = {
     byId,
     cliToPlugin,
@@ -15290,6 +15333,7 @@ function aggregateSkillToolMetrics(toolCalls, plannerSteps, pricingRules) {
 }
 var PROJECT_NAME_TTL_MS = 3e4, projectNameCache = /* @__PURE__ */ new Map();
 function readTextSafe2(filePath) {
+  if (!filePath || isUnsafeRemotePath(filePath)) return null;
   try {
     return !fs6.existsSync(filePath) || !fs6.statSync(filePath).isFile() ? null : fs6.readFileSync(filePath, "utf8");
   } catch {
@@ -15338,6 +15382,7 @@ function extractOriginRepoNameFromConfig(configText) {
   return null;
 }
 function resolveGitOriginRepoName(projectPath) {
+  if (!projectPath || isUnsafeRemotePath(projectPath)) return null;
   let dotGit = path5.join(projectPath, ".git");
   try {
     if (!fs6.existsSync(dotGit)) return null;
@@ -15347,12 +15392,18 @@ function resolveGitOriginRepoName(projectPath) {
     else if (st.isFile()) {
       let gitDirMatch = fs6.readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/im);
       if (gitDirMatch) {
-        let resolvedGitDir = path5.resolve(projectPath, gitDirMatch[1].trim());
+        let rawGitDir = gitDirMatch[1].trim();
+        if (!rawGitDir || isUnsafeRemotePath(rawGitDir)) return null;
+        let resolvedGitDir = path5.resolve(projectPath, rawGitDir);
+        if (isUnsafeRemotePath(resolvedGitDir)) return null;
         configCandidates.push(path5.join(resolvedGitDir, "config"));
         let commonDirText = readTextSafe2(path5.join(resolvedGitDir, "commondir"));
         if (commonDirText && commonDirText.trim()) {
-          let commonDir = path5.resolve(resolvedGitDir, commonDirText.trim());
-          configCandidates.push(path5.join(commonDir, "config"));
+          let rawCommon = commonDirText.trim();
+          if (!isUnsafeRemotePath(rawCommon)) {
+            let commonDir = path5.resolve(resolvedGitDir, rawCommon);
+            isUnsafeRemotePath(commonDir) || configCandidates.push(path5.join(commonDir, "config"));
+          }
         }
       }
     }
@@ -15368,6 +15419,8 @@ function resolveGitOriginRepoName(projectPath) {
   return null;
 }
 function resolveProjectDisplayName(projectPath) {
+  if (!projectPath || isUnsafeRemotePath(projectPath))
+    return pathBaseName(projectPath) || projectPath;
   let pluginText = readTextSafe2(path5.join(projectPath, "plugin.json"));
   if (pluginText)
     try {
@@ -16505,6 +16558,7 @@ function inferSurfaceFromPath(filePath) {
   return norm.includes("/antigravity-cli/") ? "cli" : norm.includes("/antigravity-ide/") ? "ide" : norm.includes("/antigravity/") ? "antigravity" : "unknown";
 }
 function isIgnoredSystemPath(p, homeOverride) {
+  if (!p || isUnsafeRemotePath(p)) return !0;
   let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os3.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
   if (lower === geminiLower || lower.startsWith(`${geminiLower}/`) || norm === "/tmp" || lower === homeLower) return !0;
   let tmpDirNorm = os3.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -16514,7 +16568,7 @@ function isIgnoredSystemPath(p, homeOverride) {
 }
 var UUID_EXACT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function resolveWorktreeMainRoot(repoDir, options = {}) {
-  if (!(!!options.readFileFn || !options.existsFn && !options.isFileFn)) return repoDir;
+  if (!repoDir || isUnsafeRemotePath(repoDir) || !(!!options.readFileFn || !options.existsFn && !options.isFileFn)) return repoDir;
   let isFileFn = options.isFileFn ?? ((p) => {
     try {
       return fs8.existsSync(p) && fs8.statSync(p).isFile();
@@ -16533,20 +16587,30 @@ function resolveWorktreeMainRoot(repoDir, options = {}) {
   if (!pointer) return repoDir;
   let gitDirMatch = pointer.match(/^gitdir:\s*(.+)$/im);
   if (!gitDirMatch || !gitDirMatch[1].trim()) return repoDir;
-  let rawTarget = gitDirMatch[1].trim(), resolveLocal = (baseDir, relTarget) => isAbsoluteLocalPath(relTarget) ? relTarget : isWindowsPath(baseDir) ? path6.win32.resolve(baseDir, relTarget) : path6.posix.resolve(baseDir, relTarget), resolvedGitDir = resolveLocal(repoDir, rawTarget), commonDirText = readFileFn(pathJoin(resolvedGitDir, "commondir"));
+  let rawTarget = gitDirMatch[1].trim();
+  if (isUnsafeRemotePath(rawTarget)) return repoDir;
+  let resolveLocal = (baseDir, relTarget) => isAbsoluteLocalPath(relTarget) ? relTarget : isWindowsPath(baseDir) ? path6.win32.resolve(baseDir, relTarget) : path6.posix.resolve(baseDir, relTarget), resolvedGitDir = resolveLocal(repoDir, rawTarget);
+  if (isUnsafeRemotePath(resolvedGitDir)) return repoDir;
+  let commonDirText = readFileFn(pathJoin(resolvedGitDir, "commondir"));
   if (commonDirText && commonDirText.trim()) {
-    let commonRaw = commonDirText.trim(), cleanedCommon = resolveLocal(resolvedGitDir, commonRaw).replace(/[\\/]+$/, "");
+    let commonRaw = commonDirText.trim();
+    if (isUnsafeRemotePath(commonRaw)) return repoDir;
+    let commonDir = resolveLocal(resolvedGitDir, commonRaw);
+    if (isUnsafeRemotePath(commonDir)) return repoDir;
+    let cleanedCommon = commonDir.replace(/[\\/]+$/, "");
     if (pathBaseName(cleanedCommon).toLowerCase() === ".git") {
       let parent = pathDirName(cleanedCommon);
-      if (parent && parent !== ".") return parent;
+      if (parent && parent !== "." && !isUnsafeRemotePath(parent)) return parent;
     }
   }
   let wtMatch = resolvedGitDir.replace(/[\\/]+$/, "").match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
-  return wtMatch && wtMatch[1] ? wtMatch[1] : repoDir;
+  return wtMatch && wtMatch[1] && !isUnsafeRemotePath(wtMatch[1]) ? wtMatch[1] : repoDir;
 }
 function findProjectRootForPath(rawCandidatePath, options = {}) {
+  if (!rawCandidatePath || isUnsafeRemotePath(rawCandidatePath)) return null;
   let candidatePath = unwrapFileUri(rawCandidatePath);
-  if (!candidatePath || !isAbsoluteLocalPath(candidatePath)) return null;
+  if (!candidatePath || isUnsafeRemotePath(candidatePath) || !isAbsoluteLocalPath(candidatePath))
+    return null;
   let home = options.homeDir ?? os3.homedir();
   if (isIgnoredSystemPath(candidatePath, home)) return null;
   let existsFn = options.existsFn ?? ((p) => fs8.existsSync(p)), isFileFn = options.isFileFn ?? ((p) => {
@@ -16592,8 +16656,9 @@ function findProjectRootForPath(rawCandidatePath, options = {}) {
 function inferProjectFromPaths(candidatePaths) {
   let votes = /* @__PURE__ */ new Map();
   for (let p of candidatePaths) {
+    if (!p || isUnsafeRemotePath(p)) continue;
     let root = findProjectRootForPath(p);
-    if (!root) continue;
+    if (!root || isUnsafeRemotePath(root)) continue;
     let hasGit = fs8.existsSync(path6.join(root, ".git"));
     votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
   }
@@ -16750,7 +16815,7 @@ function discoverTranscripts(roots, db) {
     }
   }
   for (let hk of db.getHookTranscriptPaths()) {
-    if (byConv.has(hk.conversationId)) continue;
+    if (byConv.has(hk.conversationId) || !hk.transcriptPath || isUnsafeRemotePath(hk.transcriptPath)) continue;
     let candidate = hk.transcriptPath;
     if (/[\\/]transcript\.jsonl$/i.test(candidate)) {
       let sep = candidate.endsWith("\\transcript.jsonl") ? "\\" : "/", fullVariant = candidate.slice(0, -16) + "transcript_full.jsonl";
@@ -16920,7 +16985,7 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
   }
   for (let ev of hookEvents) {
     for (let wp of ev.workspacePaths)
-      if (wp) {
+      if (wp && !isUnsafeRemotePath(wp)) {
         let normalizedWp = resolveWorktreeMainRoot(wp);
         if (!isIgnoredSystemPath(normalizedWp))
           return {
@@ -16931,7 +16996,7 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
             subagentType
           };
       }
-    if (ev.cwd) {
+    if (ev.cwd && !isUnsafeRemotePath(ev.cwd)) {
       let normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
       if (!isIgnoredSystemPath(normalizedCwd))
         return {
@@ -16944,7 +17009,7 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
     }
   }
   for (let wp of summaryWorkspacePaths)
-    if (wp) {
+    if (wp && !isUnsafeRemotePath(wp)) {
       let normalizedWp = resolveWorktreeMainRoot(wp);
       if (!isIgnoredSystemPath(normalizedWp))
         return {

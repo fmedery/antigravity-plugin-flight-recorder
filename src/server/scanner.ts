@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   isAbsoluteLocalPath,
+  isUnsafeRemotePath,
   isWindowsPath,
   pathBaseName,
   pathDirName,
@@ -150,6 +151,7 @@ function inferSurfaceFromPath(filePath: string): SurfaceType {
 }
 
 function isIgnoredSystemPath(p: string, homeOverride?: string): boolean {
+  if (!p || isUnsafeRemotePath(p)) return true;
   const norm = p.replace(/\\/g, "/");
   const lower = norm.toLowerCase();
   const home = (homeOverride || os.homedir()).replace(/\\/g, "/").replace(/\/+$/, "");
@@ -191,6 +193,7 @@ function resolveWorktreeMainRoot(
   repoDir: string,
   options: FindProjectRootOptions = {}
 ): string {
+  if (!repoDir || isUnsafeRemotePath(repoDir)) return repoDir;
   const canReadDisk =
     Boolean(options.readFileFn) || (!options.existsFn && !options.isFileFn);
   if (!canReadDisk) return repoDir;
@@ -225,6 +228,7 @@ function resolveWorktreeMainRoot(
   if (!gitDirMatch || !gitDirMatch[1].trim()) return repoDir;
 
   const rawTarget = gitDirMatch[1].trim();
+  if (isUnsafeRemotePath(rawTarget)) return repoDir;
   const resolveLocal = (baseDir: string, relTarget: string): string => {
     if (isAbsoluteLocalPath(relTarget)) return relTarget;
     return isWindowsPath(baseDir)
@@ -233,22 +237,25 @@ function resolveWorktreeMainRoot(
   };
 
   const resolvedGitDir = resolveLocal(repoDir, rawTarget);
+  if (isUnsafeRemotePath(resolvedGitDir)) return repoDir;
 
   const commonDirText = readFileFn(pathJoin(resolvedGitDir, "commondir"));
   if (commonDirText && commonDirText.trim()) {
     const commonRaw = commonDirText.trim();
+    if (isUnsafeRemotePath(commonRaw)) return repoDir;
     const commonDir = resolveLocal(resolvedGitDir, commonRaw);
+    if (isUnsafeRemotePath(commonDir)) return repoDir;
     const cleanedCommon = commonDir.replace(/[\\/]+$/, "");
     if (pathBaseName(cleanedCommon).toLowerCase() === ".git") {
       const parent = pathDirName(cleanedCommon);
-      if (parent && parent !== ".") return parent;
+      if (parent && parent !== "." && !isUnsafeRemotePath(parent)) return parent;
     }
   }
 
   const wtMatch = resolvedGitDir
     .replace(/[\\/]+$/, "")
     .match(/^(.+)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/i);
-  if (wtMatch && wtMatch[1]) {
+  if (wtMatch && wtMatch[1] && !isUnsafeRemotePath(wtMatch[1])) {
     return wtMatch[1];
   }
 
@@ -259,8 +266,15 @@ export function findProjectRootForPath(
   rawCandidatePath: string,
   options: FindProjectRootOptions = {}
 ): string | null {
+  if (!rawCandidatePath || isUnsafeRemotePath(rawCandidatePath)) return null;
   const candidatePath = unwrapFileUri(rawCandidatePath);
-  if (!candidatePath || !isAbsoluteLocalPath(candidatePath)) return null;
+  if (
+    !candidatePath ||
+    isUnsafeRemotePath(candidatePath) ||
+    !isAbsoluteLocalPath(candidatePath)
+  ) {
+    return null;
+  }
   const home = options.homeDir ?? os.homedir();
   if (isIgnoredSystemPath(candidatePath, home)) return null;
 
@@ -347,8 +361,9 @@ export function findProjectRootForPath(
 export function inferProjectFromPaths(candidatePaths: string[]): string | null {
   const votes = new Map<string, number>();
   for (const p of candidatePaths) {
+    if (!p || isUnsafeRemotePath(p)) continue;
     const root = findProjectRootForPath(p);
-    if (!root) continue;
+    if (!root || isUnsafeRemotePath(root)) continue;
     const hasGit = fs.existsSync(path.join(root, ".git"));
     votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
   }
@@ -603,6 +618,7 @@ function discoverTranscripts(
   // Also include any transcript paths surfaced via hooks outside default brain roots.
   for (const hk of db.getHookTranscriptPaths()) {
     if (byConv.has(hk.conversationId)) continue;
+    if (!hk.transcriptPath || isUnsafeRemotePath(hk.transcriptPath)) continue;
     let candidate = hk.transcriptPath;
     if (/[\\/]transcript\.jsonl$/i.test(candidate)) {
       const sep = candidate.endsWith("\\transcript.jsonl") ? "\\" : "/";
@@ -971,7 +987,7 @@ function resolveProject(
   // 3. Authoritative hook workspacePaths / cwd (normalizing git worktrees to main repo root)
   for (const ev of hookEvents) {
     for (const wp of ev.workspacePaths) {
-      if (wp) {
+      if (wp && !isUnsafeRemotePath(wp)) {
         const normalizedWp = resolveWorktreeMainRoot(wp);
         if (!isIgnoredSystemPath(normalizedWp)) {
           return {
@@ -984,7 +1000,7 @@ function resolveProject(
         }
       }
     }
-    if (ev.cwd) {
+    if (ev.cwd && !isUnsafeRemotePath(ev.cwd)) {
       const normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
       if (!isIgnoredSystemPath(normalizedCwd)) {
         return {
@@ -1000,7 +1016,7 @@ function resolveProject(
 
   // 4. Authoritative Antigravity SQLite workspace_uris (conversation_summaries.db or trajectory_metadata_blob)
   for (const wp of summaryWorkspacePaths) {
-    if (wp) {
+    if (wp && !isUnsafeRemotePath(wp)) {
       const normalizedWp = resolveWorktreeMainRoot(wp);
       if (!isIgnoredSystemPath(normalizedWp)) {
         return {

@@ -5,7 +5,7 @@ import {
   aggregateCosts,
   estimateStepCost
 } from "../shared/pricing.js";
-import { pathBaseName } from "../shared/paths.js";
+import { isUnsafeRemotePath, pathBaseName } from "../shared/paths.js";
 import {
   CONVERSATIONS_PROJECT_PATH,
   isVirtualProjectPath,
@@ -1570,6 +1570,7 @@ export function clearProjectNameCache(): void {
 }
 
 function readTextSafe(filePath: string): string | null {
+  if (!filePath || isUnsafeRemotePath(filePath)) return null;
   try {
     if (!fs.existsSync(filePath)) return null;
     if (!fs.statSync(filePath).isFile()) return null;
@@ -1631,6 +1632,7 @@ function extractOriginRepoNameFromConfig(configText: string): string | null {
 }
 
 function resolveGitOriginRepoName(projectPath: string): string | null {
+  if (!projectPath || isUnsafeRemotePath(projectPath)) return null;
   const dotGit = path.join(projectPath, ".git");
   try {
     if (!fs.existsSync(dotGit)) return null;
@@ -1643,12 +1645,20 @@ function resolveGitOriginRepoName(projectPath: string): string | null {
       const pointer = fs.readFileSync(dotGit, "utf8");
       const gitDirMatch = pointer.match(/^gitdir:\s*(.+)$/im);
       if (gitDirMatch) {
-        const resolvedGitDir = path.resolve(projectPath, gitDirMatch[1].trim());
+        const rawGitDir = gitDirMatch[1].trim();
+        if (!rawGitDir || isUnsafeRemotePath(rawGitDir)) return null;
+        const resolvedGitDir = path.resolve(projectPath, rawGitDir);
+        if (isUnsafeRemotePath(resolvedGitDir)) return null;
         configCandidates.push(path.join(resolvedGitDir, "config"));
         const commonDirText = readTextSafe(path.join(resolvedGitDir, "commondir"));
         if (commonDirText && commonDirText.trim()) {
-          const commonDir = path.resolve(resolvedGitDir, commonDirText.trim());
-          configCandidates.push(path.join(commonDir, "config"));
+          const rawCommon = commonDirText.trim();
+          if (!isUnsafeRemotePath(rawCommon)) {
+            const commonDir = path.resolve(resolvedGitDir, rawCommon);
+            if (!isUnsafeRemotePath(commonDir)) {
+              configCandidates.push(path.join(commonDir, "config"));
+            }
+          }
         }
       }
     }
@@ -1666,6 +1676,10 @@ function resolveGitOriginRepoName(projectPath: string): string | null {
 }
 
 function resolveProjectDisplayName(projectPath: string): string {
+  if (!projectPath || isUnsafeRemotePath(projectPath)) {
+    return pathBaseName(projectPath) || projectPath;
+  }
+
   // 1. plugin.json
   const pluginText = readTextSafe(path.join(projectPath, "plugin.json"));
   if (pluginText) {

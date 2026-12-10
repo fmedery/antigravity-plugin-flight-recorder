@@ -14,30 +14,67 @@ function safeDecodePercent(raw: string): string {
   });
 }
 
+export function isUncOrDevicePath(p: string): boolean {
+  const s = (p || "").trim();
+  return /^[\\/]{2}/.test(s);
+}
+
+export function isRemoteFileUri(raw: string): boolean {
+  const trimmed = (raw || "").trim();
+  if (!/^file:\/\//i.test(trimmed)) return false;
+  const rest = trimmed.slice("file://".length);
+
+  if (/^localhost\//i.test(rest)) {
+    if (/^localhost\/\/+/i.test(rest)) return true;
+    const decoded = safeDecodePercent(rest.slice("localhost".length));
+    return isUncOrDevicePath(decoded);
+  }
+
+  if (rest.startsWith("/")) {
+    if (rest.startsWith("//")) return true;
+    const decoded = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded);
+  }
+
+  if (/^[a-zA-Z](?::|%3[aA])(?:[\\/]|$)/.test(rest)) {
+    const decoded = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded);
+  }
+
+  return true;
+}
+
+export function isUnsafeRemotePath(raw: string): boolean {
+  if (!raw || typeof raw !== "string") return false;
+  if (isRemoteFileUri(raw) || isUncOrDevicePath(raw)) return true;
+  return isUncOrDevicePath(unwrapFileUri(raw));
+}
+
 export function unwrapFileUri(raw: string): string {
   const trimmed = (raw || "").trim();
   if (!/^file:\/\//i.test(trimmed)) return trimmed;
+  if (isRemoteFileUri(trimmed)) return "";
 
   let rest = trimmed.slice("file://".length);
   if (/^localhost\//i.test(rest)) {
     rest = rest.slice("localhost".length);
   }
+  if (rest.startsWith("//")) return "";
 
   // Decode percent-encoded Windows drive colons (e.g., file:///c%3A/Users/...)
   rest = rest.replace(/^(\/?[a-zA-Z])%3[aA](?=[\\/]|$)/, "$1:");
 
   // Windows drive letter URI: file:///C:/Users/... or file://C:/Users/...
   if (/^\/[a-zA-Z]:[\\/]/.test(rest) || /^\/[a-zA-Z]:$/.test(rest)) {
-    return safeDecodePercent(rest.slice(1));
+    const decoded = safeDecodePercent(rest.slice(1));
+    return isUncOrDevicePath(decoded) ? "" : decoded;
   }
   if (/^[a-zA-Z]:[\\/]/.test(rest) || /^[a-zA-Z]:$/.test(rest)) {
-    return safeDecodePercent(rest);
+    const decoded = safeDecodePercent(rest);
+    return isUncOrDevicePath(decoded) ? "" : decoded;
   }
-  // Windows UNC URI: file://server/share/...
-  if (!rest.startsWith("/") && rest.includes("/")) {
-    return "\\\\" + safeDecodePercent(rest).replace(/\//g, "\\");
-  }
-  return safeDecodePercent(rest);
+  const decoded = safeDecodePercent(rest);
+  return isUncOrDevicePath(decoded) ? "" : decoded;
 }
 
 export function isWindowsPath(p: string): boolean {
@@ -47,7 +84,8 @@ export function isWindowsPath(p: string): boolean {
 
 export function isAbsoluteLocalPath(p: string): boolean {
   const s = (p || "").trim();
-  return s.startsWith("/") || isWindowsPath(s);
+  if (!s || isUncOrDevicePath(s) || isRemoteFileUri(s)) return false;
+  return s.startsWith("/") || /^[a-zA-Z]:(?:[\\/]|$)/.test(s);
 }
 
 function stripTrailingSeparators(p: string): string {
@@ -124,18 +162,9 @@ export function pathTailSegments(p: string, count = 2): string {
 }
 
 export function toFileUri(filePath: string): string {
+  if (!filePath || isUnsafeRemotePath(filePath)) return "";
   const unwrapped = unwrapFileUri(filePath);
-  if (!unwrapped) return "file:///";
-
-  // Windows UNC path: \\server\share\dir\file.ts -> file://server/share/dir/file.ts
-  if (/^\\\\[^\\/]+[\\/][^\\/]+/.test(unwrapped)) {
-    const segs = unwrapped
-      .replace(/^\\\\+/, "")
-      .split(/[\\/]+/)
-      .filter(Boolean);
-    const [host, ...rest] = segs;
-    return `file://${host}/${rest.map((s) => encodeURIComponent(s)).join("/")}`;
-  }
+  if (!unwrapped || isUncOrDevicePath(unwrapped)) return "";
 
   // Windows drive path: C:\Users\Jane Doe\a.ts -> file:///C:/Users/Jane%20Doe/a.ts
   if (/^[a-zA-Z]:(?:[\\/]|$)/.test(unwrapped)) {

@@ -9,12 +9,19 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { analyzeConversation } from "../src/server/analytics.js";
+import {
+  analyzeConversation,
+  clearProjectNameCache,
+  projectDisplayName
+} from "../src/server/analytics.js";
 import { createTrackerMcpServer } from "../src/server/tools.js";
 import { TrackerDatabase } from "../src/server/db.js";
 import { ingestHookEvents } from "../src/server/hookIngestor.js";
 import {
   isAbsoluteLocalPath,
+  isRemoteFileUri,
+  isUncOrDevicePath,
+  isUnsafeRemotePath,
   isWindowsPath,
   pathBaseName,
   pathDirName,
@@ -1452,5 +1459,213 @@ test("top KPI cards render percentage status pills, remove single-chat 256k red 
     assert.match(zeroInputChatHtml, /No input tokens/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("UNC, device, and remote file:// paths are blocked across paths.ts, scanner, transcriptParser, analytics, skillEfficiency, and hostBridge", async () => {
+  const uncAndRemotePaths = [
+    "\\\\attacker\\share\\repo\\a.ts",
+    "//attacker/share/repo/a.ts",
+    "\\\\?\\UNC\\attacker\\share\\a.ts",
+    "\\\\.\\pipe\\evil",
+    "file://attacker/share/repo/a.ts",
+    "file:////attacker/share/repo/a.ts",
+    "file://localhost//attacker/share/repo/a.ts",
+    "file:///%2fattacker/share/a.ts",
+    "file://localhost/%5C%5Cattacker/share/a.ts"
+  ];
+
+  // 1. paths.ts helpers reject all UNC/device/remote file:// inputs while preserving local URIs & paths
+  assert.equal(isUncOrDevicePath("\\\\attacker\\share\\repo\\a.ts"), true);
+  assert.equal(isUncOrDevicePath("//attacker/share/repo/a.ts"), true);
+  assert.equal(isUncOrDevicePath("\\\\?\\UNC\\attacker\\share\\a.ts"), true);
+  assert.equal(isUncOrDevicePath("\\\\.\\pipe\\evil"), true);
+  assert.equal(isUncOrDevicePath("/Users/jane/a.ts"), false);
+  assert.equal(isUncOrDevicePath("C:\\Users\\Jane\\a.ts"), false);
+
+  assert.equal(isRemoteFileUri("file:///Users/jane/a.ts"), false);
+  assert.equal(isRemoteFileUri("file:///C:/Users/Jane/a.ts"), false);
+  assert.equal(isRemoteFileUri("file://localhost/Users/jane/a.ts"), false);
+  assert.equal(isRemoteFileUri("file://C:/Users/Jane/a.ts"), false);
+  assert.equal(isRemoteFileUri("file://c%3A/Users/Jane/a.ts"), false);
+  assert.equal(isRemoteFileUri("file://attacker/share/a.ts"), true);
+  assert.equal(isRemoteFileUri("file:////attacker/share/a.ts"), true);
+  assert.equal(isRemoteFileUri("file://localhost//attacker/share/a.ts"), true);
+  assert.equal(isRemoteFileUri("file:///%2fattacker/share/a.ts"), true);
+
+  for (const p of uncAndRemotePaths) {
+    assert.equal(isUnsafeRemotePath(p), true, `Expected unsafe remote path: ${p}`);
+    assert.equal(isAbsoluteLocalPath(p), false, `Expected non-local path: ${p}`);
+    assert.equal(toFileUri(p), "", `Expected empty toFileUri for: ${p}`);
+    if (/^file:\/\//i.test(p)) {
+      assert.equal(unwrapFileUri(p), "", `Expected empty unwrapFileUri for: ${p}`);
+    }
+  }
+  assert.equal(isUnsafeRemotePath("file:///Users/jane/a.ts"), false);
+  assert.equal(isUnsafeRemotePath("file://localhost/C:/Users/Jane/a.ts"), false);
+  assert.equal(isUnsafeRemotePath("C:\\Users\\Jane\\a.ts"), false);
+
+  // 2. findProjectRootForPath never invokes existsFn or isFileFn on UNC/device/remote URIs
+  let fsCallCount = 0;
+  const spyExists = () => {
+    fsCallCount += 1;
+    return true;
+  };
+  const spyIsFile = () => {
+    fsCallCount += 1;
+    return true;
+  };
+  for (const p of uncAndRemotePaths) {
+    assert.equal(
+      findProjectRootForPath(p, {
+        existsFn: spyExists,
+        isFileFn: spyIsFile,
+        homeDir: "C:\\Users\\Jane"
+      }),
+      null,
+      `Expected null project root for: ${p}`
+    );
+  }
+  assert.equal(fsCallCount, 0, "Expected zero fs probes on UNC/remote candidate paths");
+
+  // 3. parseTranscriptFile + analyzeConversation exclude UNC/remote file:// tool args
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-unc-test-"));
+  try {
+    const tPath = path.join(tmp, "unc-transcript.jsonl");
+    const localFile = "file:///C:/Users/Jane%20Doe/My%20App/src/index.ts";
+    fs.writeFileSync(
+      tPath,
+      [
+        JSON.stringify({
+          step_index: 0,
+          type: "USER_INPUT",
+          created_at: "2026-11-23T12:00:00Z",
+          content: "<USER_REQUEST>Inspect paths</USER_REQUEST>"
+        }),
+        JSON.stringify({
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          created_at: "2026-11-23T12:00:01Z",
+          model: "gemini-2.5-pro",
+          input_tokens: 100,
+          cache_read_tokens: 0,
+          output_tokens: 20,
+          tool_calls: [
+            { id: "u1", name: "read_file", args: { Path: "\\\\attacker\\share\\secret.txt" } },
+            { id: "u2", name: "read_file", args: { Path: "//attacker/share/secret.txt" } },
+            { id: "u3", name: "read_file", args: { uri: "file://attacker/share/secret.txt" } },
+            { id: "u4", name: "read_file", args: { uri: "file:////attacker/share/secret.txt" } },
+            { id: "u5", name: "read_file", args: { uri: "file://localhost//attacker/share/secret.txt" } },
+            { id: "l1", name: "read_file", args: { Path: localFile } }
+          ]
+        })
+      ].join("\n") + "\n"
+    );
+
+    const parsed = await parseTranscriptFile(tPath, "unc-conv");
+    assert.deepEqual(parsed.candidatePaths, ["C:/Users/Jane Doe/My App/src/index.ts"]);
+    assert.equal(parsed.toolCalls.slice(0, 5).every((tc) => tc.targetPath === null), true);
+    assert.equal(parsed.toolCalls[5]?.targetPath, "C:/Users/Jane Doe/My App/src/index.ts");
+
+    const analyzed = analyzeConversation(parsed, [], {
+      surface: "antigravity",
+      projectPath: "C:/Users/Jane Doe/My App",
+      projectSource: "hook",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null
+    });
+    assert.deepEqual(
+      analyzed.filesTouched.map((f) => f.path),
+      ["C:/Users/Jane Doe/My App/src/index.ts"]
+    );
+
+    // 4. projectDisplayName & discoverInstalledPlugins ignore UNC/remote project paths
+    clearProjectNameCache();
+    assert.equal(projectDisplayName("\\\\attacker\\share\\my-repo"), "my-repo");
+    assert.equal(projectDisplayName("//attacker/share/my-repo"), "my-repo");
+    assert.equal(projectDisplayName("file://attacker/share/my-repo"), "my-repo");
+
+    clearInstalledPluginsCache();
+    const remoteReg = discoverInstalledPlugins(
+      [
+        "\\\\attacker\\share\\plugins",
+        "//attacker/share/plugins",
+        "file://attacker/share/plugins"
+      ],
+      { projectPath: "\\\\attacker\\share\\my-repo" }
+    );
+    assert.equal(remoteReg.byId.size, 0);
+
+    // 5. hostBridge.openFileInAuxPane rejects UNC, remote file://, relative, and control-char paths
+    const repoRoot = path.resolve(import.meta.dirname, "..", "..");
+    const rootReq = createRequire(path.join(repoRoot, "package.json"));
+    let esbuild: {
+      build: (opts: Record<string, unknown>) => Promise<unknown>;
+    };
+    try {
+      esbuild = rootReq("esbuild");
+    } catch {
+      const viteReq = createRequire(rootReq.resolve("vite/package.json"));
+      esbuild = viteReq("esbuild");
+    }
+    const bridgeOut = path.join(tmp, "hostBridge.mjs");
+    await esbuild.build({
+      entryPoints: [path.join(repoRoot, "src", "ui", "hostBridge.ts")],
+      outfile: bridgeOut,
+      bundle: true,
+      platform: "node",
+      format: "esm"
+    });
+    const { createHostBridge } = (await import(pathToFileURL(bridgeOut).href)) as {
+      createHostBridge: () => {
+        openFileInAuxPane: (p: string) => Promise<{ ok: boolean; reason?: string }>;
+      };
+    };
+
+    const openedCalls: Array<Record<string, unknown>> = [];
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      sidecar: {
+        ui: {
+          toggleAuxPane: (req: Record<string, unknown>) => {
+            openedCalls.push(req);
+          }
+        }
+      }
+    };
+    try {
+      const bridge = createHostBridge();
+      for (const bad of [
+        ...uncAndRemotePaths,
+        "",
+        "relative/file.ts",
+        "/Users/jane/a.ts\u0000",
+        "file:///tmp/bad%1bpath"
+      ]) {
+        const res = await bridge.openFileInAuxPane(bad);
+        assert.equal(res.ok, false, `Expected hostBridge to reject: ${bad}`);
+      }
+      assert.equal(openedCalls.length, 0);
+
+      const okPosix = await bridge.openFileInAuxPane("/Users/jane/My App/a.ts");
+      assert.equal(okPosix.ok, true);
+      const okWin = await bridge.openFileInAuxPane("C:\\Users\\Jane\\a.ts");
+      assert.equal(okWin.ok, true);
+      assert.deepEqual(openedCalls, [
+        { tabType: "fileView", uri: "file:///Users/jane/My%20App/a.ts" },
+        { tabType: "fileView", uri: "file:///C:/Users/Jane/a.ts" }
+      ]);
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = prevWindow;
+      }
+    }
+  } finally {
+    clearProjectNameCache();
+    clearInstalledPluginsCache();
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

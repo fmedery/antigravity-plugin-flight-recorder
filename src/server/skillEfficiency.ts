@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  isUnsafeRemotePath,
   isWindowsPath,
   pathBaseName,
   pathDirName,
@@ -94,6 +95,7 @@ const GENERIC_CLI_NAMES = new Set([
 ]);
 
 function readTextSafe(filePath: string): string | null {
+  if (!filePath || isUnsafeRemotePath(filePath)) return null;
   try {
     if (!fs.existsSync(filePath)) return null;
     if (!fs.statSync(filePath).isFile()) return null;
@@ -276,7 +278,7 @@ export function discoverInstalledPlugins(
   } else {
     dirs = [];
     const proj = options?.projectPath;
-    if (proj && !isVirtualProjectPath(proj)) {
+    if (proj && !isVirtualProjectPath(proj) && !isUnsafeRemotePath(proj)) {
       for (const rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
         const candidate = path.join(proj, rootName, "plugins");
         try {
@@ -320,6 +322,7 @@ export function discoverInstalledPlugins(
   }
 
   for (const pluginsDir of dirs) {
+    if (!pluginsDir || isUnsafeRemotePath(pluginsDir)) continue;
     try {
       if (fs.existsSync(pluginsDir)) {
         const entries = fs.readdirSync(pluginsDir, { withFileTypes: true });

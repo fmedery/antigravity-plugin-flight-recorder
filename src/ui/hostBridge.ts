@@ -1,4 +1,9 @@
-import { toFileUri } from "../shared/paths";
+import {
+  isAbsoluteLocalPath,
+  isUnsafeRemotePath,
+  toFileUri,
+  unwrapFileUri
+} from "../shared/paths";
 import type { DashboardData, TimeRangePreset } from "../shared/types";
 
 export type ViewMode = "projects" | "project" | "chat";
@@ -375,10 +380,31 @@ export function createHostBridge(): HostBridge {
           reason: "File viewer side pane is unavailable in this host."
         };
       }
+      const trimmed = typeof filePath === "string" ? filePath.trim() : "";
+      const unwrapped = trimmed ? unwrapFileUri(trimmed) : "";
+      if (
+        !trimmed ||
+        /[\u0000-\u001f\u007f]/.test(trimmed) ||
+        /[\u0000-\u001f\u007f]/.test(unwrapped) ||
+        isUnsafeRemotePath(trimmed) ||
+        !isAbsoluteLocalPath(unwrapped)
+      ) {
+        return {
+          ok: false,
+          reason: "Refusing to open non-local or invalid file path."
+        };
+      }
+      const uri = toFileUri(trimmed);
+      if (!uri.startsWith("file:///")) {
+        return {
+          ok: false,
+          reason: "Refusing to open non-local or invalid file path."
+        };
+      }
       try {
         window.sidecar.ui.toggleAuxPane({
           tabType: "fileView",
-          uri: toFileUri(filePath)
+          uri
         });
         return { ok: true };
       } catch {

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import { unwrapFileUri } from "../shared/paths.js";
+import { isUnsafeRemotePath, unwrapFileUri } from "../shared/paths.js";
 import type { SurfaceType } from "../shared/types.js";
 import { normalizeModelSelectionLabel } from "./transcriptParser.js";
 
@@ -297,12 +297,13 @@ function normalizeWorkspaceUris(
   const out: string[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
+    if (!candidate || isUnsafeRemotePath(candidate)) continue;
     const unwrapped = unwrapFileUri(candidate).trim();
-    if (!unwrapped) continue;
+    if (!unwrapped || isUnsafeRemotePath(unwrapped)) continue;
     const normalized = (
       normalizeWorkspacePath ? normalizeWorkspacePath(unwrapped) : unwrapped
     ).trim();
-    if (!normalized || seen.has(normalized)) continue;
+    if (!normalized || isUnsafeRemotePath(normalized) || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);
   }

@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import readline from "node:readline";
-import { isAbsoluteLocalPath, unwrapFileUri } from "../shared/paths.js";
+import {
+  isAbsoluteLocalPath,
+  isUnsafeRemotePath,
+  unwrapFileUri
+} from "../shared/paths.js";
 import { sanitizePreviewText } from "../shared/redact.js";
 import type {
   ChildConversationLink,
@@ -393,9 +397,11 @@ function extractPathFromArgs(args: Record<string, unknown>): string | null {
     args.Cwd
   ];
   for (const c of candidates) {
-    if (typeof c === "string" && c.trim()) {
-      const unwrapped = unwrapFileUri(c.trim());
-      if (isAbsoluteLocalPath(unwrapped)) {
+    if (typeof c === "string") {
+      const trimmed = c.trim();
+      if (!trimmed || isUnsafeRemotePath(trimmed)) continue;
+      const unwrapped = unwrapFileUri(trimmed);
+      if (unwrapped && !isUnsafeRemotePath(unwrapped) && isAbsoluteLocalPath(unwrapped)) {
         return unwrapped;
       }
     }
