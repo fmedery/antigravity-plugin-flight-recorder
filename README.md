@@ -4,15 +4,18 @@
 
 Flight Recorder is a **local-first Antigravity plugin with an interactive dashboard and chat tools** — all transcript parsing and SQLite indexing stay on your machine, with zero background network calls or telemetry. Choose **Pay-as-you-go / API** for estimated API-equivalent USD, or switch to **Google AI Plans** (Individual Free, Google AI Pro, Google AI Ultra) or **Business / Enterprise** (Business plan via Google Cloud / Gemini Enterprise Standard & Plus) to hide dollar guesses across both the dashboard and chat tools and measure **exact transcript-derived token shares** (`Window Share`, `Project Share`, `Context Share`) and **Fresh + Output** workload across **Antigravity 2.x (Hub)** and **Antigravity CLI (`agy`)** on **Windows, macOS, and Linux**.
 
-[Install](#installation--setup) · [Dashboard](#using-the-dashboard) · [Quota vs PAYG](#2-quota-plans-vs-pay-as-you-go) · [Asking in Chat](#asking-in-chat) · [Pricing](#pricing--rate-sources) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting) · [Updating](#updating--uninstalling)
+[When to Use](#when-to-use-flight-recorder) · [Install](#installation--setup) · [Updating](#updating--uninstalling) · [Dashboard](#using-the-dashboard) · [Asking in Chat](#asking-in-chat) · [Plans & Pricing](#plans--pricing) · [How It Works](#how-it-works) · [Privacy](#privacy--security) · [Troubleshooting](#troubleshooting)
 
 ![Flight Recorder Overview dashboard with unified 5-metric strip, 30-day Token Activity bar ribbon, Activity insights and model split, Top plugins and skills pills, and health-ring workspace card](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/all-projects.png)
 
-### What Flight Recorder Answers
+## When to Use Flight Recorder
 
-- **Which project or plugin burned my last 5-hour quota window or spend?** Open the glance-first **Overview** tab and its **Token activity** bar ribbon (`30m` / `Hourly` / `Daily` / `Weekly` / `Monthly` | `Cumulative`) across rolling `5h` / `Today` / `7d` / `30d` windows, or compare **Window Share**, **Fresh + Output** workload, and **Est. Cost** rolled up to each parent plugin and standalone skill.
-- **Why did tokens or latency spike in a chat?** Inspect turn-by-turn waterfalls separating model reasoning, thinking vs. reply tokens, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and calibrated per-chat context ceilings & true compactions.
-- **Which loaded skills or failing tools are wasting context?** Spot **Unused load** skills, duplicate **`N× read`** `SKILL.md` loads, and failing CLI/MCP calls with one-click **Troubleshoot With Agent** prompts.
+If you're asking:
+
+- **"Why is Antigravity slow or compacting so fast in this repo, and why did a single chat burn millions of tokens?"** — Inspect turn-by-turn waterfalls separating model reasoning, thinking vs. reply tokens, parallel tool batches, subagent / **Swarm** workers, user idle pauses, **Cache Miss** causes, and calibrated per-chat context ceilings & true compactions.
+- **"Which custom skills, `SKILL.md` files, or MCP servers are bloating our prompt cache?"** — Roll up token and cache carry to parent plugins and standalone skills, and spot **Unused load** skills, duplicate **`N× read`** `SKILL.md` loads, and failing CLI/MCP calls with one-click **Troubleshoot With Agent** prompts.
+- **"Which project or plugin burned my last 5-hour quota window or spend?"** — Open the glance-first **Overview** tab and its **Token activity** bar ribbon (`30m` / `Hourly` / `Daily` / `Weekly` / `Monthly` | `Cumulative`) across rolling `5h` / `Today` / `7d` / `30d` windows, or compare **Window Share**, **Fresh + Output** workload, and **Est. Cost**.
+- **"We want immediate developer visibility today with zero cloud infra setup or security/privacy review."** — Runs 100% locally inside Antigravity with built-in SQLite, prebuilt bundles, automatic history backfill, redacted previews, and zero background network calls or telemetry.
 
 ---
 
@@ -25,11 +28,9 @@ Flight Recorder is a **local-first Antigravity plugin with an interactive dashbo
 
 > **Zero build steps required:** prebuilt, self-contained server and UI bundles (`dist/`) are committed to the repository — **no `npm install`, TypeScript build, or Python is needed.**
 
-### Install
+### Install (Git Clone — Recommended)
 
 All Antigravity surfaces auto-discover plugins placed in your global plugins folder (`~/.gemini/config/plugins/flight-recorder` on macOS/Linux, `%USERPROFILE%\.gemini\config\plugins\flight-recorder` on Windows) — no `agy` CLI required.
-
-#### Option 1: Git Clone (Recommended — easy 1-command updates)
 
 **macOS / Linux (Terminal):**
 ```bash
@@ -45,6 +46,9 @@ git clone https://github.com/fmedery/antigravity-plugin-flight-recorder "$HOME\.
 ```cmd
 git clone https://github.com/fmedery/antigravity-plugin-flight-recorder "%USERPROFILE%\.gemini\config\plugins\flight-recorder"
 ```
+
+<details>
+<summary>Other install options (Download ZIP, Antigravity CLI <code>agy</code>, or Ask in Chat)</summary>
 
 #### Option 2: Download ZIP (no Git or terminal needed)
 
@@ -64,11 +68,13 @@ agy plugin install https://github.com/fmedery/antigravity-plugin-flight-recorder
 
 #### Option 4: Ask Antigravity in Chat *(unsandboxed only)*
 
-> **Note:** Antigravity's terminal sandbox blocks network access and writes outside your workspace, so this option only works if you approve running the command outside the sandbox. If sandboxed, use Option 1 or 2 above.
+> **Note:** Antigravity's terminal sandbox blocks network access and writes outside your workspace, so this option only works if you approve running the command outside the sandbox. If sandboxed, use Git Clone or Download ZIP above.
 
 Paste this prompt into any Antigravity conversation:
 
 > Install `https://github.com/fmedery/antigravity-plugin-flight-recorder` into my global Antigravity plugins folder as `flight-recorder`.
+
+</details>
 
 ### Verify & Open
 
@@ -80,6 +86,95 @@ Paste this prompt into any Antigravity conversation:
    - **From chat:** ask *"Open Flight Recorder to inspect this project"*.
 
 Existing chats are backfilled automatically on the first scan, so you see your project history immediately.
+
+---
+
+## Updating & Uninstalling
+
+> **Your data is safe across upgrades, re-clones, and uninstalls:** Indexed history, custom model pricing rules, and project reassignments live outside both the plugin folder and `~/.gemini/` in an OS-standard per-user data directory (requiring zero administrator rights):
+> - **macOS:** `~/Library/Application Support/flight-recorder`
+> - **Linux:** `~/.local/share/flight-recorder` (or `$XDG_DATA_HOME/flight-recorder`)
+> - **Windows:** `%LOCALAPPDATA%\flight-recorder`
+>
+> You can override this location anytime with `FLIGHT_RECORDER_DATA_DIR` (or `--data-dir`). On first launch with an empty OS data directory, Flight Recorder automatically performs a safe one-time migration from legacy `${PLUGIN_DATA}` or `~/.gemini/flight-recorder-data` directories. Unlike Antigravity's built-in `${PLUGIN_DATA}` (which is cleared on plugin uninstall), deleting/renaming/re-cloning the plugin folder or uninstalling and reinstalling the plugin never deletes your data.
+
+You can check whether a newer version is available anytime by clicking **Updates** in the top-right of the Flight Recorder dashboard (manual check only; for Git installs, it also gives you a copyable `git -C ... pull` command for your exact folder). Because prebuilt `dist/` bundles are committed to the repository, **no `npm install` or build step is needed** after updating.
+
+### Git Pull (Recommended)
+
+If you installed via Git clone:
+
+1. **Pull the latest changes:**
+   - **macOS / Linux (Terminal):**
+     ```bash
+     git -C ~/.gemini/config/plugins/flight-recorder pull --ff-only
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     git -C "$HOME\.gemini\config\plugins\flight-recorder" pull --ff-only
+     ```
+   - **Windows (Command Prompt / `cmd.exe`):**
+     ```cmd
+     git -C "%USERPROFILE%\.gemini\config\plugins\flight-recorder" pull --ff-only
+     ```
+
+   <details>
+   <summary>If <code>git pull</code> fails due to local changes or line-ending conflicts</summary>
+
+   If a previous update or local edit left modified files in the deployed plugin folder, reset it cleanly to `origin/main` (your SQLite index and pricing settings are stored elsewhere and won't be touched):
+
+   - **macOS / Linux:**
+     ```bash
+     git -C ~/.gemini/config/plugins/flight-recorder fetch origin && git -C ~/.gemini/config/plugins/flight-recorder reset --hard origin/main
+     ```
+   - **Windows (PowerShell):**
+     ```powershell
+     git -C "$HOME\.gemini\config\plugins\flight-recorder" fetch origin; git -C "$HOME\.gemini\config\plugins\flight-recorder" reset --hard origin/main
+     ```
+
+   </details>
+
+2. **Restart Antigravity:** fully **quit and reopen Antigravity** so it loads the updated dashboard, server, hooks, and skill.
+3. **Verify:** open the dashboard and click **Updates** to confirm you are on the latest version (and optionally **Rescan**).
+
+<details>
+<summary>Other update options (Download ZIP, Customizations / <code>agy</code> CLI, or Ask in Chat)</summary>
+
+#### Option 2: Download ZIP (no Git or terminal needed)
+
+If you originally installed via ZIP (clicking **Updates** shows ZIP instructions because there is no `.git` folder):
+
+- **Replace with a new ZIP:** download the latest ZIP from GitHub (**Code → Download ZIP**), replace your `flight-recorder` plugins folder so `plugin.json` sits directly at `.../plugins/flight-recorder/plugin.json`, and quit & reopen Antigravity.
+- **Or switch to Git once** (so future updates are one command — your indexed data and pricing remain intact):
+  - **macOS / Linux:**
+    ```bash
+    rm -rf ~/.gemini/config/plugins/flight-recorder && git clone https://github.com/fmedery/antigravity-plugin-flight-recorder ~/.gemini/config/plugins/flight-recorder
+    ```
+  - **Windows (PowerShell):**
+    ```powershell
+    Remove-Item -Recurse -Force "$HOME\.gemini\config\plugins\flight-recorder"; git clone https://github.com/fmedery/antigravity-plugin-flight-recorder "$HOME\.gemini\config\plugins\flight-recorder"
+    ```
+
+#### Option 3: Antigravity Customizations, CLI (`agy`), or local dev install
+
+- **Antigravity Customizations / Marketplace:** update directly from **Left Sidebar → Customizations → Installed**.
+- **Antigravity CLI (`agy`):** re-run `agy plugin install https://github.com/fmedery/antigravity-plugin-flight-recorder`, then quit and reopen Antigravity.
+- **Local checkout linked with `npm run install-plugin`:** run `git pull` in your repo checkout (plus `npm run build` if you are editing TypeScript/React source), then quit and reopen Antigravity.
+
+#### Option 4: Ask Antigravity in Chat *(unsandboxed only)*
+
+> **Note:** Requires approving network and `~/.gemini/config/plugins/` access outside the terminal sandbox. If sandboxed, use Git Pull or Download ZIP above.
+
+Paste this prompt into any Antigravity conversation, then quit and reopen Antigravity:
+
+> Update my `flight-recorder` plugin in my global Antigravity plugins folder to the latest version from `https://github.com/fmedery/antigravity-plugin-flight-recorder`.
+
+</details>
+
+### Uninstall
+
+- **In Antigravity 2.x:** open **Left Sidebar → Customizations → Flight Recorder** to disable or uninstall it.
+- **Optional — remove the local index & hook log:** delete your per-user Flight Recorder data directory (`~/Library/Application Support/flight-recorder` on macOS, `~/.local/share/flight-recorder` or `$XDG_DATA_HOME/flight-recorder` on Linux, `%LOCALAPPDATA%\flight-recorder` on Windows), or your `FLIGHT_RECORDER_DATA_DIR` path if customized.
 
 ---
 
@@ -103,17 +198,7 @@ Opens with a unified **5-metric strip** — **Total Tokens** (with color-coded c
 | **Plugins & Models** | The global **parent-first plugin & skill leaderboard** (with expandable child breakdown and error drawers) and full **Model Mix** across all projects. |
 | **Recent Chats** | Latest chats across all projects (with quiet `Running` / `Killed` status pills when active or stopped) — click one to open its timeline, or click the jump icon to open it in Antigravity. |
 
-### 2. Quota Plans vs. Pay-as-you-go
-
-Individual subscriptions (**Individual Free**, **Google AI Pro**, **Google AI Ultra**) and organization licenses (**Business plan via Google Cloud** with **Gemini Enterprise Standard & Plus** pooled seat credits) do not bill per-token API USD directly, and internal provider quota weights or org seat-credit pools are not exposed to local plugins. When you select **`Google AI Plans`** or **`Business / Enterprise`** in **Pricing** (turning the topbar button into **`Plan: Google AI`** or **`Plan: Business / Enterprise`**), Flight Recorder hides dollar estimates and `Unpriced` warnings across **both the dashboard and MCP chat tools**, replacing them with **100% exact metrics computed directly from local transcripts**:
-
-- **Fresh + Output KPI & Delta:** tracks exact uncached new input + generated output tokens (excluding lightweight prompt cache reads) alongside `vs prior 5h` / `vs yesterday` / `vs prior 7d` deltas.
-- **Exact Token Shares (`Window Share`, `Project Share`, `Context Share`):** replaces per-row `$` amounts in Projects, Chats, Plugins/Skills drilldowns, Tools, and chat tool answers with exact percentages (`row tokens ÷ scope total tokens`, with full numerator ÷ denominator breakdown on hover) and sorts rankings by **Fresh + Output**, **Context Tokens**, or **Active Time**.
-- **Consumption-based billing & switching anytime:** use **Pay-as-you-go / API** if you are billed by token consumption (API, Google Cloud / Gemini Enterprise Pay-as-you-go with `$0` seat fee, AI credit overages, or opt-in token-billed third-party partner models). Your local per-model USD rates stay saved in SQLite when switching between modes, and any prior `Free`, `AI Pro`, `Ultra 5x`, or `Ultra 20x` selection automatically migrates to **Google AI Plans**.
-
-![Quota Plan mode dashboard showing Plan Google AI topbar button, 5h rolling quota window, unified Fresh + Output metric, and exact Window Share table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/quota-plan-mode.png)
-
-### 3. Plugins & Skills leaderboard
+### 2. Plugins & Skills leaderboard
 
 Available globally on the **Plugins & Models** tab as well as per-project and per-chat — this is where most optimization starts:
 
@@ -126,7 +211,7 @@ Available globally on the **Plugins & Models** tab as well as per-project and pe
 
 ![Plugins and Skills leaderboard with unified metric strip, active Gemini 4 and Claude 5.5 model mix, waste badges, and expanded Superpowers error trace](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/plugins-leaderboard.png)
 
-### 4. Project view
+### 3. Project view
 
 KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-coded cache-hit status pill), **Active Time**, **Context Health** (with color-coded `% <80%` status pill), **Est. Cost** (or **Fresh + Output** on quota plans).
 
@@ -138,7 +223,7 @@ KPIs: **Chats** (incl. subagents and **Swarms**), **Total Tokens** (with color-c
 
 ![Project view with annotated KPIs, active Gemini 4 model mix, and grouped chats with Swarm badge and expanded subagents](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/project-view.png)
 
-### 5. Chat view
+### 4. Chat view
 
 KPIs: **Active Time**, **Turns & Wait**, **Tokens & Cache** (with color-coded cache-hit status pill, calibrated peak context, and thinking token share when reported), **Est. Cost** (or **Fresh + Output** on quota plans), plus quiet **`Running`** / **`Killed`** status badges when a chat is live or was terminated. Use **Reassign** to move a chat to a different project if it was attributed to the wrong workspace, or **Open chat** to jump back into that Antigravity thread. For **Swarm** sessions, **Swarm Coordinator** / **Swarm Worker** badges, expandable worker chips with inline model pills, and a **Combined Swarm** vs. **Coordinator only** KPI toggle let you inspect team totals or coordinator overhead alone.
 
@@ -179,9 +264,25 @@ You don't have to open the dashboard. Ask your agent directly — the bundled `f
 
 ---
 
-## Pricing & Rate Sources
+## Plans & Pricing
 
-Costs are **local API-equivalent USD estimates** calculated per 1M **uncached input / cached read / output** tokens — they are **never fetched live** and do **not** represent official Antigravity subscription, enterprise license, quota, or AI-credit billing.
+### Quota Plans vs. Pay-as-you-go
+
+Individual subscriptions (**Individual Free**, **Google AI Pro**, **Google AI Ultra** — 5-hour & weekly quotas) and organization licenses (**Business plan via Google Cloud** with **Gemini Enterprise Standard & Plus** pooled seat credits) do not bill per-token API USD directly, and internal provider quota weights or org seat-credit pools are not exposed to local plugins.
+
+In the **Pricing** modal, pick your Antigravity billing mode (stored locally in `tracker.sqlite` inside your per-user Flight Recorder data directory):
+
+- **Individual / Google AI Plans** & **Business / Gemini Enterprise** — Turns the topbar button into **`Plan: Google AI`** or **`Plan: Business / Enterprise`**, hides dollar estimates and `Unpriced` alerts across **both the dashboard and MCP chat tools**, and replaces them with **100% exact metrics computed directly from local transcripts**:
+  - **Fresh + Output KPI & Delta:** tracks exact uncached new input + generated output tokens (excluding lightweight prompt cache reads) alongside `vs prior 5h` / `vs yesterday` / `vs prior 7d` deltas.
+  - **Exact Token Shares (`Window Share`, `Project Share`, `Context Share`):** replaces per-row `$` amounts in Projects, Chats, Plugins/Skills drilldowns, Tools, and chat tool answers with exact percentages (`row tokens ÷ scope total tokens`, with full numerator ÷ denominator breakdown on hover) and sorts rankings by **Fresh + Output**, **Context Tokens**, or **Active Time**.
+- **Pay-as-you-go / API** — Use for consumption-based billing (API, Google Cloud / Gemini Enterprise Pay-as-you-go with `$0` seat fee, AI credit overages, or opt-in token-billed third-party partner models) using local per-1M USD **Est. Cost** rates.
+- **Switch anytime:** Your local per-model USD rates stay saved in SQLite when switching between modes, and any prior `Free`, `AI Pro`, `Ultra 5x`, or `Ultra 20x` selection automatically migrates to **Google AI Plans**.
+
+![Quota Plan mode dashboard showing Plan Google AI topbar button, 5h rolling quota window, unified Fresh + Output metric, and exact Window Share table](https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/docs/screenshots/quota-plan-mode.png)
+
+### Model Rate Sources (Pay-as-you-go)
+
+In **Pay-as-you-go / API** mode, costs are **local API-equivalent USD estimates** calculated per 1M **uncached input / cached read / output** tokens — they are **never fetched live** and do **not** represent official Antigravity subscription, enterprise license, quota, or AI-credit billing.
 
 On first run, automatically on upgrade (non-destructively, without touching user-edited or deleted rules), or via **Reset Defaults**, Flight Recorder loads verified static reference rules in [src/shared/pricing.ts](./src/shared/pricing.ts) from official provider API documentation (verified **2026-11-28**):
 
@@ -198,11 +299,6 @@ On first run, automatically on upgrade (non-destructively, without touching user
 | Legacy Gemini (`3.8/3.6/3.5/3.1/3/2.5/2.0` & `4-argon`) | Retired | `$0.10–$2.00` | `$0.01–$0.20` | `$0.40–$12.00` | [Google Gemini API Pricing](https://ai.google.dev/gemini-api/docs/pricing) (standard / intro tier) |
 | Legacy Claude (`4.8/4.7/4.6/4.5/4`) | Retired | `$1.00–$15.00` | `$0.10–$1.50` | `$5.00–$75.00` | [Anthropic Claude API Pricing](https://platform.claude.com/docs/en/about-claude/pricing) (standard) |
 
-- **1-click local Billing Plan selector:** In the **Pricing** modal, pick your Antigravity billing mode:
-  - **Pay-as-you-go / API** — Consumption-based billing (API, Google Cloud / Gemini Enterprise Pay-as-you-go, AI credit overages, or token-billed third-party models) using local per-1M USD **Est. Cost** rates.
-  - **Individual / Google AI Plans** — Individual Free, Google AI Pro, and Google AI Ultra (5-hour & weekly quotas).
-  - **Business / Gemini Enterprise** — Business plan via Google Cloud (Gemini Enterprise Standard & Plus with pooled seat credits).
-  On **Google AI Plans** and **Business / Enterprise**, USD estimates and `Unpriced` alerts are hidden across both the dashboard and chat tools and replaced by exact transcript-derived token metrics (**Fresh + Output** workload and **Window Share** / **Project Share** / **Context Share** percentages). All settings are stored locally in `tracker.sqlite` inside your per-user Flight Recorder data directory, and prior `Free` / `AI Pro` / `Ultra 5x` / `Ultra 20x` selections migrate seamlessly to **Google AI Plans**.
 - **No guessed prices:** Any unlisted or internal model alias without a published API price stays **`Unpriced`** rather than being guessed.
 - **Clickable source attribution:** Click **Pricing** (or any `Unpriced` badge) to inspect each rule's **Source** (`Gemini API`, `Anthropic API`, `Custom`, or `Custom (edited)` — built-in source badges link directly to the official rate docs), edit built-in rates, or add custom rules. If you re-add a deleted built-in model from the unpriced banner, its exact official rate and source badge are restored automatically. All overrides are stored locally in `tracker.sqlite` inside your per-user Flight Recorder data directory.
 
@@ -251,90 +347,6 @@ See [SECURITY.md](./SECURITY.md) for the full audit table.
 - **A recent chat is missing:** click **Rescan**, and check the time-range filter isn't hiding it.
 - **A chat is under the wrong project:** open the chat and use **Reassign**.
 - **Models show `Unpriced`:** if you are on **Google AI Plans** (Free, AI Pro, AI Ultra) or **Business / Enterprise** (Gemini Enterprise Standard & Plus), select your plan in **Pricing** to hide USD estimates and track exact token shares instead; if you are on **Pay-as-you-go / API**, click **Pricing** (or the unpriced badge) to add per-1M USD rates for those model families.
-
----
-
-## Updating & Uninstalling
-
-> **Your data is safe across upgrades, re-clones, and uninstalls:** Indexed history, custom model pricing rules, and project reassignments live outside both the plugin folder and `~/.gemini/` in an OS-standard per-user data directory (requiring zero administrator rights):
-> - **macOS:** `~/Library/Application Support/flight-recorder`
-> - **Linux:** `~/.local/share/flight-recorder` (or `$XDG_DATA_HOME/flight-recorder`)
-> - **Windows:** `%LOCALAPPDATA%\flight-recorder`
->
-> You can override this location anytime with `FLIGHT_RECORDER_DATA_DIR` (or `--data-dir`). On first launch with an empty OS data directory, Flight Recorder automatically performs a safe one-time migration from legacy `${PLUGIN_DATA}` or `~/.gemini/flight-recorder-data` directories. Unlike Antigravity's built-in `${PLUGIN_DATA}` (which is cleared on plugin uninstall), deleting/renaming/re-cloning the plugin folder or uninstalling and reinstalling the plugin never deletes your data.
-
-You can check whether a newer version is available anytime by clicking **Updates** in the top-right of the Flight Recorder dashboard (manual check only; for Git installs, it also gives you a copyable `git -C ... pull` command for your exact folder). Because prebuilt `dist/` bundles are committed to the repository, **no `npm install` or build step is needed** after updating.
-
-### Option 1: Git Pull (Recommended)
-
-If you installed via Git clone:
-
-1. **Pull the latest changes:**
-   - **macOS / Linux (Terminal):**
-     ```bash
-     git -C ~/.gemini/config/plugins/flight-recorder pull --ff-only
-     ```
-   - **Windows (PowerShell):**
-     ```powershell
-     git -C "$HOME\.gemini\config\plugins\flight-recorder" pull --ff-only
-     ```
-   - **Windows (Command Prompt / `cmd.exe`):**
-     ```cmd
-     git -C "%USERPROFILE%\.gemini\config\plugins\flight-recorder" pull --ff-only
-     ```
-
-   <details>
-   <summary>If <code>git pull</code> fails due to local changes or line-ending conflicts</summary>
-
-   If a previous update or local edit left modified files in the deployed plugin folder, reset it cleanly to `origin/main` (your SQLite index and pricing settings are stored elsewhere and won't be touched):
-
-   - **macOS / Linux:**
-     ```bash
-     git -C ~/.gemini/config/plugins/flight-recorder fetch origin && git -C ~/.gemini/config/plugins/flight-recorder reset --hard origin/main
-     ```
-   - **Windows (PowerShell):**
-     ```powershell
-     git -C "$HOME\.gemini\config\plugins\flight-recorder" fetch origin; git -C "$HOME\.gemini\config\plugins\flight-recorder" reset --hard origin/main
-     ```
-
-   </details>
-
-2. **Restart Antigravity:** fully **quit and reopen Antigravity** so it loads the updated dashboard, server, hooks, and skill.
-3. **Verify:** open the dashboard and click **Updates** to confirm you are on the latest version (and optionally **Rescan**).
-
-### Option 2: Download ZIP (no Git or terminal needed)
-
-If you originally installed via ZIP (clicking **Updates** shows ZIP instructions because there is no `.git` folder):
-
-- **Replace with a new ZIP:** download the latest ZIP from GitHub (**Code → Download ZIP**), replace your `flight-recorder` plugins folder so `plugin.json` sits directly at `.../plugins/flight-recorder/plugin.json`, and quit & reopen Antigravity.
-- **Or switch to Git once** (so future updates are one command — your indexed data and pricing remain intact):
-  - **macOS / Linux:**
-    ```bash
-    rm -rf ~/.gemini/config/plugins/flight-recorder && git clone https://github.com/fmedery/antigravity-plugin-flight-recorder ~/.gemini/config/plugins/flight-recorder
-    ```
-  - **Windows (PowerShell):**
-    ```powershell
-    Remove-Item -Recurse -Force "$HOME\.gemini\config\plugins\flight-recorder"; git clone https://github.com/fmedery/antigravity-plugin-flight-recorder "$HOME\.gemini\config\plugins\flight-recorder"
-    ```
-
-### Option 3: Antigravity Customizations, CLI (`agy`), or local dev install
-
-- **Antigravity Customizations / Marketplace:** update directly from **Left Sidebar → Customizations → Installed**.
-- **Antigravity CLI (`agy`):** re-run `agy plugin install https://github.com/fmedery/antigravity-plugin-flight-recorder`, then quit and reopen Antigravity.
-- **Local checkout linked with `npm run install-plugin`:** run `git pull` in your repo checkout (plus `npm run build` if you are editing TypeScript/React source), then quit and reopen Antigravity.
-
-### Option 4: Ask Antigravity in Chat *(unsandboxed only)*
-
-> **Note:** Requires approving network and `~/.gemini/config/plugins/` access outside the terminal sandbox. If sandboxed, use Option 1 or 2 above.
-
-Paste this prompt into any Antigravity conversation, then quit and reopen Antigravity:
-
-> Update my `flight-recorder` plugin in my global Antigravity plugins folder to the latest version from `https://github.com/fmedery/antigravity-plugin-flight-recorder`.
-
-### Uninstall
-
-- **In Antigravity 2.x:** open **Left Sidebar → Customizations → Flight Recorder** to disable or uninstall it.
-- **Optional — remove the local index & hook log:** delete your per-user Flight Recorder data directory (`~/Library/Application Support/flight-recorder` on macOS, `~/.local/share/flight-recorder` or `$XDG_DATA_HOME/flight-recorder` on Linux, `%LOCALAPPDATA%\flight-recorder` on Windows), or your `FLIGHT_RECORDER_DATA_DIR` path if customized.
 
 ---
 
