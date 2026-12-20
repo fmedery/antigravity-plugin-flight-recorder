@@ -6,6 +6,13 @@ import {
   unwrapFileUri
 } from "../shared/paths.js";
 import { sanitizePreviewText } from "../shared/redact.js";
+import {
+  applyAgentTake,
+  parseCommandResult,
+  triageCommandFailure,
+  triageToolFailure,
+  type ErrorTriage
+} from "../shared/errorTriage.js";
 import type {
   ChildConversationLink,
   SwarmRole,
@@ -45,6 +52,12 @@ export interface ParsedToolCallRaw {
   estResultTokens: number;
   isError: boolean;
   errorPreview: string | null;
+  /** Shell exit code for run_command results, when present. */
+  exitCode?: number | null;
+  /** Verdict/headline/explanation for failed or non-zero-exit tool results. */
+  errorTriage?: ErrorTriage | null;
+  /** First sentences of the agent's next message after this result (errors/expected only). */
+  agentTake?: string | null;
 }
 
 export interface ParsedPlannerStepRaw {
@@ -294,6 +307,22 @@ function extractGenericHeaders(content: string): {
   return { createdAtMs, completedAtMs, body };
 }
 
+/** First one or two sentences of a planner message (visible content, else thinking summary). */
+function previewAgentText(content: unknown, thinking: unknown): string | null {
+  const pick = [content, thinking]
+    .map((v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim() : ""))
+    .find((v) => v.length >= 15);
+  if (!pick) return null;
+  const clean = sanitizePreviewText(pick, 600).replace(/[*_`#>]+/g, "").trim();
+  const sentences = clean.match(/[^.!?]+[.!?]+(?:\s|$)/g);
+  // Drop trailing fragments (e.g. leftovers of stripped code spans).
+  const kept = sentences
+    ? sentences.slice(0, 2).filter((s, i) => i === 0 || s.trim().length >= 12)
+    : null;
+  const head = kept ? kept.join("").trim() : clean;
+  return head.length > 260 ? `${head.slice(0, 257).trimEnd()}...` : head || null;
+}
+
 function detectToolError(status: string | undefined, body: string): {
   isError: boolean;
   errorPreview: string | null;
@@ -301,27 +330,43 @@ function detectToolError(status: string | undefined, body: string): {
   if (status === "ERROR") {
     return {
       isError: true,
-      errorPreview: makePreview(body || "Step status ERROR", 180)
+      errorPreview: makePreview(body || "Step status ERROR", 500)
     };
   }
-  const exitCodeMatch = body.match(/Command exited with code ([1-9]\d*)/);
+  // Only inspect the *leading* status line of a tool result. Tool outputs
+  // (file contents, grep matches, logs) routinely contain error-looking text
+  // such as "isError: true" or "Command exited with code 1"; scanning the
+  // whole body produced false-positive errors on successful steps.
+  const trimmed = body.trimStart();
+  const firstLine = trimmed.split(/\r?\n/, 1)[0] ?? "";
+
+  const exitCodeMatch = firstLine.match(/^Command exited with code (\d+)/);
   if (exitCodeMatch) {
-    return {
-      isError: true,
-      errorPreview: makePreview(body, 180)
-    };
+    return Number(exitCodeMatch[1]) !== 0
+      ? { isError: true, errorPreview: makePreview(trimmed, 500) }
+      : { isError: false, errorPreview: null };
   }
-  if (
-    body.startsWith("Encountered error in tool execution") ||
-    /"isError"\s*:\s*true/.test(body) ||
-    /isError:\s*true/.test(body)
-  ) {
-    return {
-      isError: true,
-      errorPreview: makePreview(body, 180)
-    };
+  if (/^Encountered error in (?:tool|step) execution/.test(firstLine)) {
+    return { isError: true, errorPreview: makePreview(trimmed, 500) };
+  }
+  if (/^isError:\s*true\b/.test(firstLine) || isJsonErrorResult(trimmed)) {
+    return { isError: true, errorPreview: makePreview(trimmed, 500) };
   }
   return { isError: false, errorPreview: null };
+}
+
+/** True when the body is a JSON object (e.g. an MCP result) with top-level isError === true. */
+function isJsonErrorResult(trimmed: string): boolean {
+  if (!trimmed.startsWith("{") || !/"isError"\s*:\s*true/.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as { isError?: unknown };
+    return parsed !== null && typeof parsed === "object" && parsed.isError === true;
+  } catch {
+    // Truncated or non-JSON: accept only when isError appears at the top of the object.
+    return /^\{\s*"isError"\s*:\s*true/.test(trimmed);
+  }
 }
 
 const skillFrontmatterCache = new Map<string, string | null>();
@@ -673,6 +718,7 @@ export async function parseTranscriptFile(
 ): Promise<ParsedTranscript> {
   const turns: ParsedTurnRaw[] = [];
   const plannerSteps: ParsedPlannerStepRaw[] = [];
+  const plannerTexts: Array<{ stepIndex: number; turnIndex: number; text: string | null }> = [];
   const toolCalls: ParsedToolCallRaw[] = [];
   const candidatePaths: string[] = [];
   const modelsSet = new Set<string>();
@@ -764,7 +810,10 @@ export async function parseTranscriptFile(
         resultBytes: 0,
         estResultTokens: 0,
         isError: false,
-        errorPreview: null
+        errorPreview: null,
+        exitCode: null,
+        errorTriage: null,
+        agentTake: null
       });
     }
   };
@@ -905,6 +954,11 @@ export async function parseTranscriptFile(
         toolCallCount: calls.length,
         status: typeof raw.status === "string" ? raw.status : "DONE"
       });
+      plannerTexts.push({
+        stepIndex,
+        turnIndex: currentTurnIndex,
+        text: previewAgentText(raw.content, raw.thinking)
+      });
 
       for (const tc of calls) {
         const toolName =
@@ -937,7 +991,23 @@ export async function parseTranscriptFile(
 
       const resultBytes = Buffer.byteLength(body, "utf8");
       const estResultTokens = Math.ceil(resultBytes / 4);
-      const { isError, errorPreview } = detectToolError(raw.status, body);
+      const { isError: baseIsError, errorPreview: basePreview } = detectToolError(
+        raw.status,
+        body
+      );
+      const { exitCode, output: commandOutput } = parseCommandResult(body);
+      let errorTriage: ErrorTriage | null = null;
+      if (exitCode !== null && exitCode !== 0) {
+        const commandLine =
+          typeof pending.args.CommandLine === "string" ? pending.args.CommandLine : "";
+        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput);
+      } else if (baseIsError) {
+        errorTriage = triageToolFailure(pending.toolName, body);
+      }
+      const isError = errorTriage ? errorTriage.verdict === "error" : baseIsError;
+      const errorPreview = errorTriage
+        ? (basePreview ?? makePreview(body, 500))
+        : basePreview;
       const classified = classifyTool(pending.toolName, pending.args, body);
       recordSwarmToolSignals(pending.toolName, pending.args, classified);
 
@@ -966,13 +1036,36 @@ export async function parseTranscriptFile(
         resultBytes,
         estResultTokens,
         isError,
-        errorPreview
-      });
+        errorPreview: isError ? errorPreview : null,
+        exitCode,
+        errorTriage,
+        agentTake: null,
+        // Kept until the post-pass decides (agent take may downgrade to expected).
+        ...(errorTriage ? { rawErrorPreview: errorPreview } : {})
+      } as ParsedToolCallRaw);
     }
   }
 
   // Handle any tool calls whose GENERIC result wasn't flushed yet (active/in-flight chat).
   flushPendingTools();
+
+  // Attach the agent's reaction (next non-empty planner message in the same
+  // turn, within 3 planner steps) to every triaged result, and let it
+  // downgrade test/command failures the agent explicitly called expected.
+  for (const tc of toolCalls) {
+    const withRaw = tc as ParsedToolCallRaw & { rawErrorPreview?: string | null };
+    const rawPreview = withRaw.rawErrorPreview ?? null;
+    delete withRaw.rawErrorPreview;
+    if (!tc.errorTriage) continue;
+    const next = plannerTexts
+      .filter((p) => p.turnIndex === tc.turnIndex && p.stepIndex > tc.stepIndex)
+      .slice(0, 3)
+      .find((p) => p.text);
+    tc.agentTake = next?.text ?? null;
+    tc.errorTriage = applyAgentTake(tc.errorTriage, tc.agentTake);
+    tc.isError = tc.errorTriage.verdict === "error";
+    tc.errorPreview = tc.isError ? rawPreview : null;
+  }
 
   const firstPrompt = turns.find((t) => t.promptText && t.promptText !== "(implicit start)");
   const hasExplicitUserPrompt = Boolean(firstPrompt);

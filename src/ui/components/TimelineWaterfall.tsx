@@ -1,11 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { pathTailSegments } from "../../shared/paths";
+import type { ErrorTriage } from "../../shared/errorTriage";
 import type {
   PlannerStepRecord,
   ToolCallRecord,
+  TroubleshootPromptOptions,
   TurnRecord
 } from "../../shared/types";
-import { fmtBytes, fmtDuration, fmtK } from "../format";
+import {
+  buildGoogleSearchUrl,
+  buildStepErrorPrompt,
+  explainToolError,
+  fmtBytes,
+  fmtDuration,
+  fmtK,
+  summarizeToolError
+} from "../format";
 import { buildModelColorMap, getModelColor } from "../modelColors";
 
 interface Props {
@@ -13,6 +23,14 @@ interface Props {
   plannerSteps: PlannerStepRecord[];
   toolCalls: ToolCallRecord[];
   highlightStepIndex?: number | null;
+  conversationTitle?: string;
+  conversationId?: string;
+  projectPath?: string;
+  canSendMessage?: boolean;
+  canStartConversation?: boolean;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 interface WaterfallItem {
@@ -32,8 +50,32 @@ interface WaterfallItem {
   compoundedTokens: number;
   argsPreview: string;
   why: string;
+  isError?: boolean;
+  toolName?: string;
+  targetPath?: string | null;
+  errorText?: string;
+  triage?: ErrorTriage | null;
+  agentTake?: string | null;
   isParallelBatch?: boolean;
   parallelFactor?: number;
+}
+
+/** Short neutral badge labels for results that exited non-zero but are not failures. */
+const EXPECTED_BADGE: Record<string, string> = {
+  no_match: "No match",
+  differences: "Differs",
+  condition_false: "False",
+  probe_not_found: "Not found",
+  tests_failed: "Expected fail",
+  command_failed: "Expected fail"
+};
+
+type TurnFilter = "attention" | "all";
+
+interface ErrorOutcome {
+  kind: "recovered" | "failed_again" | "moved_on" | "turn_ended";
+  stepIndex?: number;
+  itemId?: string;
 }
 
 interface TurnGroup {
@@ -50,7 +92,15 @@ export const TimelineWaterfall: React.FC<Props> = ({
   turns,
   plannerSteps,
   toolCalls,
-  highlightStepIndex
+  highlightStepIndex,
+  conversationTitle,
+  conversationId,
+  projectPath,
+  canSendMessage = false,
+  canStartConversation = false,
+  onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const { turnGroups, allItems, modelColors } = useMemo(() => {
     const flatItems: WaterfallItem[] = [];
@@ -209,6 +259,9 @@ export const TimelineWaterfall: React.FC<Props> = ({
               tBadge = "Error";
               tBadgeVariant = "danger";
               barColor = "var(--chart-error)";
+            } else if (tc.errorTriage?.verdict === "expected") {
+              tBadge = EXPECTED_BADGE[tc.errorTriage.kind] ?? "Expected";
+              tBadgeVariant = "neutral";
             } else if (tc.category === "skill") {
               tBadge = "Skill";
               tBadgeVariant = "warning";
@@ -285,6 +338,12 @@ export const TimelineWaterfall: React.FC<Props> = ({
                   : tc.attributedInputTokens > 0
                     ? `Attributed +${fmtK(tc.attributedInputTokens)} new tokens (+${fmtK(tc.compoundedCacheTokens)} cache carry)`
                     : tc.argsPreview || "Executed tool step",
+              isError: tc.isError,
+              toolName: tc.toolName,
+              targetPath: tc.targetPath,
+              errorText: tc.errorPreview ?? undefined,
+              triage: tc.errorTriage ?? null,
+              agentTake: tc.agentTake ?? null,
               isParallelBatch: batchTools.length > 1,
               parallelFactor: parallelRatio
             };
@@ -333,10 +392,61 @@ export const TimelineWaterfall: React.FC<Props> = ({
     return null;
   });
 
+  // For each failed tool step, work out what the agent did next in the same
+  // turn: retried the same call (and whether it then worked), moved on, or
+  // stopped. This is what answers "did this error matter?".
+  const errorOutcomes = useMemo(() => {
+    const map = new Map<string, ErrorOutcome>();
+    for (const group of turnGroups) {
+      const tools = group.items.filter((it) => it.kind === "tool");
+      tools.forEach((it, idx) => {
+        if (!it.isError) return;
+        const later = tools.slice(idx + 1);
+        const retry = later.find(
+          (n) =>
+            n.toolName === it.toolName &&
+            (it.targetPath && n.targetPath
+              ? n.targetPath === it.targetPath
+              : n.argsPreview === it.argsPreview)
+        );
+        if (retry) {
+          map.set(it.id, {
+            kind: retry.isError ? "failed_again" : "recovered",
+            stepIndex: retry.stepIndex,
+            itemId: retry.id
+          });
+        } else if (later.length > 0) {
+          map.set(it.id, { kind: "moved_on" });
+        } else {
+          map.set(it.id, { kind: "turn_ended" });
+        }
+      });
+    }
+    return map;
+  }, [turnGroups]);
+
+  const isRecovered = (it: WaterfallItem) =>
+    errorOutcomes.get(it.id)?.kind === "recovered";
+
+  const [globalErrorsOnly, setGlobalErrorsOnly] = useState(false);
+  // Per-turn step filter: only steps needing attention, or all errors.
+  const [turnErrorsOnly, setTurnErrorsOnly] = useState<Map<number, TurnFilter>>(
+    () => new Map()
+  );
+
   useEffect(() => {
     if (highlightStepIndex === undefined || highlightStepIndex === null) return;
     const target = allItems.find((it) => it.stepIndex === highlightStepIndex);
     if (!target) return;
+    if (!target.isError) {
+      setGlobalErrorsOnly(false);
+      setTurnErrorsOnly((prev) => {
+        if (!prev.has(target.turnIndex)) return prev;
+        const next = new Map(prev);
+        next.delete(target.turnIndex);
+        return next;
+      });
+    }
     setExpandedTurns((prev) => {
       if (prev.has(target.turnIndex)) return prev;
       const next = new Set(prev);
@@ -353,6 +463,11 @@ export const TimelineWaterfall: React.FC<Props> = ({
       </div>
     );
   }
+
+  const totalErrorCount = turnGroups.reduce((s, g) => s + g.errorCount, 0);
+  const visibleTurnGroups = globalErrorsOnly
+    ? turnGroups.filter((g) => g.errorCount > 0)
+    : turnGroups;
 
   const allTurnsExpanded =
     turnGroups.length > 0 &&
@@ -375,6 +490,55 @@ export const TimelineWaterfall: React.FC<Props> = ({
     }
   };
 
+  const toggleGlobalErrorsOnly = () => {
+    setGlobalErrorsOnly((prev) => {
+      const next = !prev;
+      if (next) {
+        setExpandedTurns((prevExp) => {
+          const expanded = new Set(prevExp);
+          for (const g of turnGroups) {
+            if (g.errorCount > 0) expanded.add(g.turn.turnIndex);
+          }
+          return expanded;
+        });
+      }
+      return next;
+    });
+  };
+
+  const jumpToItem = (itemId: string) => {
+    const target = allItems.find((it) => it.id === itemId);
+    if (!target) return;
+    if (!target.isError) {
+      setGlobalErrorsOnly(false);
+      setTurnErrorsOnly((prev) => {
+        if (!prev.has(target.turnIndex)) return prev;
+        const next = new Map(prev);
+        next.delete(target.turnIndex);
+        return next;
+      });
+    }
+    setSelectedId(itemId);
+  };
+
+  const toggleTurnFilter = (
+    turnIndex: number,
+    mode: TurnFilter,
+    attentionItems: WaterfallItem[]
+  ) => {
+    const turningOn = turnErrorsOnly.get(turnIndex) !== mode;
+    setTurnErrorsOnly((prev) => {
+      const next = new Map(prev);
+      if (turningOn) next.set(turnIndex, mode);
+      else next.delete(turnIndex);
+      return next;
+    });
+    // With a single step needing attention, open it straight away.
+    if (turningOn && mode === "attention" && attentionItems.length === 1) {
+      setSelectedId(attentionItems[0].id);
+    }
+  };
+
   return (
     <div className="panel">
       <div className="panel-header">
@@ -391,19 +555,35 @@ export const TimelineWaterfall: React.FC<Props> = ({
             Each row is a user turn. Click a turn to inspect its model and tool steps.
           </span>
         </div>
-        {turnGroups.length > 1 && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={toggleAllTurns}
-          >
-            {allTurnsExpanded ? "Collapse all" : `Expand all (${turnGroups.length})`}
-          </button>
+        {(totalErrorCount > 0 || turnGroups.length > 1) && (
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            {totalErrorCount > 0 && (
+              <button
+                type="button"
+                className={`btn btn-sm wf-error-filter-btn ${globalErrorsOnly ? "active" : ""}`}
+                aria-pressed={globalErrorsOnly}
+                onClick={toggleGlobalErrorsOnly}
+              >
+                {globalErrorsOnly
+                  ? `Showing errors (${totalErrorCount})`
+                  : `Errors only (${totalErrorCount})`}
+              </button>
+            )}
+            {turnGroups.length > 1 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={toggleAllTurns}
+              >
+                {allTurnsExpanded ? "Collapse all" : `Expand all (${turnGroups.length})`}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
       <div>
-        {turnGroups.map(
+        {visibleTurnGroups.map(
           ({
             turn,
             items,
@@ -415,6 +595,20 @@ export const TimelineWaterfall: React.FC<Props> = ({
           }) => {
             const isTurnOpen = expandedTurns.has(turn.turnIndex);
             const activeSub = `${fmtDuration(turn.modelMs)} model · ${fmtDuration(turn.toolWallMs)} tools`;
+            const turnFilter: TurnFilter | null = globalErrorsOnly
+              ? "all"
+              : (turnErrorsOnly.get(turn.turnIndex) ?? null);
+            const errorItems = items.filter((it) => it.isError);
+            const attentionItems = errorItems.filter((it) => !isRecovered(it));
+            const recoveredCount = errorItems.length - attentionItems.length;
+            const visibleItems =
+              turnFilter === "attention"
+                ? attentionItems
+                : turnFilter === "all"
+                  ? errorItems
+                  : items;
+            const stepList = (list: WaterfallItem[]) =>
+              list.map((it) => `Step ${it.stepIndex} (${it.toolName || it.name})`).join(", ");
 
             return (
               <React.Fragment key={turn.turnIndex}>
@@ -426,7 +620,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
 
                 <button
                   type="button"
-                  className="wf-turn-row"
+                  className={`wf-turn-row ${errorCount > 0 ? "has-errors" : ""}`}
                   aria-expanded={isTurnOpen}
                   onClick={() => toggleTurn(turn.turnIndex)}
                 >
@@ -446,8 +640,23 @@ export const TimelineWaterfall: React.FC<Props> = ({
                   </span>
 
                   <span className="wf-turn-meta tabular">
-                    {errorCount > 0 && (
-                      <span className="badge badge-danger">{errorCount} err</span>
+                    {attentionItems.length > 0 && (
+                      <span
+                        className="badge badge-danger"
+                        title={`Not followed by a successful retry: ${stepList(attentionItems)}`}
+                      >
+                        {attentionItems.length === 1
+                          ? `Step ${attentionItems[0].stepIndex} needs attention`
+                          : `${attentionItems.length} need attention`}
+                      </span>
+                    )}
+                    {recoveredCount > 0 && (
+                      <span
+                        className="badge badge-neutral"
+                        title={`Retried successfully: ${stepList(errorItems.filter(isRecovered))}`}
+                      >
+                        {recoveredCount} recovered
+                      </span>
                     )}
                     {cacheMissCount > 0 && (
                       <span className="badge badge-warning">Cache miss</span>
@@ -545,12 +754,37 @@ export const TimelineWaterfall: React.FC<Props> = ({
                           Error
                         </span>
                       </div>
-                      <span className="tabular" style={{ color: "var(--txt-tertiary)" }}>
-                        0s → {fmtDuration(turnTimelineMs)}
-                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        {attentionItems.length > 0 && !globalErrorsOnly && (
+                          <button
+                            type="button"
+                            className={`wf-turn-error-filter ${turnFilter === "attention" ? "active" : ""}`}
+                            aria-pressed={turnFilter === "attention"}
+                            onClick={() =>
+                              toggleTurnFilter(turn.turnIndex, "attention", attentionItems)
+                            }
+                          >
+                            Needs attention ({attentionItems.length})
+                            {turnFilter === "attention" ? " ✓" : ""}
+                          </button>
+                        )}
+                        {errorCount > 0 && !globalErrorsOnly && recoveredCount > 0 && (
+                          <button
+                            type="button"
+                            className={`wf-turn-error-filter is-secondary ${turnFilter === "all" ? "active" : ""}`}
+                            aria-pressed={turnFilter === "all"}
+                            onClick={() => toggleTurnFilter(turn.turnIndex, "all", attentionItems)}
+                          >
+                            All errors ({errorCount}){turnFilter === "all" ? " ✓" : ""}
+                          </button>
+                        )}
+                        <span className="tabular" style={{ color: "var(--txt-tertiary)" }}>
+                          0s → {fmtDuration(turnTimelineMs)}
+                        </span>
+                      </div>
                     </div>
 
-                    {items.length === 0 ? (
+                    {visibleItems.length === 0 ? (
                       <div
                         style={{
                           padding: "10px 12px",
@@ -561,19 +795,20 @@ export const TimelineWaterfall: React.FC<Props> = ({
                         No step telemetry recorded for this turn.
                       </div>
                     ) : (
-                      items.map((item) => {
+                      visibleItems.map((item) => {
                         const leftPct = Math.max(
                           0,
                           Math.min(97, (item.activeOffsetMs / turnTimelineMs) * 100)
                         );
                         const widthPct = Math.max(
-                          1.5,
+                          item.isError ? 2.5 : 1.5,
                           Math.min(
                             100 - leftPct,
                             (item.durationMs / turnTimelineMs) * 100
                           )
                         );
                         const isSelected = selectedId === item.id;
+                        const recovered = item.isError && isRecovered(item);
 
                         return (
                           <React.Fragment key={item.id}>
@@ -585,23 +820,38 @@ export const TimelineWaterfall: React.FC<Props> = ({
                                   prev === item.id ? null : item.id
                                 )
                               }
-                              className={`wf-row ${isSelected ? "selected" : ""}`}
+                              className={`wf-row ${isSelected ? "selected" : ""} ${item.isError ? "is-error" : ""} ${recovered ? "is-recovered" : ""}`}
                             >
                               <div className="wf-label">
                                 <span
-                                  className="truncate"
-                                  style={{ fontWeight: isSelected ? 600 : 400 }}
+                                  className={`truncate ${item.isError && !recovered ? "wf-label-name-error" : ""}`}
+                                  style={{
+                                    fontWeight: isSelected || (item.isError && !recovered) ? 600 : 400
+                                  }}
                                   title={item.name}
                                 >
                                   {item.name}
                                 </span>
-                                <span className={`badge badge-${item.badgeVariant}`}>
-                                  {item.badge}
-                                </span>
+                                {item.isError ? (
+                                  <span
+                                    className={`badge ${recovered ? "badge-neutral" : "badge-danger wf-badge-attention"}`}
+                                    title={
+                                      recovered
+                                        ? "Failed, then the agent retried successfully"
+                                        : "Failed and was not followed by a successful retry"
+                                    }
+                                  >
+                                    {recovered ? "Recovered" : "Needs attention"}
+                                  </span>
+                                ) : (
+                                  <span className={`badge badge-${item.badgeVariant}`}>
+                                    {item.badge}
+                                  </span>
+                                )}
                               </div>
                               <div className="wf-track">
                                 <div
-                                  className="wf-bar"
+                                  className={`wf-bar ${item.isError ? "is-error" : ""}`}
                                   style={{
                                     left: `${leftPct.toFixed(2)}%`,
                                     width: `${widthPct.toFixed(2)}%`,
@@ -617,35 +867,8 @@ export const TimelineWaterfall: React.FC<Props> = ({
                               </div>
                             </button>
 
-                            {isSelected && (
-                              <div className="wf-step-detail">
-                                <div className="wf-step-detail-main">
-                                  <div>
-                                    <span
-                                      className={`badge badge-${item.badgeVariant}`}
-                                      style={{ marginRight: 6 }}
-                                    >
-                                      Step {item.stepIndex}
-                                    </span>
-                                    <span style={{ color: "var(--txt-secondary)" }}>
-                                      {item.why}
-                                    </span>
-                                  </div>
-                                  {item.argsPreview && (
-                                    <div
-                                      className="truncate"
-                                      style={{
-                                        marginTop: 3,
-                                        color: "var(--txt-tertiary)",
-                                        fontSize: 11,
-                                        fontFamily: "monospace"
-                                      }}
-                                      title={item.argsPreview}
-                                    >
-                                      {item.argsPreview}
-                                    </div>
-                                  )}
-                                </div>
+                            {isSelected && (() => {
+                              const metrics = (
                                 <div className="wf-step-detail-metrics tabular">
                                   <span>
                                     Duration: <strong>{fmtDuration(item.displayDurationMs ?? item.durationMs)}</strong>
@@ -663,8 +886,245 @@ export const TimelineWaterfall: React.FC<Props> = ({
                                     </span>
                                   )}
                                 </div>
-                              </div>
-                            )}
+                              );
+
+                              if (!item.isError) {
+                                const expectedTriage =
+                                  item.triage?.verdict === "expected" ? item.triage : null;
+                                return (
+                                  <div className="wf-step-detail">
+                                    <div className="wf-step-detail-main">
+                                      <div>
+                                        <span
+                                          className={`badge badge-${item.badgeVariant}`}
+                                          style={{ marginRight: 6 }}
+                                        >
+                                          Step {item.stepIndex}
+                                        </span>
+                                        <span style={{ color: "var(--txt-secondary)" }}>
+                                          {expectedTriage ? expectedTriage.headline : item.why}
+                                        </span>
+                                      </div>
+                                      {item.argsPreview && (
+                                        <div
+                                          className="truncate"
+                                          style={{
+                                            marginTop: 3,
+                                            color: "var(--txt-tertiary)",
+                                            fontSize: 11,
+                                            fontFamily: "monospace"
+                                          }}
+                                          title={item.argsPreview}
+                                        >
+                                          {item.argsPreview}
+                                        </div>
+                                      )}
+                                      {expectedTriage && (
+                                        <dl className="wf-err-facts" style={{ marginTop: 6 }}>
+                                          {expectedTriage.explanation && (
+                                            <>
+                                              <dt>Why</dt>
+                                              <dd>{expectedTriage.explanation}</dd>
+                                            </>
+                                          )}
+                                          {item.agentTake && (
+                                            <>
+                                              <dt>Agent</dt>
+                                              <dd className="wf-err-take">“{item.agentTake}”</dd>
+                                            </>
+                                          )}
+                                        </dl>
+                                      )}
+                                    </div>
+                                    {metrics}
+                                  </div>
+                                );
+                              }
+
+                              const rawError = item.errorText || item.why;
+                              const triage = item.triage ?? null;
+                              const summary = triage
+                                ? { headline: triage.headline, detail: triage.detail }
+                                : summarizeToolError(rawError);
+                              const fallbackExplanation = triage
+                                ? null
+                                : explainToolError(rawError, item.toolName);
+                              const whyText = triage?.explanation ?? fallbackExplanation?.explanation ?? null;
+                              const whyTitle = triage ? null : (fallbackExplanation?.title ?? null);
+                              const outcome = errorOutcomes.get(item.id);
+                              // Only offer web search when the error has a real,
+                              // searchable signature (error code / exception class).
+                              const searchQuery = triage?.searchQuery ?? null;
+                              const showSearch = Boolean(onOpenExternalUrl && searchQuery);
+
+                              return (
+                                <div className="wf-step-detail is-error">
+                                  <div className="wf-step-detail-main">
+                                    <dl className="wf-err-facts">
+                                      <dt>Tried</dt>
+                                      <dd>
+                                        <span className="badge badge-danger" style={{ marginRight: 6 }}>
+                                          Step {item.stepIndex}
+                                        </span>
+                                        <code className="wf-err-attempt" title={item.argsPreview || item.name}>
+                                          {item.toolName || item.name}
+                                          {item.argsPreview ? ` · ${item.argsPreview}` : ""}
+                                        </code>
+                                      </dd>
+
+                                      <dt>Failed</dt>
+                                      <dd>
+                                        <div className="wf-err-headline">{summary.headline}</div>
+                                        {summary.detail && (
+                                          <div className="wf-err-detail">{summary.detail}</div>
+                                        )}
+                                      </dd>
+
+                                      {whyText && (
+                                        <>
+                                          <dt>Why</dt>
+                                          <dd className="wf-err-why">
+                                            {whyTitle && <strong>{whyTitle}. </strong>}
+                                            {whyText}
+                                          </dd>
+                                        </>
+                                      )}
+
+                                      {item.agentTake && (
+                                        <>
+                                          <dt>Agent</dt>
+                                          <dd className="wf-err-take" title="The agent's next message after this result">
+                                            “{item.agentTake}”
+                                          </dd>
+                                        </>
+                                      )}
+
+                                      {outcome && (
+                                        <>
+                                          <dt>Next</dt>
+                                          <dd>
+                                            {outcome.kind === "recovered" && (
+                                              <span className="wf-err-outcome is-ok">
+                                                ✓ Recovered — retried at{" "}
+                                                <button
+                                                  type="button"
+                                                  className="wf-link-btn"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    jumpToItem(outcome.itemId!);
+                                                  }}
+                                                >
+                                                  Step {outcome.stepIndex}
+                                                </button>{" "}
+                                                and it succeeded. Likely harmless.
+                                              </span>
+                                            )}
+                                            {outcome.kind === "failed_again" && (
+                                              <span className="wf-err-outcome is-bad">
+                                                ✗ Failed again at{" "}
+                                                <button
+                                                  type="button"
+                                                  className="wf-link-btn"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    jumpToItem(outcome.itemId!);
+                                                  }}
+                                                >
+                                                  Step {outcome.stepIndex}
+                                                </button>
+                                                . Worth investigating.
+                                              </span>
+                                            )}
+                                            {outcome.kind === "moved_on" && (
+                                              <span className="wf-err-outcome">
+                                                Not retried — the agent continued with other steps.
+                                              </span>
+                                            )}
+                                            {outcome.kind === "turn_ended" && (
+                                              <span className="wf-err-outcome is-bad">
+                                                The turn ended right after this error.
+                                              </span>
+                                            )}
+                                          </dd>
+                                        </>
+                                      )}
+                                    </dl>
+
+                                    <details className="wf-err-raw">
+                                      <summary>Full error output</summary>
+                                      <pre>{rawError}</pre>
+                                    </details>
+
+                                    {(onTroubleshootPrompt || showSearch || onCopyText) && (
+                                      <div className="wf-error-actions">
+                                        {onTroubleshootPrompt && (
+                                          <button
+                                            type="button"
+                                            className="wf-link-btn"
+                                            title={
+                                              canStartConversation
+                                                ? "Create a new conversation with this question and open it"
+                                                : undefined
+                                            }
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              const toolLabel = item.toolName || item.name;
+                                              onTroubleshootPrompt(
+                                                buildStepErrorPrompt({
+                                                  stepIndex: item.stepIndex,
+                                                  toolName: toolLabel,
+                                                  errorText: rawError,
+                                                  argsPreview: item.argsPreview || undefined,
+                                                  conversationTitle,
+                                                  conversationId
+                                                }),
+                                                {
+                                                  title: `Explain Step ${item.stepIndex} error (${toolLabel})`,
+                                                  sourceConversationId: conversationId,
+                                                  projectPath
+                                                }
+                                              );
+                                            }}
+                                          >
+                                            {canStartConversation
+                                              ? "Ask agent in new chat"
+                                              : canSendMessage
+                                                ? "Ask agent about this"
+                                                : "Copy question for agent"}
+                                          </button>
+                                        )}
+                                        {showSearch && searchQuery && (
+                                          <button
+                                            type="button"
+                                            className="wf-link-btn"
+                                            title={`Search Google for: ${searchQuery}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onOpenExternalUrl!(buildGoogleSearchUrl(searchQuery));
+                                            }}
+                                          >
+                                            Search the web for “{searchQuery}”
+                                          </button>
+                                        )}
+                                        {onCopyText && (
+                                          <button
+                                            type="button"
+                                            className="wf-link-btn"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              onCopyText(rawError, "Copied error text to clipboard.");
+                                            }}
+                                          >
+                                            Copy error
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {metrics}
+                                </div>
+                              );
+                            })()}
                           </React.Fragment>
                         );
                       })

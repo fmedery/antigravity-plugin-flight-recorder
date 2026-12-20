@@ -14,6 +14,9 @@ import {
 } from "../src/server/analytics.js";
 import { createTrackerAppService } from "../src/server/appService.js";
 import {
+  canUseConversationService,
+  createAntigravityConversation,
+  fetchConversationProjectMeta,
   fetchSidebarConversationTitles,
   isLoopbackAddress,
   type SidebarConversationTitle
@@ -1404,5 +1407,160 @@ test("UI components render Conversations standalone badge/subtitle and Scope lab
     assert.match(chatHtml, /Scope:\s*<strong>Conversations<\/strong>\s*\(standalone\)/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("canUseConversationService, fetchConversationProjectMeta, and createAntigravityConversation talk to loopback ConversationService", async () => {
+  assert.equal(
+    canUseConversationService({ lsAddress: "127.0.0.1:50557", csrfToken: "tok" }),
+    true
+  );
+  assert.equal(
+    canUseConversationService({ lsAddress: "example.com:50557", csrfToken: "tok" }),
+    false
+  );
+  assert.equal(
+    canUseConversationService({ lsAddress: "127.0.0.1:50557", csrfToken: "" }),
+    false
+  );
+
+  const seen: Array<{
+    url: string | undefined;
+    headers: http.IncomingHttpHeaders;
+    body: Record<string, unknown>;
+  }> = [];
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<
+        string,
+        unknown
+      >;
+      seen.push({ url: req.url, headers: req.headers, body });
+
+      if (req.url === "/product.v1.ConversationService/GetConversation") {
+        if (body.conversationId === "conv-project") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              metadata: { projectId: "proj-123", environmentId: "env-456" }
+            })
+          );
+          return;
+        }
+        if (body.conversationId === "conv-standalone") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              metadata: { projectId: "outside-of-project", environmentId: "env-ignored" }
+            })
+          );
+          return;
+        }
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "not found" }));
+        return;
+      }
+
+      if (req.url === "/product.v1.ConversationService/CreateConversation") {
+        if (req.headers["x-antigravity-csrf-token"] !== "valid-tok") {
+          res.writeHead(403, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "forbidden" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            conversation: {
+              id: "new-conv-789",
+              annotations: { title: body.title ?? "" },
+              state: { summary: "Auto summary" }
+            }
+          })
+        );
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+  });
+
+  await new Promise<void>((resolvePromise) => {
+    server.listen(0, "127.0.0.1", () => resolvePromise());
+  });
+
+  try {
+    const addr = server.address() as { port: number };
+    const lsAddress = `127.0.0.1:${addr.port}`;
+
+    const meta = await fetchConversationProjectMeta("conv-project", {
+      lsAddress,
+      csrfToken: "valid-tok"
+    });
+    assert.deepEqual(meta, { projectId: "proj-123", environmentId: "env-456" });
+
+    const standaloneMeta = await fetchConversationProjectMeta("conv-standalone", {
+      lsAddress,
+      csrfToken: "valid-tok"
+    });
+    assert.equal(standaloneMeta, null);
+
+    const missingMeta = await fetchConversationProjectMeta("conv-missing", {
+      lsAddress,
+      csrfToken: "valid-tok"
+    });
+    assert.equal(missingMeta, null);
+
+    const created = await createAntigravityConversation(
+      {
+        prompt: "Explain Step 213 error",
+        title: "Explain Step 213 error (run_command)",
+        projectId: "proj-123",
+        environmentId: "env-456",
+        tags: ["flight-recorder"]
+      },
+      { lsAddress, csrfToken: "valid-tok" }
+    );
+    assert.deepEqual(created, {
+      conversationId: "new-conv-789",
+      title: "Explain Step 213 error (run_command)"
+    });
+
+    const createReq = seen.find(
+      (r) => r.url === "/product.v1.ConversationService/CreateConversation"
+    );
+    assert.ok(createReq);
+    assert.equal(createReq.headers["connect-protocol-version"], "1");
+    assert.equal(createReq.headers["x-antigravity-csrf-token"], "valid-tok");
+    assert.deepEqual(createReq.body.prompt, [{ text: "Explain Step 213 error" }]);
+    assert.equal(createReq.body.title, "Explain Step 213 error (run_command)");
+    assert.equal(createReq.body.projectId, "proj-123");
+    assert.equal(createReq.body.environmentId, "env-456");
+    assert.deepEqual(createReq.body.tags, ["flight-recorder"]);
+
+    await assert.rejects(
+      () =>
+        createAntigravityConversation(
+          { prompt: "Hello" },
+          { lsAddress: "example.com:8080", csrfToken: "valid-tok" }
+        ),
+      /non-loopback/i
+    );
+
+    await assert.rejects(
+      () =>
+        createAntigravityConversation(
+          { prompt: "Hello" },
+          { lsAddress, csrfToken: "wrong-tok" }
+        ),
+      /HTTP 403/
+    );
+  } finally {
+    await new Promise<void>((resolvePromise) => {
+      server.close(() => resolvePromise());
+    });
   }
 });

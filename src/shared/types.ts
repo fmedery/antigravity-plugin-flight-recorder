@@ -1,3 +1,6 @@
+import type { ErrorTriage } from "./errorTriage.js";
+
+
 export type SurfaceType = "antigravity" | "cli" | "ide" | "unknown";
 
 export type SwarmRole = "coordinator" | "worker";
@@ -160,6 +163,12 @@ export interface ToolCallRecord {
   compoundedCacheTokens: number;
   isError: boolean;
   errorPreview: string | null;
+  /** Shell exit code for run_command results, when present. */
+  exitCode?: number | null;
+  /** Verdict, headline, explanation and search query for failed / non-zero-exit results. */
+  errorTriage?: ErrorTriage | null;
+  /** First sentences of the agent's next message after this result (triaged results only). */
+  agentTake?: string | null;
 }
 
 export interface PlannerStepRecord {
@@ -213,6 +222,10 @@ export interface ToolErrorSample {
   toolName: string;
   target: string | null;
   count: number;
+  /** Short triaged headline for the error, when available. */
+  headline?: string;
+  /** Clean web-search query, only when the error has a searchable signature. */
+  searchQuery?: string;
   conversationId?: string;
   conversationTitle?: string;
   stepIndex?: number;
@@ -492,6 +505,19 @@ export interface DashboardData {
   unpricedModels: string[];
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
+  canStartConversation?: boolean;
+}
+
+export interface StartConversationResult {
+  ok: boolean;
+  conversationId: string;
+  title: string | null;
+}
+
+export interface TroubleshootPromptOptions {
+  title?: string;
+  sourceConversationId?: string;
+  projectPath?: string;
 }
 
 export type PluginInstallMethod = "git" | "marketplace" | "zip";

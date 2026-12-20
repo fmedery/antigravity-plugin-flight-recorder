@@ -150,6 +150,11 @@ import type {
   TimeRangeWindow,
   ToolErrorSample
 } from "../shared/types.js";
+import { redactSecrets } from "../shared/redact.js";
+export {
+  explainToolError,
+  type ToolErrorExplanation
+} from "../shared/errorTriage.js";
 export {
   formatPluginOriginScope,
   type PluginOriginScopeMeta
@@ -600,6 +605,192 @@ export interface ErrorBadgeGuidance {
   remediation: string;
 }
 
+const GENERIC_BUILTIN_TOOLS = new Set([
+  "run_command",
+  "read_file",
+  "write_file",
+  "edit_file",
+  "list_dir",
+  "find_by_name",
+  "grep_search"
+]);
+
+export function buildErrorSearchQuery(
+  errorText: string,
+  options?: { toolName?: string; includeAntigravityContext?: boolean }
+): string {
+  const redacted = redactSecrets(errorText || "");
+  const trimmedRaw = redacted.trim();
+  const wasTruncated = /(?:\.{3}|…)$/.test(trimmedRaw);
+
+  let cleaned = trimmedRaw;
+  let prev = "";
+  while (cleaned !== prev) {
+    prev = cleaned;
+    cleaned = cleaned.replace(
+      /^(?:encountered error in step execution|encountered error in tool execution|error)\s*:\s*/i,
+      ""
+    );
+  }
+
+  cleaned = cleaned
+    .replace(
+      /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      " "
+    )
+    .replace(/(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]+/g, " ")
+    .replace(/\b[A-Za-z]:\\[^\s"'`<>:;,)]+/g, " ")
+    .replace(/\[REDACTED\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (wasTruncated) {
+    cleaned = cleaned.replace(/(?:\.{3}|…)+$/, "").trim();
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    if (words.length >= 4) {
+      words.pop();
+      cleaned = words.join(" ");
+    }
+  }
+
+  if (cleaned.length > 130) {
+    const sliced = cleaned.slice(0, 130);
+    const lastSpace = sliced.lastIndexOf(" ");
+    cleaned = (lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trim();
+  }
+
+  const toolName = options?.toolName?.trim();
+  const needsAntigravity =
+    Boolean(options?.includeAntigravityContext) ||
+    /\b(?:pre-tool hook|plan mode|exit_plan_mode|antigravity|sidecar)\b/i.test(
+      cleaned
+    );
+
+  if (!cleaned) {
+    return `${toolName || "Antigravity"} error`;
+  }
+
+  if (needsAntigravity) {
+    if (!/\bantigravity\b/i.test(cleaned)) {
+      return `Antigravity ${cleaned}`;
+    }
+    return cleaned;
+  }
+
+  if (
+    toolName &&
+    !GENERIC_BUILTIN_TOOLS.has(toolName.toLowerCase()) &&
+    !cleaned.toLowerCase().includes(toolName.toLowerCase())
+  ) {
+    return `${toolName} ${cleaned}`;
+  }
+
+  return cleaned;
+}
+
+export function buildGoogleSearchUrl(query: string): string {
+  return `https://www.google.com/search?q=${encodeURIComponent(query.trim())}`;
+}
+
+export interface ToolErrorSummary {
+  /** Short, human-readable failure reason (e.g. "Exit code 1", "Plan mode is on"). */
+  headline: string;
+  /** Most relevant supporting text (first output, rest of message), or null. */
+  detail: string | null;
+}
+
+function clipAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const sliced = text.slice(0, max);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > max * 0.5 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+}
+
+/**
+ * Turns a raw (whitespace-collapsed) tool error preview into a headline and a
+ * short detail line, so the timeline can say *what* failed instead of dumping
+ * the whole tool output.
+ */
+export function summarizeToolError(errorText: string): ToolErrorSummary {
+  let text = (errorText || "").replace(/\s+/g, " ").trim();
+  let prev = "";
+  while (text !== prev) {
+    prev = text;
+    text = text
+      .replace(/^encountered error in (?:step|tool) execution\s*:\s*/i, "")
+      .trim();
+  }
+  if (!text) return { headline: "Tool returned an error", detail: null };
+
+  const exit = text.match(/^Command exited with code (\d+)\.?\s*/i);
+  if (exit) {
+    const rest = text
+      .slice(exit[0].length)
+      .replace(/^Command output:\s*/i, "")
+      .trim();
+    if (exit[1] === "0") {
+      return {
+        headline: "Command completed (exit code 0)",
+        detail: rest ? clipAtWord(rest, 220) : null
+      };
+    }
+    return {
+      headline: `Command failed (exit code ${exit[1]})`,
+      detail: rest ? clipAtWord(rest, 220) : null
+    };
+  }
+
+  const hook = text.match(/^tool call denied by pre-tool hook\s*:\s*/i);
+  if (hook) {
+    const rest = text.slice(hook[0].length).trim();
+    const sentence = rest.match(/^(.+?[.!?])(?:\s|$)/);
+    const headline = sentence ? sentence[1] : clipAtWord(rest, 120);
+    const remainder = rest.slice(headline.length).trim();
+    return {
+      headline: `Blocked by hook: ${headline}`,
+      detail: remainder ? clipAtWord(remainder, 220) : null
+    };
+  }
+
+  const sentence = text.match(/^(.{8,160}?[.!?])(?:\s|$)/);
+  if (sentence) {
+    const remainder = text.slice(sentence[1].length).trim();
+    return {
+      headline: sentence[1],
+      detail: remainder ? clipAtWord(remainder, 220) : null
+    };
+  }
+  if (text.length <= 160) return { headline: text, detail: null };
+  return { headline: clipAtWord(text, 120), detail: clipAtWord(text, 340) };
+}
+
+export function buildStepErrorPrompt(input: {
+  stepIndex: number;
+  toolName: string;
+  errorText: string;
+  argsPreview?: string;
+  conversationTitle?: string;
+  conversationId?: string;
+}): string {
+  const locationParts = [
+    input.conversationTitle ? `conversation "${input.conversationTitle}"` : "",
+    input.conversationId ? `(${input.conversationId.slice(0, 8)})` : ""
+  ].filter(Boolean);
+  const locationSuffix =
+    locationParts.length > 0 ? ` in ${locationParts.join(" ")}` : "";
+  const lines = [
+    `Help me explain the error on Step ${input.stepIndex} (${input.toolName})${locationSuffix}.`
+  ];
+  if (input.argsPreview && input.argsPreview.trim()) {
+    lines.push(`Arguments: ${input.argsPreview.trim()}`);
+  }
+  lines.push(`Error: ${(input.errorText || "Tool returned an error.").trim()}`);
+  lines.push(
+    "Please explain what caused this error, whether it is benign/self-recovered or needs attention, and what concrete fix to apply if needed."
+  );
+  return lines.join("\n");
+}
+
 function detectSampleRemediation(
   kind: ErrorBadgeKind,
   samples?: ToolErrorSample[]
@@ -609,6 +800,26 @@ function detectSampleRemediation(
     .map((s) => `${s.toolName} ${s.target ?? ""} ${s.message}`)
     .join(" ");
 
+  if (/plan mode is on|plan mode is read-only|exit_plan_mode/i.test(combined)) {
+    return "Plan mode is read-only, so file-editing and mutating tool calls are denied until the plan is finished and exit_plan_mode is called. Usually benign if the agent recovered on the next step.";
+  }
+  if (/denied by pre-tool hook|blocked by .*hook|pre_tool_use/i.test(combined)) {
+    return "A configured pre-tool hook rejected this tool call based on workspace policy or safety rules. Check the hook message for which rule triggered.";
+  }
+  if (
+    /\bsandbox\b|operation not permitted|read-only file system|bypasssandbox|network access.*disabled/i.test(
+      combined
+    )
+  ) {
+    return "The command hit a terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.";
+  }
+  if (
+    /\b(?:429|rate limit|too many requests|quota exceeded|resource_exhausted)\b/i.test(
+      combined
+    )
+  ) {
+    return "The upstream API or model rejected the request due to rate limiting or quota exhaustion. Wait briefly before retrying or switch models/accounts.";
+  }
   if (
     /\b(?:command not found|not recognized as|unknown option|unknown flag|unrecognized option|invalid argument|usage:)\b/i.test(
       combined

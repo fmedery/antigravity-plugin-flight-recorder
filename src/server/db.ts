@@ -63,10 +63,36 @@ import type {
   ToolCategory,
   TurnRecord
 } from "../shared/types.js";
+import type { ErrorTriage } from "../shared/errorTriage.js";
 import type { SidebarConversationTitle } from "./conversationTitles.js";
 import { extractUnavailableModelError } from "./transcriptParser.js";
 
-export const ENRICHMENT_SCHEMA_VERSION = "2";
+export const ENRICHMENT_SCHEMA_VERSION = "4";
+
+function parseErrorTriageJson(raw: unknown): ErrorTriage | null {
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<ErrorTriage>;
+    if (
+      parsed &&
+      (parsed.verdict === "error" || parsed.verdict === "expected") &&
+      typeof parsed.headline === "string"
+    ) {
+      return {
+        verdict: parsed.verdict,
+        kind: typeof parsed.kind === "string" ? parsed.kind : "unknown",
+        headline: parsed.headline,
+        detail: typeof parsed.detail === "string" ? parsed.detail : null,
+        explanation: typeof parsed.explanation === "string" ? parsed.explanation : null,
+        searchQuery: typeof parsed.searchQuery === "string" ? parsed.searchQuery : null,
+        ...(parsed.internal ? { internal: true } : {})
+      };
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
 
 export interface HookEventRow {
   id: number;
@@ -471,6 +497,15 @@ export class TrackerDatabase {
       this.db.exec(
         "ALTER TABLE tool_calls ADD COLUMN child_conversation_ids_json TEXT NOT NULL DEFAULT '[]';"
       );
+    }
+    for (const [colName, colDef] of [
+      ["exit_code", "INTEGER"],
+      ["error_triage_json", "TEXT"],
+      ["agent_take", "TEXT"]
+    ] as const) {
+      if (!tcCols.some((c) => c.name === colName)) {
+        this.db.exec(`ALTER TABLE tool_calls ADD COLUMN ${colName} ${colDef};`);
+      }
     }
 
     const pricingCols = this.db
@@ -1137,8 +1172,9 @@ export class TrackerDatabase {
           tool_name, category, mcp_server, skill_name, skill_plugin, target_path,
           child_conversation_id, child_conversation_ids_json, started_at_ms, completed_at_ms, duration_ms,
           args_preview, result_bytes, est_result_tokens, attributed_input_tokens,
-          compounded_cache_tokens, is_error, error_preview
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          compounded_cache_tokens, is_error, error_preview,
+          exit_code, error_triage_json, agent_take
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const tc of input.toolCalls) {
         const serializedLinks =
@@ -1170,7 +1206,10 @@ export class TrackerDatabase {
           tc.attributedInputTokens,
           tc.compoundedCacheTokens,
           tc.isError ? 1 : 0,
-          tc.errorPreview
+          tc.errorPreview,
+          tc.exitCode ?? null,
+          tc.errorTriage ? JSON.stringify(tc.errorTriage) : null,
+          tc.agentTake ?? null
         );
       }
 
@@ -1368,7 +1407,11 @@ export class TrackerDatabase {
         attributedInputTokens: Number(r.attributed_input_tokens),
         compoundedCacheTokens: Number(r.compounded_cache_tokens),
         isError: Number(r.is_error) === 1,
-        errorPreview: r.error_preview ? String(r.error_preview) : null
+        errorPreview: r.error_preview ? String(r.error_preview) : null,
+        exitCode:
+          r.exit_code !== null && r.exit_code !== undefined ? Number(r.exit_code) : null,
+        errorTriage: parseErrorTriageJson(r.error_triage_json),
+        agentTake: r.agent_take ? String(r.agent_take) : null
       };
     });
   }

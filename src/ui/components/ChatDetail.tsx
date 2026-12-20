@@ -3,7 +3,8 @@ import type {
   BillingPlanId,
   ConversationDetail,
   ModelAvailabilitySignal,
-  ModelPricingRule
+  ModelPricingRule,
+  TroubleshootPromptOptions
 } from "../../shared/types";
 import {
   getBillingPlanOption,
@@ -32,12 +33,15 @@ interface Props {
   latestGlobalActivityMs?: number;
   knownProjects: string[];
   canSendMessage: boolean;
+  canStartConversation?: boolean;
   initialHighlightStep?: number | null;
   onAssignProject: (conversationId: string, projectPath: string) => Promise<void>;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
   onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: () => void;
-  onTroubleshootPrompt?: (prompt: string) => void;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 type ChatTab = "timeline" | "tokens" | "plugins";
@@ -52,12 +56,15 @@ export const ChatDetailView: React.FC<Props> = ({
   latestGlobalActivityMs = 0,
   knownProjects,
   canSendMessage,
+  canStartConversation = false,
   initialHighlightStep = null,
   onAssignProject,
   onSelectChat,
   onOpenConversation,
   onOpenSettings,
-  onTroubleshootPrompt
+  onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const [tab, setTab] = useState<ChatTab>("timeline");
   const [pluginsSubtab, setPluginsSubtab] =
@@ -780,6 +787,14 @@ export const ChatDetailView: React.FC<Props> = ({
               plannerSteps={detail.plannerSteps}
               toolCalls={detail.toolCalls}
               highlightStepIndex={highlightStep}
+              conversationTitle={s.title}
+              conversationId={s.conversationId}
+              projectPath={s.projectPath}
+              canSendMessage={canSendMessage}
+              canStartConversation={canStartConversation}
+              onTroubleshootPrompt={onTroubleshootPrompt}
+              onOpenExternalUrl={onOpenExternalUrl}
+              onCopyText={onCopyText}
             />
           </>
         )}
@@ -927,10 +942,14 @@ export const ChatDetailView: React.FC<Props> = ({
                 billingPlan={billingPlan}
                 scopeLabel={`conversation "${s.title}" (${s.conversationId.slice(0, 8)})`}
                 currentConversationId={s.conversationId}
+                projectPath={s.projectPath}
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onJumpToStep={jumpToTimelineStep}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
               />
             ) : (
               <SkillToolMatrix
@@ -938,10 +957,14 @@ export const ChatDetailView: React.FC<Props> = ({
                 billingPlan={billingPlan}
                 scopeLabel={`conversation "${s.title}" (${s.conversationId.slice(0, 8)})`}
                 currentConversationId={s.conversationId}
+                projectPath={s.projectPath}
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onJumpToStep={jumpToTimelineStep}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
               />
             )}
           </div>

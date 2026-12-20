@@ -802,7 +802,7 @@ export function formatErrorSampleTarget(
 export function normalizeErrorSampleMessage(
   raw: string | null | undefined
 ): string {
-  const clean = (raw || "").trim().replace(/\s+/g, " ").slice(0, 180);
+  const clean = (raw || "").trim().replace(/\s+/g, " ").slice(0, 500);
   return clean || "Tool reported an execution error.";
 }
 
@@ -1246,6 +1246,8 @@ export function computeScopeSkillEfficiency(
           toolName: tc.toolName,
           target: formatErrorSampleTarget(tc),
           count: 1,
+          ...(tc.errorTriage?.headline ? { headline: tc.errorTriage.headline } : {}),
+          ...(tc.errorTriage?.searchQuery ? { searchQuery: tc.errorTriage.searchQuery } : {}),
           ...(c.conversationId ? { conversationId: c.conversationId } : {}),
           ...(c.title ? { conversationTitle: c.title } : {}),
           stepIndex: tc.stepIndex,

@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import { z } from "zod";
 import { normalizeBillingPlanId } from "../shared/pricing.js";
+import { isVirtualProjectPath } from "../shared/projects.js";
 import type {
   ConversationDetail,
   DashboardData,
   ModelPricingRule,
   ProjectDetail,
+  StartConversationResult,
   TimeRangePreset,
   UpdateCheckResult
 } from "../shared/types.js";
@@ -14,7 +16,14 @@ import {
   buildDashboardData,
   buildProjectDetail
 } from "./analytics.js";
-import type { SidebarConversationTitle } from "./conversationTitles.js";
+import {
+  canUseConversationService,
+  createAntigravityConversation,
+  fetchConversationProjectMeta,
+  type ConversationProjectMeta,
+  type CreateConversationInput,
+  type SidebarConversationTitle
+} from "./conversationTitles.js";
 import type { TrackerDatabase } from "./db.js";
 import { runScan, type BrainRootConfig, type ScanStats } from "./scanner.js";
 import { checkForUpdate } from "./updateCheck.js";
@@ -83,6 +92,14 @@ export const assignProjectShape = {
 };
 export const AssignProjectSchema = z.object(assignProjectShape);
 
+export const startConversationShape = {
+  prompt: z.string().trim().min(1).max(16_000),
+  title: z.string().trim().max(160).optional(),
+  sourceConversationId: z.string().trim().max(256).optional(),
+  projectPath: z.string().trim().max(2048).optional()
+};
+export const StartConversationSchema = z.object(startConversationShape);
+
 export interface TrackerServerContext {
   db: TrackerDatabase;
   dataDir: string;
@@ -91,6 +108,12 @@ export interface TrackerServerContext {
   brainRoots?: BrainRootConfig[];
   eventsPath?: string;
   fetchSidebarTitles?: () => Promise<Map<string, SidebarConversationTitle>>;
+  createConversation?: (
+    input: CreateConversationInput
+  ) => Promise<{ conversationId: string; title: string | null }>;
+  fetchConversationMeta?: (
+    conversationId: string
+  ) => Promise<ConversationProjectMeta | null>;
 }
 
 export class AppServiceError extends Error {
@@ -163,11 +186,22 @@ export interface TrackerAppService {
     input: z.infer<typeof AssignProjectSchema>
   ): Promise<{ dashboard: DashboardData; chatDetail: ConversationDetail | null }>;
   checkUpdate(): Promise<UpdateCheckResult>;
+  startConversation(
+    input: z.infer<typeof StartConversationSchema>
+  ): Promise<StartConversationResult>;
 }
 
 export function createTrackerAppService(
   ctx: TrackerServerContext
 ): TrackerAppService {
+  const isStartConversationAvailable = (): boolean =>
+    Boolean(ctx.createConversation) || canUseConversationService();
+
+  const attachCapabilities = (dashboard: DashboardData): DashboardData => ({
+    ...dashboard,
+    canStartConversation: isStartConversationAvailable()
+  });
+
   const scanNow = async (): Promise<ScanStats> =>
     runScan({
       db: ctx.db,
@@ -184,10 +218,12 @@ export function createTrackerAppService(
       if (!input.skipScan) {
         await scanNow();
       }
-      return buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      return attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
     },
 
     async getProjectDetail(input) {
@@ -239,10 +275,12 @@ export function createTrackerAppService(
           scannedAtMs
         };
       }
-      const dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
       return {
         stats,
         changed,
@@ -256,10 +294,12 @@ export function createTrackerAppService(
         ctx.db.saveBillingPlan(input.billingPlan);
       }
       ctx.db.savePricingRules(input.rules as ModelPricingRule[]);
-      const dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
       return { dashboard };
     },
 
@@ -268,10 +308,12 @@ export function createTrackerAppService(
         input.conversationId,
         input.projectPath.trim() || "Unassigned"
       );
-      const dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
       const chatDetail = buildConversationDetail(ctx.db, input.conversationId);
       return {
         dashboard,
@@ -281,6 +323,67 @@ export function createTrackerAppService(
 
     async checkUpdate() {
       return checkForUpdate({ pluginRoot: ctx.pluginRoot });
+    },
+
+    async startConversation(input) {
+      if (!isStartConversationAvailable()) {
+        throw new AppServiceError(
+          "Starting a new conversation is unavailable outside Antigravity.",
+          503
+        );
+      }
+
+      let lookupConvId = input.sourceConversationId?.trim() || "";
+      if (
+        !lookupConvId &&
+        input.projectPath &&
+        !isVirtualProjectPath(input.projectPath)
+      ) {
+        const targetPath = input.projectPath.trim();
+        const candidates = ctx.db
+          .getAllConversationRecords()
+          .filter((r) => r.projectPath === targetPath)
+          .sort((a, b) => {
+            const aRoot = a.parentConversationId ? 0 : 1;
+            const bRoot = b.parentConversationId ? 0 : 1;
+            if (aRoot !== bRoot) return bRoot - aRoot;
+            return b.endedAtMs - a.endedAtMs;
+          });
+        lookupConvId = candidates[0]?.conversationId ?? "";
+      }
+
+      let projectMeta: ConversationProjectMeta | null = null;
+      if (lookupConvId) {
+        try {
+          const fetchMeta =
+            ctx.fetchConversationMeta ?? fetchConversationProjectMeta;
+          projectMeta = await fetchMeta(lookupConvId);
+        } catch {
+          projectMeta = null;
+        }
+      }
+
+      try {
+        const createFn =
+          ctx.createConversation ?? createAntigravityConversation;
+        const created = await createFn({
+          prompt: input.prompt,
+          title: input.title,
+          projectId: projectMeta?.projectId,
+          environmentId: projectMeta?.environmentId,
+          tags: ["flight-recorder"]
+        });
+        return {
+          ok: true,
+          conversationId: created.conversationId,
+          title: created.title
+        };
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          502
+        );
+      }
     }
   };
 }

@@ -23,7 +23,8 @@ import type {
   ProjectDetail,
   ProjectSummary,
   TimeRangePreset,
-  TimeRangeWindow
+  TimeRangeWindow,
+  TroubleshootPromptOptions
 } from "../../shared/types";
 import {
   deltaBadgeTone,
@@ -646,6 +647,7 @@ interface AllProjectsProps {
   dashboard: DashboardData;
   billingPlan?: BillingPlanId;
   canSendMessage?: boolean;
+  canStartConversation?: boolean;
   timeRange?: TimeRangePreset;
   updatingRange?: boolean;
   initialTab?: HomeTab;
@@ -654,7 +656,9 @@ interface AllProjectsProps {
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
   onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: (focusModel?: string) => void;
-  onTroubleshootPrompt?: (prompt: string) => void;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 type HomeTab = "overview" | "projects" | "plugins" | "chats";
@@ -664,6 +668,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   dashboard,
   billingPlan,
   canSendMessage = false,
+  canStartConversation = false,
   timeRange = "all",
   updatingRange = false,
   initialTab = "overview",
@@ -672,7 +677,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   onSelectChat,
   onOpenConversation,
   onOpenSettings,
-  onTroubleshootPrompt
+  onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const [tab, setTab] = useState<HomeTab>(initialTab);
   const [query, setQuery] = useState("");
@@ -1295,8 +1302,11 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                 showProjectsColumn
                 scopeLabel="all tracked projects"
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
               />
             )}
 
@@ -1526,6 +1536,7 @@ interface ProjectDetailProps {
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   canSendMessage?: boolean;
+  canStartConversation?: boolean;
   timeRange?: TimeRangePreset;
   updatingRange?: boolean;
   onTimeRangeChange?: (preset: TimeRangePreset) => void;
@@ -1533,7 +1544,9 @@ interface ProjectDetailProps {
   onOpenConversation?: (conversationId: string) => void;
   onOpenFile?: (filePath: string) => void;
   onOpenSettings: () => void;
-  onTroubleshootPrompt?: (prompt: string) => void;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 type ProjectTab = "overview" | "usage" | "chats";
@@ -1840,6 +1853,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   modelSignals,
   latestGlobalActivityMs = 0,
   canSendMessage = false,
+  canStartConversation = false,
   timeRange = "all",
   updatingRange = false,
   onTimeRangeChange,
@@ -1847,7 +1861,9 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   onOpenConversation,
   onOpenFile,
   onOpenSettings,
-  onTroubleshootPrompt
+  onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const [tab, setTab] = useState<ProjectTab>("overview");
   const [usageSubtab, setUsageSubtab] = useState<UsageSubtab>("plugins");
@@ -2319,9 +2335,13 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 billingPlan={billingPlan}
                 defaultLimit={5}
                 scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
+                projectPath={s.projectPath}
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
                 onViewAll={() => {
                   setUsageSubtab("plugins");
                   setTab("usage");
@@ -2371,9 +2391,13 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 metrics={detail.pluginSkillMetrics}
                 billingPlan={billingPlan}
                 scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
+                projectPath={s.projectPath}
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
               />
             )}
 
@@ -2396,9 +2420,13 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                 metrics={detail.skillToolMetrics}
                 billingPlan={billingPlan}
                 scopeLabel={projectScopeLabel(s.projectPath, s.projectName)}
+                projectPath={s.projectPath}
                 canSendMessage={canSendMessage}
+                canStartConversation={canStartConversation}
                 onSelectChat={onSelectChat}
                 onTroubleshootPrompt={onTroubleshootPrompt}
+                onOpenExternalUrl={onOpenExternalUrl}
+                onCopyText={onCopyText}
               />
             )}
 

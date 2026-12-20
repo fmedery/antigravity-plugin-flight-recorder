@@ -15,7 +15,8 @@ export type DashboardAction =
   | "rescan_all"
   | "update_pricing"
   | "assign_project"
-  | "check_update";
+  | "check_update"
+  | "start_conversation";
 
 export interface InitialRoutePayload {
   initialView?: ViewMode;
@@ -75,7 +76,8 @@ const ACTION_TO_API_PATH: Record<DashboardAction, string> = {
   rescan_all: "/api/rescan",
   update_pricing: "/api/pricing",
   assign_project: "/api/assign-project",
-  check_update: "/api/check-update"
+  check_update: "/api/check-update",
+  start_conversation: "/api/start-conversation"
 };
 
 function parseValidTimeRange(raw: string | null): TimeRangePreset | undefined {

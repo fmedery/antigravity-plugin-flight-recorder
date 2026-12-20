@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { formatTokenSharePct, isQuotaBillingPlan } from "../../shared/pricing";
-import type { BillingPlanId, SkillToolMetric } from "../../shared/types";
+import type {
+  BillingPlanId,
+  SkillToolMetric,
+  TroubleshootPromptOptions
+} from "../../shared/types";
 import {
   buildErrorTroubleshootingPrompt,
   describeErrorBadge,
@@ -15,10 +19,14 @@ interface Props {
   billingPlan?: BillingPlanId;
   scopeLabel?: string;
   currentConversationId?: string;
+  projectPath?: string;
   canSendMessage?: boolean;
+  canStartConversation?: boolean;
   onSelectChat?: (conversationId: string, stepIndex?: number) => void;
   onJumpToStep?: (stepIndex: number) => void;
-  onTroubleshootPrompt?: (prompt: string) => void;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 type CategoryFilter = "All" | "Skill" | "Tool" | "MCP" | "Subagent";
@@ -44,10 +52,14 @@ export const SkillToolMatrix: React.FC<Props> = ({
   billingPlan = "payg",
   scopeLabel = "current scope",
   currentConversationId,
+  projectPath,
   canSendMessage = false,
+  canStartConversation = false,
   onSelectChat,
   onJumpToStep,
-  onTroubleshootPrompt
+  onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const [filter, setFilter] = useState<CategoryFilter>("All");
   const [sortBy, setSortBy] = useState<SortField>("context");
@@ -341,8 +353,11 @@ export const SkillToolMatrix: React.FC<Props> = ({
                               collapsibleSamples={false}
                               currentConversationId={currentConversationId}
                               canSendMessage={canSendMessage}
+                              canStartConversation={canStartConversation}
                               onSelectChat={onSelectChat}
                               onJumpToStep={onJumpToStep}
+                              onOpenExternalUrl={onOpenExternalUrl}
+                              onCopyText={onCopyText}
                               onTroubleshoot={
                                 onTroubleshootPrompt
                                   ? () =>
@@ -354,7 +369,14 @@ export const SkillToolMatrix: React.FC<Props> = ({
                                           errorCount: m.errors,
                                           scopeLabel,
                                           samples: m.errorSamples
-                                        })
+                                        }),
+                                        {
+                                          title: `Troubleshoot ${m.name} errors`,
+                                          sourceConversationId:
+                                            currentConversationId ??
+                                            m.errorSamples?.[0]?.conversationId,
+                                          projectPath
+                                        }
                                       )
                                   : undefined
                               }

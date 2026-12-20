@@ -839,3 +839,220 @@ test("parseTranscriptFile supports multi-worker swarm spawns, non-spawn swarm ac
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("parseTranscriptFile preserves tool error previews up to 500 characters", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-parser-err-len-"));
+  const transcriptPath = path.join(tmpDir, "transcript_full.jsonl");
+
+  const mediumErr =
+    "Encountered error in step execution: tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace. " +
+    "Plan mode is read-only: finish the plan and call exit_plan_mode before modifying files. " +
+    "Additional diagnostic context describing the exact guard condition and recovery steps for this session. " +
+    "End of medium error message.";
+  assert.ok(mediumErr.length > 300 && mediumErr.length < 450);
+
+  const longErr = "E".repeat(650);
+
+  const lines = [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:00Z",
+      content: "<USER_REQUEST>\nTest long errors\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:01Z",
+      model: "gemini-4-neon-high",
+      input_tokens: 100,
+      cache_read_tokens: 0,
+      output_tokens: 50,
+      tool_calls: [
+        { id: "e1", name: "write_file", args: { Path: "a.ts" } },
+        { id: "e2", name: "run_command", args: { CommandLine: "false" } }
+      ]
+    },
+    {
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "ERROR",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `Created At: 2026-12-01T10:00:02Z\nCompleted At: 2026-12-01T10:00:03Z\n${mediumErr}`
+    },
+    {
+      step_index: 3,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "ERROR",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `Created At: 2026-12-01T10:00:02Z\nCompleted At: 2026-12-01T10:00:03Z\n${longErr}`
+    }
+  ];
+
+  fs.writeFileSync(
+    transcriptPath,
+    lines.map((l) => JSON.stringify(l)).join("\n") + "\n",
+    "utf8"
+  );
+
+  try {
+    const parsed = await parseTranscriptFile(transcriptPath, "conv-err-len");
+    assert.equal(parsed.toolCalls.length, 2);
+    assert.equal(parsed.toolCalls[0].isError, true);
+    assert.equal(parsed.toolCalls[0].errorPreview, mediumErr);
+    assert.equal(parsed.toolCalls[1].isError, true);
+    assert.equal(parsed.toolCalls[1].errorPreview?.length, 500);
+    assert.ok(parsed.toolCalls[1].errorPreview?.endsWith("..."));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("parseTranscriptFile does not flag successful steps whose output merely contains error-looking text", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-parser-false-err-"));
+  const transcriptPath = path.join(tmpDir, "transcript_full.jsonl");
+  const hdr = "Created At: 2026-12-01T10:00:02Z\nCompleted At: 2026-12-01T10:00:03Z\n";
+
+  const lines = [
+    {
+      step_index: 0,
+      source: "USER_EXPLICIT",
+      type: "USER_INPUT",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:00Z",
+      content: "<USER_REQUEST>\nfalse positives\n</USER_REQUEST>"
+    },
+    {
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      created_at: "2026-12-01T10:00:01Z",
+      model: "gemini-4-neon-high",
+      input_tokens: 100,
+      cache_read_tokens: 0,
+      output_tokens: 50,
+      tool_calls: [
+        { id: "a", name: "read_file", args: { Path: "src/server/transcriptParser.ts" } },
+        { id: "b", name: "run_command", args: { CommandLine: "grep -rn errorPreview test/" } },
+        { id: "c", name: "mcp_demo_tool", args: {} },
+        { id: "d", name: "mcp_demo_tool", args: {} },
+        { id: "e", name: "run_command", args: { CommandLine: "npm test" } }
+      ]
+    },
+    {
+      step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `${hdr}Showing lines 260-340 of 1027\n301:   if (status === "ERROR") {\n303:       isError: true,\n`
+    },
+    {
+      step_index: 3, source: "MODEL", type: "GENERIC", status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `${hdr}Command exited with code 0.\n\nCommand output:\ntest/a.test.ts:1515: errorPreview: "Command exited with code 1.\\nTest failed",\n`
+    },
+    {
+      step_index: 4, source: "MODEL", type: "GENERIC", status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `${hdr}{"content":[{"type":"text","text":"docs mention \\"isError\\": true"}],"isError":false}`
+    },
+    {
+      step_index: 5, source: "MODEL", type: "GENERIC", status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `${hdr}{"content":[{"type":"text","text":"quota exceeded"}],"isError":true}`
+    },
+    {
+      step_index: 6, source: "MODEL", type: "GENERIC", status: "DONE",
+      created_at: "2026-12-01T10:00:02Z",
+      content: `${hdr}Command exited with code 1.\n\nCommand output:\n3 tests failed`
+    }
+  ];
+
+  fs.writeFileSync(transcriptPath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+
+  try {
+    const parsed = await parseTranscriptFile(transcriptPath, "conv-false-err");
+    assert.deepEqual(
+      parsed.toolCalls.map((t) => t.isError),
+      [false, false, false, true, true]
+    );
+    assert.equal(parsed.toolCalls[0].errorPreview, null);
+    assert.equal(parsed.toolCalls[1].errorPreview, null);
+    assert.match(parsed.toolCalls[4].errorPreview ?? "", /3 tests failed/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("parseTranscriptFile triages non-zero exits, attaches the agent's take, and downgrades expected failures", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-parser-triage-"));
+  const transcriptPath = path.join(tmpDir, "transcript_full.jsonl");
+  const hdr = "Created At: 2026-12-01T10:00:02Z\nCompleted At: 2026-12-01T10:00:03Z\n";
+  const planner = (step: number, calls: Array<{ id: string; name: string; args: object }>, extra: object = {}) => ({
+    step_index: step,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    status: "DONE",
+    created_at: "2026-12-01T10:00:01Z",
+    model: "gemini-4-neon-high",
+    input_tokens: 10,
+    cache_read_tokens: 0,
+    output_tokens: 5,
+    tool_calls: calls,
+    ...extra
+  });
+  const result = (step: number, content: string) => ({
+    step_index: step,
+    source: "MODEL",
+    type: "GENERIC",
+    status: "DONE",
+    created_at: "2026-12-01T10:00:02Z",
+    content: `${hdr}${content}`
+  });
+
+  const lines = [
+    { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: "2026-12-01T10:00:00Z", content: "<USER_REQUEST>\nadd feature\n</USER_REQUEST>" },
+    planner(1, [{ id: "g", name: "run_command", args: { CommandLine: 'grep -rn "legacyFlag" src/' } }]),
+    result(2, "Command exited with code 1.\n\nNo output from the command."),
+    planner(3, [{ id: "t", name: "run_command", args: { CommandLine: "npm test" } }], {
+      content: "Nothing uses the flag, so I'll write the test first."
+    }),
+    result(4, "Command exited with code 1.\n\nCommand output:\n✖ adds feature (1ms)\nℹ tests 5\nℹ pass 4\nℹ fail 1\n"),
+    planner(5, [{ id: "c", name: "run_command", args: { CommandLine: "npx tsc --noEmit" } }], {
+      thinking: "The new test fails as expected. Now implementing the feature."
+    }),
+    result(6, "Command exited with code 2.\n\nCommand output:\nsrc/a.ts(3,1): error TS2304: Cannot find name 'feature'.\n"),
+    planner(7, [], { content: "I forgot to export the helper; fixing that now." })
+  ];
+  fs.writeFileSync(transcriptPath, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+
+  try {
+    const parsed = await parseTranscriptFile(transcriptPath, "conv-triage");
+    const [grep, testRun, tsc] = parsed.toolCalls;
+
+    assert.equal(grep.isError, false);
+    assert.equal(grep.exitCode, 1);
+    assert.equal(grep.errorTriage?.kind, "no_match");
+    assert.equal(grep.errorPreview, null);
+    assert.equal(grep.agentTake, "Nothing uses the flag, so I'll write the test first.");
+
+    assert.equal(testRun.errorTriage?.kind, "tests_failed");
+    assert.equal(testRun.errorTriage?.verdict, "expected");
+    assert.equal(testRun.isError, false);
+    assert.equal(testRun.agentTake, "The new test fails as expected. Now implementing the feature.");
+
+    assert.equal(tsc.isError, true);
+    assert.equal(tsc.errorTriage?.kind, "typescript");
+    assert.equal(tsc.errorTriage?.headline, "TypeScript TS2304: Cannot find name 'feature'.");
+    assert.equal(tsc.errorTriage?.searchQuery, "TypeScript TS2304 Cannot find name");
+    assert.equal(tsc.agentTake, "I forgot to export the helper; fixing that now.");
+    assert.match(tsc.errorPreview ?? "", /TS2304/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

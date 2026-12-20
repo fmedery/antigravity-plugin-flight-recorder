@@ -42,14 +42,19 @@ import type { ConversationSummary } from "../src/shared/types.js";
 import {
   KPI_HELP_COPY,
   PCT_SCALE_BANDS,
+  buildErrorSearchQuery,
   buildErrorTroubleshootingPrompt,
+  buildGoogleSearchUrl,
+  buildStepErrorPrompt,
   classifyPctStatus,
   describeErrorBadge,
   describePluginWarning,
+  explainToolError,
   fmtRelativeAge,
   fmtUsd,
   fmtUsdCompact,
   groupProjectChats,
+  summarizeToolError,
   type ErrorBadgeKind
 } from "../src/ui/format.js";
 
@@ -1072,6 +1077,164 @@ test("describeErrorBadge and buildErrorTroubleshootingPrompt cover all kinds, ro
   assert.match(prompt, /Build synth/);
   assert.match(prompt, /step 14/);
   assert.match(prompt, /task-start/);
+
+  const planModeBadge = describeErrorBadge("Tool", 1, "write_file", [
+    {
+      message:
+        "Encountered error in step execution: tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace.",
+      toolName: "write_file",
+      target: null,
+      count: 1
+    }
+  ]);
+  assert.match(planModeBadge.remediation, /Plan mode is read-only/i);
+
+  const sandboxBadge = describeErrorBadge("Tool", 1, "run_command", [
+    {
+      message: "Operation not permitted while running in sandbox",
+      toolName: "run_command",
+      target: null,
+      count: 1
+    }
+  ]);
+  assert.match(sandboxBadge.remediation, /sandbox/i);
+
+  const rateLimitBadge = describeErrorBadge("MCP", 1, "api_call", [
+    {
+      message: "HTTP 429 Too Many Requests: quota exceeded",
+      toolName: "api_call",
+      target: null,
+      count: 1
+    }
+  ]);
+  assert.match(rateLimitBadge.remediation, /rate limiting|quota/i);
+});
+
+test("explainToolError, buildErrorSearchQuery, buildGoogleSearchUrl, and buildStepErrorPrompt handle Antigravity and generic tool errors", () => {
+  const planErr =
+    "Encountered error in step execution: tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace. Plan mode is read-only: finish the plan and call e...";
+  const planExp = explainToolError(planErr, "write_file");
+  assert.ok(planExp);
+  assert.equal(planExp.title, "Blocked by Plan Mode");
+  assert.equal(planExp.isAntigravityInternal, true);
+  assert.equal(planExp.explanation.includes("`"), false);
+
+  const hookExp = explainToolError(
+    "tool call denied by pre-tool hook: forbidden command",
+    "run_command"
+  );
+  assert.equal(hookExp?.title, "Blocked by pre-tool hook");
+  assert.equal(hookExp?.isAntigravityInternal, true);
+
+  const sandboxExp = explainToolError(
+    "Error: EPERM: operation not permitted, open '/etc/hosts'",
+    "write_file"
+  );
+  assert.equal(sandboxExp?.title, "Blocked by sandbox");
+  assert.equal(sandboxExp?.isAntigravityInternal, true);
+
+  const editExp = explainToolError(
+    "Target string not found in file contents",
+    "edit_file"
+  );
+  assert.equal(editExp?.title, "Edit target mismatch");
+
+  const cliExp = explainToolError("bash: jq: command not found", "run_command");
+  assert.equal(cliExp?.title, "Missing command or invalid flag");
+
+  const authExp = explainToolError("HTTP 401 Unauthorized: token expired");
+  assert.equal(authExp?.title, "Authentication or permission denied");
+
+  const enoentExp = explainToolError("ENOENT: no such file or directory");
+  assert.equal(enoentExp?.title, "File or path not found");
+
+  const timeoutExp = explainToolError("MCP transport closed unexpectedly");
+  assert.equal(timeoutExp?.title, "Connection or timeout error");
+
+  const rateExp = explainToolError("429 resource_exhausted: rate limit hit");
+  assert.equal(rateExp?.title, "Rate limit or quota reached");
+
+  const exitExp = explainToolError("Command exited with code 2");
+  assert.equal(exitExp?.title, "Command exited with non-zero status");
+
+  assert.equal(explainToolError("Completely unrecognized custom failure"), null);
+
+  const cleanedPlanQuery = buildErrorSearchQuery(planErr, {
+    toolName: "write_file",
+    includeAntigravityContext: true
+  });
+  assert.ok(cleanedPlanQuery.startsWith("Antigravity "));
+  assert.equal(/Encountered error in step execution/i.test(cleanedPlanQuery), false);
+  assert.equal(cleanedPlanQuery.endsWith("call e"), false);
+  assert.equal(cleanedPlanQuery.includes("..."), false);
+
+  const noisyQuery = buildErrorSearchQuery(
+    "Error: Encountered error in tool execution: failed reading /Users/alice/repo/file.ts and C:\\Users\\bob\\app.ts id 69e83bf9-8deb-40af-9cb2-1f09a2dae9b4 API_KEY=supersecret12345 sk-ant-abcdefghijklmnop",
+    { toolName: "custom_mcp_tool" }
+  );
+  assert.ok(noisyQuery.startsWith("custom_mcp_tool "));
+  assert.equal(noisyQuery.includes("/Users/alice"), false);
+  assert.equal(noisyQuery.includes("C:\\Users\\bob"), false);
+  assert.equal(noisyQuery.includes("69e83bf9-8deb-40af-9cb2-1f09a2dae9b4"), false);
+  assert.equal(noisyQuery.includes("supersecret12345"), false);
+  assert.equal(noisyQuery.includes("sk-ant-abcdefghijklmnop"), false);
+  assert.equal(noisyQuery.includes("[REDACTED]"), false);
+
+  const fallbackQuery = buildErrorSearchQuery(
+    "Error: /Users/alice/only-path.ts 69e83bf9-8deb-40af-9cb2-1f09a2dae9b4",
+    { toolName: "read_file" }
+  );
+  assert.equal(fallbackQuery, "read_file error");
+
+  const searchUrl = buildGoogleSearchUrl(cleanedPlanQuery);
+  assert.equal(
+    searchUrl,
+    `https://www.google.com/search?q=${encodeURIComponent(cleanedPlanQuery)}`
+  );
+
+  const stepPrompt = buildStepErrorPrompt({
+    stepIndex: 76,
+    toolName: "write_file",
+    errorText: planErr,
+    argsPreview: "Path: implementation_plan.md",
+    conversationTitle: "Fix login",
+    conversationId: "69e83bf9-8deb-40af-9cb2-1f09a2dae9b4"
+  });
+  assert.match(stepPrompt, /Step 76 \(write_file\)/);
+  assert.match(stepPrompt, /Fix login/);
+  assert.match(stepPrompt, /69e83bf9/);
+  assert.match(stepPrompt, /Path: implementation_plan\.md/);
+  assert.match(stepPrompt, /Plan mode is on/);
+});
+
+test("summarizeToolError produces a short headline and detail for common tool failures", () => {
+  const exit = summarizeToolError(
+    "Command exited with code 1. Command output: FAIL test/a.test.ts 3 tests failed"
+  );
+  assert.equal(exit.headline, "Command failed (exit code 1)");
+  assert.equal(exit.detail, "FAIL test/a.test.ts 3 tests failed");
+
+  const hook = summarizeToolError(
+    "Encountered error in step execution: tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace. Plan mode is read-only: finish the plan and call e..."
+  );
+  assert.equal(
+    hook.headline,
+    "Blocked by hook: Plan mode is on, and write_file changes the workspace."
+  );
+  assert.match(hook.detail ?? "", /^Plan mode is read-only/);
+
+  const sentence = summarizeToolError("ENOENT: no such file or directory. open '/tmp/x'");
+  assert.equal(sentence.headline, "ENOENT: no such file or directory.");
+  assert.equal(sentence.detail, "open '/tmp/x'");
+
+  assert.deepEqual(summarizeToolError(""), {
+    headline: "Tool returned an error",
+    detail: null
+  });
+
+  const long = summarizeToolError("x ".repeat(200));
+  assert.ok(long.headline.length <= 122);
+  assert.ok(long.headline.endsWith("…"));
 });
 
 test("fmtUsdCompact omits est. suffix while fmtUsd preserves prose estimate wording", () => {

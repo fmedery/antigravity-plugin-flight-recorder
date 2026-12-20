@@ -571,7 +571,10 @@ export function analyzeConversation(
     attributedInputTokens: 0,
     compoundedCacheTokens: 0,
     isError: tc.isError,
-    errorPreview: tc.errorPreview
+    errorPreview: tc.errorPreview,
+    exitCode: tc.exitCode ?? null,
+    errorTriage: tc.errorTriage ?? null,
+    agentTake: tc.agentTake ?? null
   }));
 
   const toolsByPlanner = new Map<number, typeof analyzedTools>();
@@ -1423,6 +1426,8 @@ export function aggregateSkillToolMetrics(
           toolName: tc.toolName,
           target: formatErrorSampleTarget(tc),
           count: 1,
+          ...(tc.errorTriage?.headline ? { headline: tc.errorTriage.headline } : {}),
+          ...(tc.errorTriage?.searchQuery ? { searchQuery: tc.errorTriage.searchQuery } : {}),
           ...(tc.conversationId ? { conversationId: tc.conversationId } : {}),
           ...(tc.conversationTitle
             ? { conversationTitle: tc.conversationTitle }

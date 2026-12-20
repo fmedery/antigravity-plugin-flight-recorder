@@ -1,6 +1,10 @@
 import React from "react";
 import type { ToolErrorSample } from "../../shared/types";
-import { describeErrorBadge, type ErrorBadgeKind } from "../format";
+import {
+  buildGoogleSearchUrl,
+  describeErrorBadge,
+  type ErrorBadgeKind
+} from "../format";
 
 interface Props {
   title: string;
@@ -12,10 +16,13 @@ interface Props {
   collapsibleSamples?: boolean;
   currentConversationId?: string;
   canSendMessage?: boolean;
+  canStartConversation?: boolean;
   style?: React.CSSProperties;
   onSelectChat?: (conversationId: string, stepIndex?: number) => void;
   onJumpToStep?: (stepIndex: number) => void;
   onTroubleshoot?: () => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
 }
 
 function formatChatButtonLabel(sample: ToolErrorSample): string {
@@ -39,10 +46,13 @@ export const ErrorGuidanceBlock: React.FC<Props> = ({
   collapsibleSamples = false,
   currentConversationId,
   canSendMessage = false,
+  canStartConversation = false,
   style,
   onSelectChat,
   onJumpToStep,
-  onTroubleshoot
+  onTroubleshoot,
+  onOpenExternalUrl,
+  onCopyText
 }) => {
   const guidance = describeErrorBadge(kind, errorCount, itemName, samples);
   const sampleList = samples ?? [];
@@ -60,6 +70,8 @@ export const ErrorGuidanceBlock: React.FC<Props> = ({
             onJumpToStep
         );
         const canOpenChat = Boolean(!canJumpCurrent && s.conversationId && onSelectChat);
+        // Search only when the server found a real, searchable error signature.
+        const searchQuery = onOpenExternalUrl ? (s.searchQuery ?? null) : null;
 
         return (
           <li
@@ -123,7 +135,37 @@ export const ErrorGuidanceBlock: React.FC<Props> = ({
                   </span>
                 )}
             </div>
+            {s.headline && <div className="err-sample-headline">{s.headline}</div>}
             <div className="err-sample-msg">{s.message}</div>
+            {(searchQuery || onCopyText) && (
+              <div className="err-sample-actions">
+                {searchQuery && onOpenExternalUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    title={`Search Google for: ${searchQuery}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenExternalUrl(buildGoogleSearchUrl(searchQuery));
+                    }}
+                  >
+                    Search the web
+                  </button>
+                )}
+                {onCopyText && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCopyText(s.message, "Copied error text to clipboard.");
+                    }}
+                  >
+                    Copy
+                  </button>
+                )}
+              </div>
+            )}
           </li>
         );
       })}
@@ -163,7 +205,11 @@ export const ErrorGuidanceBlock: React.FC<Props> = ({
               onTroubleshoot();
             }}
           >
-            {canSendMessage ? "Troubleshoot With Agent" : "Copy Error Prompt"}
+            {canStartConversation
+              ? "Troubleshoot in New Chat"
+              : canSendMessage
+                ? "Troubleshoot With Agent"
+                : "Copy Error Prompt"}
           </button>
         )}
       </div>

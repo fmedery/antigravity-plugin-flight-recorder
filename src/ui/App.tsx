@@ -8,7 +8,9 @@ import type {
   DashboardData,
   ModelPricingRule,
   ProjectDetail,
+  StartConversationResult,
   TimeRangePreset,
+  TroubleshootPromptOptions,
   UpdateCheckResult
 } from "../shared/types";
 import { ChatDetailView } from "./components/ChatDetail";
@@ -38,6 +40,7 @@ const RELATIVE_TIME_TICK_MS = 10_000;
 export const AppRoot: React.FC = () => {
   const bridgeRef = useRef<HostBridge | null>(null);
   const receivedDashboardRef = useRef(false);
+  const startingConvRef = useRef(false);
 
   const [connected, setConnected] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
@@ -516,8 +519,55 @@ export const AppRoot: React.FC = () => {
     }
   };
 
-  const handleTroubleshootPrompt = (prompt: string) => {
-    void sendOrCopyPrompt(prompt);
+  const canStartConversation = Boolean(dashboard?.canStartConversation);
+
+  const handleTroubleshootPrompt = async (
+    prompt: string,
+    options?: TroubleshootPromptOptions
+  ) => {
+    if (canStartConversation) {
+      if (startingConvRef.current) return;
+      startingConvRef.current = true;
+      setStatusNotice("Starting new conversation...");
+      try {
+        const res = await callAction<StartConversationResult>(
+          "start_conversation",
+          {
+            prompt,
+            ...(options?.title ? { title: options.title } : {}),
+            ...(options?.sourceConversationId
+              ? { sourceConversationId: options.sourceConversationId }
+              : {}),
+            ...(options?.projectPath
+              ? { projectPath: options.projectPath }
+              : {})
+          }
+        );
+        if (res?.conversationId) {
+          if (bridgeRef.current && canOpenConversation) {
+            await bridgeRef.current.openConversation(res.conversationId);
+          }
+          setStatusNotice(
+            canOpenConversation
+              ? "Started new conversation with agent."
+              : "Started new conversation — open it from the sidebar."
+          );
+          setTimeout(() => setStatusNotice(null), 4000);
+          return;
+        }
+      } catch {
+        await sendOrCopyPrompt(
+          prompt,
+          "Sent troubleshooting request to agent.",
+          "Could not start a new conversation automatically — copied question to clipboard."
+        );
+        return;
+      } finally {
+        startingConvRef.current = false;
+      }
+    }
+
+    await sendOrCopyPrompt(prompt);
   };
 
   const handleCopyText = async (text: string, notice: string) => {
@@ -800,6 +850,7 @@ export const AppRoot: React.FC = () => {
               dashboard={dashboard}
               billingPlan={dashboard.billingPlan ?? "payg"}
               canSendMessage={canMessage}
+              canStartConversation={canStartConversation}
               timeRange={timeRange}
               updatingRange={updatingRange}
               onTimeRangeChange={(next) => void handleTimeRangeChange(next)}
@@ -812,6 +863,8 @@ export const AppRoot: React.FC = () => {
               }
               onOpenSettings={openSettings}
               onTroubleshootPrompt={handleTroubleshootPrompt}
+              onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
+              onCopyText={(text, notice) => void handleCopyText(text, notice)}
             />
           )}
 
@@ -824,6 +877,7 @@ export const AppRoot: React.FC = () => {
               modelSignals={dashboard.modelSignals}
               latestGlobalActivityMs={dashboard.latestGlobalActivityMs}
               canSendMessage={canMessage}
+              canStartConversation={canStartConversation}
               timeRange={timeRange}
               updatingRange={updatingRange}
               onTimeRangeChange={(next) => void handleTimeRangeChange(next)}
@@ -836,6 +890,8 @@ export const AppRoot: React.FC = () => {
               onOpenFile={handleOpenFileInAuxPane}
               onOpenSettings={() => openSettings()}
               onTroubleshootPrompt={handleTroubleshootPrompt}
+              onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
+              onCopyText={(text, notice) => void handleCopyText(text, notice)}
             />
           )}
 
@@ -854,6 +910,7 @@ export const AppRoot: React.FC = () => {
                 ])
               )}
               canSendMessage={canMessage}
+              canStartConversation={canStartConversation}
               initialHighlightStep={initialChatStep}
               onAssignProject={handleAssignProject}
               onSelectChat={(id, stepIdx) => void openChat(id, stepIdx)}
@@ -864,6 +921,8 @@ export const AppRoot: React.FC = () => {
               }
               onOpenSettings={() => openSettings()}
               onTroubleshootPrompt={handleTroubleshootPrompt}
+              onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
+              onCopyText={(text, notice) => void handleCopyText(text, notice)}
             />
           )}
         </>

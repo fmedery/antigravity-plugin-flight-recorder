@@ -588,3 +588,92 @@ test("zero-install dist/server/sidecar.js + sidecars/dashboard/run.mjs boot with
     fs.rmSync(isolated, { recursive: true, force: true });
   }
 });
+
+test("POST /api/start-conversation exposes canStartConversation, forwards metadata, and validates prompt", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-start-conv-test-"));
+  const db = new TrackerDatabase(tmpDir);
+  const uiHtmlPath = path.join(tmpDir, "index.html");
+  fs.writeFileSync(uiHtmlPath, "<!doctype html><html><body>OK</body></html>", "utf8");
+
+  const capturedInputs: Array<Record<string, unknown>> = [];
+  const fetchedIds: string[] = [];
+
+  const created = await createTrackerSidecarServer({
+    db,
+    dataDir: tmpDir,
+    uiHtmlPath,
+    port: 0,
+    host: "127.0.0.1",
+    uiToken: "start-conv-tok",
+    forceStandalone: true,
+    fetchSidebarTitles: async () => new Map(),
+    fetchConversationMeta: async (conversationId) => {
+      fetchedIds.push(conversationId);
+      return { projectId: "proj-abc", environmentId: "env-xyz" };
+    },
+    createConversation: async (input) => {
+      capturedInputs.push(input as unknown as Record<string, unknown>);
+      return { conversationId: "new-conv-123", title: input.title ?? null };
+    }
+  });
+  const handle = await created.start();
+
+  try {
+    const baseUrl = handle.url!;
+    const headers = {
+      "Content-Type": "application/json",
+      "X-Sidecar-Token": "start-conv-tok"
+    };
+
+    const dashRes = await fetch(`${baseUrl}/api/dashboard`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ skipScan: true })
+    });
+    assert.equal(dashRes.status, 200);
+    const dashJson = (await dashRes.json()) as { canStartConversation?: boolean };
+    assert.equal(dashJson.canStartConversation, true);
+
+    const badRes = await fetch(`${baseUrl}/api/start-conversation`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ prompt: "   " })
+    });
+    assert.equal(badRes.status, 400);
+
+    const okRes = await fetch(`${baseUrl}/api/start-conversation`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        prompt: "Help explain Step 213 error",
+        title: "Explain Step 213 error (run_command)",
+        sourceConversationId: "src-conv-1"
+      })
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      conversationId: string;
+      title: string | null;
+    };
+    assert.deepEqual(okJson, {
+      ok: true,
+      conversationId: "new-conv-123",
+      title: "Explain Step 213 error (run_command)"
+    });
+    assert.deepEqual(fetchedIds, ["src-conv-1"]);
+    assert.deepEqual(capturedInputs, [
+      {
+        prompt: "Help explain Step 213 error",
+        title: "Explain Step 213 error (run_command)",
+        projectId: "proj-abc",
+        environmentId: "env-xyz",
+        tags: ["flight-recorder"]
+      }
+    ]);
+  } finally {
+    await handle.close();
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

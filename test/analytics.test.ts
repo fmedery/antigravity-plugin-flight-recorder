@@ -355,6 +355,103 @@ test("project inference finds .git roots and ignores ~/.gemini and /tmp paths", 
   );
 });
 
+test("TrackerDatabase round-trips tool call exitCode, errorTriage, and agentTake", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-triage-db-"));
+  const db = new TrackerDatabase(tmpDir);
+  try {
+    const t0 = Date.parse("2026-12-01T10:00:00Z");
+    const baseTool = {
+      plannerStepIndex: 1,
+      turnIndex: 0,
+      toolCallId: null,
+      toolName: "run_command",
+      category: "other" as const,
+      mcpServer: null,
+      skillName: null,
+      skillPlugin: null,
+      targetPath: null,
+      childConversationId: null,
+      startedAtMs: t0 + 1000,
+      completedAtMs: t0 + 1100,
+      durationMs: 100,
+      commandPathHints: [],
+      resultBytes: 10,
+      estResultTokens: 3
+    };
+    const parsed: ParsedTranscript = {
+      conversationId: "conv-triage-db",
+      transcriptPath: "/tmp/triage.jsonl",
+      title: "Triage",
+      startedAtMs: t0,
+      endedAtMs: t0 + 5000,
+      models: ["gemini-2.5-pro"],
+      slashCommands: [],
+      candidatePaths: [],
+      turns: [
+        { turnIndex: 0, stepIndex: 0, createdAtMs: t0, promptText: "Run", promptPreview: "Run", promptBytes: 3, slashCommand: null }
+      ],
+      plannerSteps: [
+        {
+          stepIndex: 1, turnIndex: 0, model: "gemini-2.5-pro", createdAtMs: t0 + 500,
+          thinkingChars: 0, contentChars: 0, inputTokens: 100, cacheReadTokens: 0,
+          outputTokens: 10, totalContextTokens: 100, toolCallCount: 2, status: "DONE"
+        }
+      ],
+      toolCalls: [
+        {
+          ...baseTool,
+          stepIndex: 2,
+          argsPreview: "grep -rn x src",
+          isError: false,
+          errorPreview: null,
+          exitCode: 1,
+          errorTriage: {
+            verdict: "expected", kind: "no_match", headline: "No matches found",
+            detail: null, explanation: "grep exits 1 when nothing matches.", searchQuery: null
+          },
+          agentTake: "Nothing found; moving on."
+        },
+        {
+          ...baseTool,
+          stepIndex: 3,
+          argsPreview: "npx tsc",
+          isError: true,
+          errorPreview: "Command exited with code 2. error TS2304",
+          exitCode: 2,
+          errorTriage: {
+            verdict: "error", kind: "typescript", headline: "TypeScript TS2304: Cannot find name.",
+            detail: "src/a.ts(3,1)", explanation: null, searchQuery: "TypeScript TS2304 Cannot find name"
+          },
+          agentTake: null
+        }
+      ]
+    };
+    db.upsertConversation(
+      analyzeConversation(parsed, [], {
+        surface: "antigravity",
+        projectPath: "Unassigned",
+        projectSource: "unassigned",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null
+      })
+    );
+    const [grep, tsc] = db.getToolCallsForConversation("conv-triage-db");
+    assert.equal(grep.exitCode, 1);
+    assert.equal(grep.isError, false);
+    assert.equal(grep.errorTriage?.kind, "no_match");
+    assert.equal(grep.errorTriage?.verdict, "expected");
+    assert.equal(grep.agentTake, "Nothing found; moving on.");
+    assert.equal(tsc.isError, true);
+    assert.equal(tsc.errorTriage?.searchQuery, "TypeScript TS2304 Cannot find name");
+    assert.equal(tsc.errorTriage?.detail, "src/a.ts(3,1)");
+    assert.equal(tsc.agentTake, null);
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("TrackerDatabase persists conversations containing duplicate planner step_index values", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-dup-step-"));
   const db = new TrackerDatabase(tmpDir);

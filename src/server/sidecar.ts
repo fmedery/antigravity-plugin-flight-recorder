@@ -14,6 +14,7 @@ import {
   ProjectDetailQuerySchema,
   readUiHtml,
   RescanQuerySchema,
+  StartConversationSchema,
   UpdatePricingSchema,
   type TrackerServerContext
 } from "./appService.js";
@@ -801,6 +802,16 @@ export async function createTrackerSidecarServer(
   app.api(
     "/api/check-update",
     createApiHandler(null, () => appService.checkUpdate(), ResponseClass),
+    "POST"
+  );
+
+  app.api(
+    "/api/start-conversation",
+    createApiHandler(
+      StartConversationSchema,
+      (input) => appService.startConversation(input),
+      ResponseClass
+    ),
     "POST"
   );
 

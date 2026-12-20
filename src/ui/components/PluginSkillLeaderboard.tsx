@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { formatTokenSharePct, isQuotaBillingPlan } from "../../shared/pricing";
-import type { BillingPlanId, PluginSkillMetric } from "../../shared/types";
+import type {
+  BillingPlanId,
+  PluginSkillMetric,
+  TroubleshootPromptOptions
+} from "../../shared/types";
 import {
   buildErrorTroubleshootingPrompt,
   describeErrorBadge,
@@ -23,8 +27,12 @@ interface Props {
   defaultLimit?: number;
   scopeLabel?: string;
   currentConversationId?: string;
+  projectPath?: string;
   canSendMessage?: boolean;
-  onTroubleshootPrompt?: (prompt: string) => void;
+  canStartConversation?: boolean;
+  onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
+  onOpenExternalUrl?: (url: string) => void;
+  onCopyText?: (text: string, notice: string) => void;
   onSelectChat?: (conversationId: string, stepIndex?: number) => void;
   onJumpToStep?: (stepIndex: number) => void;
   onViewAll?: () => void;
@@ -58,8 +66,12 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
   defaultLimit,
   scopeLabel = "current scope",
   currentConversationId,
+  projectPath,
   canSendMessage = false,
+  canStartConversation = false,
   onTroubleshootPrompt,
+  onOpenExternalUrl,
+  onCopyText,
   onSelectChat,
   onJumpToStep,
   onViewAll,
@@ -555,11 +567,14 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                 }
                                 currentConversationId={currentConversationId}
                                 canSendMessage={canSendMessage}
+                                canStartConversation={canStartConversation}
                                 style={{
                                   marginBottom: m.children.length > 0 ? 8 : 0
                                 }}
                                 onSelectChat={onSelectChat}
                                 onJumpToStep={onJumpToStep}
+                                onOpenExternalUrl={onOpenExternalUrl}
+                                onCopyText={onCopyText}
                                 onTroubleshoot={
                                   onTroubleshootPrompt
                                     ? () =>
@@ -571,7 +586,14 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                             scopeLabel,
                                             targetPaths: m.targetPaths,
                                             samples: m.errorSamples
-                                          })
+                                          }),
+                                          {
+                                            title: `Troubleshoot ${m.name} errors`,
+                                            sourceConversationId:
+                                              currentConversationId ??
+                                              m.errorSamples?.[0]?.conversationId,
+                                            projectPath
+                                          }
                                         )
                                     : undefined
                                 }
@@ -706,8 +728,11 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                                   currentConversationId
                                                 }
                                                 canSendMessage={canSendMessage}
+                                                canStartConversation={canStartConversation}
                                                 onSelectChat={onSelectChat}
                                                 onJumpToStep={onJumpToStep}
+                                                onOpenExternalUrl={onOpenExternalUrl}
+                                                onCopyText={onCopyText}
                                                 onTroubleshoot={
                                                   onTroubleshootPrompt
                                                     ? () =>
@@ -722,7 +747,14 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                                               ch.targetPaths,
                                                             samples:
                                                               ch.errorSamples
-                                                          })
+                                                          }),
+                                                          {
+                                                            title: `Troubleshoot ${ch.name} errors`,
+                                                            sourceConversationId:
+                                                              currentConversationId ??
+                                                              ch.errorSamples?.[0]?.conversationId,
+                                                            projectPath
+                                                          }
                                                         )
                                                     : undefined
                                                 }
