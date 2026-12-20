@@ -1,4 +1,4 @@
-/* flight-recorder v0.11.0 */
+/* flight-recorder v0.12.0 */
 import { createRequire as __frCreateRequire } from "node:module"; const require = __frCreateRequire(import.meta.url);
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
@@ -3408,6 +3408,27 @@ function aggregateCosts(steps, rules) {
   };
 }
 
+// src/shared/projects.ts
+var UNASSIGNED_PROJECT_PATH = "Unassigned", CONVERSATIONS_PROJECT_PATH = "Conversations", OUTSIDE_OF_PROJECT_ID = "outside-of-project", DEFAULT_CLI_PROJECT_ID = "default-cli-project";
+function isOutsideOfProjectId(projectId) {
+  return typeof projectId == "string" && projectId.trim().toLowerCase() === OUTSIDE_OF_PROJECT_ID;
+}
+function isDefaultCliProjectId(projectId) {
+  return typeof projectId == "string" && projectId.trim().toLowerCase() === DEFAULT_CLI_PROJECT_ID;
+}
+function isStandaloneProjectId(projectId) {
+  return isOutsideOfProjectId(projectId) || isDefaultCliProjectId(projectId);
+}
+function isStandaloneConversationsProject(projectPath) {
+  return projectPath === CONVERSATIONS_PROJECT_PATH;
+}
+function isUnassignedProject(projectPath) {
+  return !projectPath || projectPath === UNASSIGNED_PROJECT_PATH;
+}
+function isVirtualProjectPath(projectPath) {
+  return isUnassignedProject(projectPath) || isStandaloneConversationsProject(projectPath);
+}
+
 // src/server/analytics.ts
 import fs4 from "node:fs";
 import path3 from "node:path";
@@ -3524,27 +3545,6 @@ function pathJoin(dir, child) {
 function pathTailSegments(p, count = 2) {
   let clean = stripTrailingSeparators((p || "").trim());
   return clean ? clean.split(/[\\/]+/).filter(Boolean).slice(-count).join("/") : "";
-}
-
-// src/shared/projects.ts
-var UNASSIGNED_PROJECT_PATH = "Unassigned", CONVERSATIONS_PROJECT_PATH = "Conversations", OUTSIDE_OF_PROJECT_ID = "outside-of-project", DEFAULT_CLI_PROJECT_ID = "default-cli-project";
-function isOutsideOfProjectId(projectId) {
-  return typeof projectId == "string" && projectId.trim().toLowerCase() === OUTSIDE_OF_PROJECT_ID;
-}
-function isDefaultCliProjectId(projectId) {
-  return typeof projectId == "string" && projectId.trim().toLowerCase() === DEFAULT_CLI_PROJECT_ID;
-}
-function isStandaloneProjectId(projectId) {
-  return isOutsideOfProjectId(projectId) || isDefaultCliProjectId(projectId);
-}
-function isStandaloneConversationsProject(projectPath) {
-  return projectPath === CONVERSATIONS_PROJECT_PATH;
-}
-function isUnassignedProject(projectPath) {
-  return !projectPath || projectPath === UNASSIGNED_PROJECT_PATH;
-}
-function isVirtualProjectPath(projectPath) {
-  return isUnassignedProject(projectPath) || isStandaloneConversationsProject(projectPath);
 }
 
 // src/shared/timeRange.ts
@@ -3814,6 +3814,448 @@ function sanitizePreviewText(input, maxChars) {
   return maxChars !== void 0 && maxChars > 3 && cleaned.length > maxChars ? cleaned.slice(0, maxChars - 3) + "..." : cleaned;
 }
 
+// src/shared/errorTriage.ts
+function explainToolError(errorText, _toolName) {
+  let combined = (errorText || "").trim();
+  return combined ? /plan mode is on|plan mode is read-only|exit_plan_mode/i.test(combined) ? {
+    title: "Blocked by Plan Mode",
+    explanation: "Plan mode is read-only, so file-editing and mutating tool calls are denied until the plan is finished and exit_plan_mode is called. Usually benign if the agent recovered on the next step.",
+    isAntigravityInternal: !0
+  } : /denied by pre-tool hook|blocked by .*hook|pre_tool_use/i.test(combined) ? {
+    title: "Blocked by pre-tool hook",
+    explanation: "A configured pre-tool hook rejected this tool call based on workspace policy or safety rules. Check the hook message for which rule triggered.",
+    isAntigravityInternal: !0
+  } : /\bsandbox\b|operation not permitted|read-only file system|bypasssandbox|network access.*disabled/i.test(
+    combined
+  ) ? {
+    title: "Blocked by sandbox",
+    explanation: "The command hit a terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.",
+    isAntigravityInternal: !0
+  } : /target.*not found|could not find.*target|no match found|multiple occurrences|file has been modified|whitespace mismatch/i.test(
+    combined
+  ) ? {
+    title: "Edit target mismatch",
+    explanation: "The edit target text did not uniquely match the current file contents. Usually a harmless one-off that self-recovers after re-reading the file.",
+    isAntigravityInternal: !0
+  } : /\b(?:command not found|not recognized as|unknown option|unknown flag|unrecognized option|invalid argument|usage:)\b/i.test(
+    combined
+  ) ? {
+    title: "Missing command or invalid flag",
+    explanation: "A CLI binary is missing from PATH or was invoked with an unrecognized flag or subcommand. Verify the tool is installed and check whether skill instructions pass outdated CLI flags."
+  } : /\b(?:401|403|unauthorized|unauthenticated|forbidden|sign in|login|token expired|permission denied|eacces|eperm)\b/i.test(
+    combined
+  ) ? {
+    title: "Authentication or permission denied",
+    explanation: "Authentication or permissions blocked the call. Reconnect the plugin account in Plugins Manager, refresh expired credentials, or verify file and sandbox permissions."
+  } : /\b(?:enoent|no such file|does not exist|not found|cannot find)\b/i.test(
+    combined
+  ) ? {
+    title: "File or path not found",
+    explanation: "The referenced file, directory, or resource path does not exist. Ignore if it was a guessed path that recovered on the next step; fix broken references if it recurs."
+  } : /\b(?:timeout|timed out|econnrefused|enotfound|socket hang up|502|503|network|mcp.*closed|transport closed)\b/i.test(
+    combined
+  ) ? {
+    title: "Connection or timeout error",
+    explanation: "A network request, local server, or MCP backend timed out or refused the connection. Verify the target service is running and reachable."
+  } : /\b(?:429|rate limit|too many requests|quota exceeded|resource_exhausted)\b/i.test(
+    combined
+  ) ? {
+    title: "Rate limit or quota reached",
+    explanation: "The upstream API or model rejected the request due to rate limiting or quota exhaustion. Wait briefly before retrying or switch models/accounts."
+  } : /Command exited with code [1-9]\d*/i.test(combined) ? {
+    title: "Command exited with non-zero status",
+    explanation: "The shell command returned a non-zero exit code. Often expected during TDD test runs or validation checks; inspect the output if it did not self-recover."
+  } : null : null;
+}
+function clip(text, max) {
+  let t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  let sliced = t.slice(0, max), lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > max * 0.5 ? sliced.slice(0, lastSpace) : sliced).trim()}\u2026`;
+}
+function lines(text) {
+  return text.replace(/\r\n?/g, `
+`).split(`
+`).map((l) => l.trim()).filter(Boolean);
+}
+function normalizeForSearch(message) {
+  return redactSecrets(message).replace(/\[REDACTED\]/g, " ").replace(/'[^']{0,200}'|"[^"]{0,200}"|`[^`]{0,200}`/g, " ").replace(/(?:[A-Za-z]:)?[\w.@~+-]*(?:[\\/][\w.@~+-]+)+[\\/]?(?::\d+)*/g, " ").replace(/\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|json|md|css|html)\b/g, " ").replace(/\(\d+,\d+\)|:\d+:\d+|:\d+\b/g, " ").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, " ").replace(/\b0x[0-9a-f]+\b/gi, " ").replace(/[{}[\]()<>;,]+/g, " ").replace(/[.:!?]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+}
+function buildQuery(prefix, message) {
+  let body = normalizeForSearch(message);
+  return body.split(" ").filter((w) => /[a-z]{2,}/i.test(w)).length < 2 ? null : clip(`${prefix} ${body}`.trim(), 120).replace(/…$/, "");
+}
+function looksSearchable(line) {
+  return /\b(?:E[A-Z]{3,}[A-Z0-9_]*|ERR_[A-Z0-9_]+|[A-Z]{2,5}-?\d{3,5}|[A-Z][a-zA-Z]+(?:Error|Exception))\b/.test(
+    line
+  ) || /^(?:fatal|panic|error):/i.test(line);
+}
+var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "time", "env", "nohup", "exec", "npx", "bunx", "pnpx", "xargs"]), PASS_THROUGH = /* @__PURE__ */ new Set([
+  "head",
+  "tail",
+  "tee",
+  "sort",
+  "uniq",
+  "wc",
+  "cat",
+  "less",
+  "more",
+  "cut",
+  "tr",
+  "column",
+  "fold",
+  "nl",
+  "sed",
+  "awk",
+  "jq"
+]);
+function stageWords(stage) {
+  let words = stage.replace(/\d*>&\d+|\d*>>?\s*\S+|<\s*\S+/g, " ").split(/\s+/).filter(Boolean);
+  for (; words.length > 0; ) {
+    let w = words[0];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || WRAPPERS.has(w)) {
+      words.shift();
+      continue;
+    }
+    if ((w === "uv" || w === "poetry" || w === "pipenv") && words[1] === "run") {
+      words.splice(0, 2);
+      continue;
+    }
+    if ((w === "pnpm" || w === "yarn") && words[1] === "exec") {
+      words.splice(0, 2);
+      continue;
+    }
+    if (/^python[\d.]*$/.test(w) && words[1] === "-m" && words[2]) {
+      words.splice(0, 2);
+      continue;
+    }
+    break;
+  }
+  let head = words[0] ?? "";
+  return { name: head.split(/[\\/]/).pop() ?? head, args: words.slice(1) };
+}
+function analyzeCommand(commandLine) {
+  let segments = (commandLine || "").replace(/'[^']*'/g, "'Q'").replace(/"(?:\\.|[^"\\])*"/g, '"Q"').split(/&&|\|\||;|\n/).map((s) => s.trim()).filter(Boolean), segment = segments[segments.length - 1] ?? "";
+  for (let i = segments.length - 1; i > 0; i--) {
+    let { name } = stageWords(segments[i].split("|")[0]);
+    if (["echo", "printf", "true", ":"].includes(name)) segment = segments[i - 1];
+    else break;
+  }
+  let stages = segment.split("|").map((s) => s.trim()).filter(Boolean), first = stageWords(stages[0] ?? ""), last = stageWords(stages[stages.length - 1] ?? ""), primary = stages.length > 1 && PASS_THROUGH.has(last.name) ? first : last;
+  return { name: primary.name, args: primary.args, lastStageName: last.name };
+}
+var GREP_FAMILY = /* @__PURE__ */ new Set(["grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"]);
+function isGrep(cmd) {
+  return GREP_FAMILY.has(cmd.name) || cmd.name === "git" && cmd.args[0] === "grep";
+}
+function isTestCommand(cmd) {
+  let [a0 = "", a1 = ""] = cmd.args;
+  switch (cmd.name) {
+    case "npm":
+    case "yarn":
+    case "pnpm":
+    case "bun":
+      return a0 === "test" || a0 === "t" || a0 === "run" && /^test/.test(a1) || /^test:/.test(a0);
+    case "node":
+    case "deno":
+      return cmd.args.includes("--test") || a0 === "test";
+    case "go":
+    case "cargo":
+    case "dotnet":
+    case "mvn":
+    case "gradle":
+    case "gradlew":
+    case "./gradlew":
+    case "make":
+      return /^(?:test|nextest|verify|check)$/.test(a0);
+    case "jest":
+    case "vitest":
+    case "mocha":
+    case "ava":
+    case "tap":
+    case "pytest":
+    case "py.test":
+    case "unittest":
+    case "rspec":
+    case "phpunit":
+    case "ctest":
+      return !0;
+    case "playwright":
+      return a0 === "test";
+    default:
+      return !1;
+  }
+}
+function parseCommandResult(body) {
+  let text = (body || "").replace(/\r\n?/g, `
+`).trimStart(), m = text.match(/^Command exited with code (\d+)/);
+  if (!m) return { exitCode: null, output: text };
+  let idx = text.search(/Command output:\s*\n?/), output = idx >= 0 ? text.slice(idx).replace(/^Command output:\s*\n?/, "") : "";
+  return { exitCode: Number(m[1]), output };
+}
+function extractTypeScript(output) {
+  let re = /^(.*?)(?:\s*[-:]\s*)?error (TS\d+):\s*(.+)$/gm, hits = [], m;
+  for (; (m = re.exec(output)) && hits.length < 50; )
+    hits.push({ loc: m[1].trim(), code: m[2], msg: m[3].trim() });
+  if (hits.length === 0) return null;
+  let h = hits[0], more = hits.length > 1 ? ` (+${hits.length - 1} more)` : "";
+  return {
+    kind: "typescript",
+    headline: `TypeScript ${h.code}: ${clip(h.msg, 130)}${more}`,
+    detail: h.loc ? clip(h.loc, 160) : null,
+    explanation: "The TypeScript compiler found type errors, so the build or test run stopped before running anything.",
+    searchQuery: buildQuery(`TypeScript ${h.code}`, h.msg)
+  };
+}
+function extractEslint(output) {
+  let m = output.match(/^\s*\d+:\d+\s+error\s+(.+?)\s{2,}(@?[\w/-]+)\s*$/m);
+  if (!m) return null;
+  let total = output.match(/✖\s*(\d+)\s+problems?/);
+  return {
+    kind: "eslint",
+    headline: `ESLint ${m[2]}: ${clip(m[1], 120)}`,
+    detail: total ? `${total[1]} problem(s) reported` : null,
+    explanation: "The linter reported rule violations and exited with a failure code.",
+    searchQuery: `eslint ${m[2]}`
+  };
+}
+function extractNpm(output) {
+  let code = output.match(/npm (?:ERR!|error) code (\S+)/);
+  if (!code) return null;
+  let msg = lines(output).map((l) => l.match(/^npm (?:ERR!|error) (?!code\b)(.+)$/)?.[1]?.trim()).find((l) => !!(l && /[a-z]{3,}/i.test(l)));
+  return {
+    kind: "npm",
+    headline: `npm error ${code[1]}${msg ? `: ${clip(msg, 120)}` : ""}`,
+    detail: null,
+    explanation: null,
+    searchQuery: buildQuery(`npm ${code[1]}`, msg ?? "") ?? `npm error ${code[1]}`
+  };
+}
+function extractPython(output) {
+  if (!/Traceback \(most recent call last\)/.test(output)) return null;
+  let all = lines(output).filter(
+    (l) => /^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b(?::|$)/.test(l)
+  ), last = all[all.length - 1];
+  if (!last) return null;
+  let [cls, ...rest] = last.split(":"), msg = rest.join(":").trim();
+  return {
+    kind: "python",
+    headline: clip(last, 150),
+    detail: null,
+    explanation: null,
+    searchQuery: buildQuery(`python ${cls}`, msg) ?? `python ${cls}`
+  };
+}
+function extractNode(output) {
+  let m = output.match(
+    /^(?:Uncaught\s+)?((?:[A-Z][a-zA-Z]*)?Error)(?: \[([A-Z0-9_]+)\])?:\s*(.+)$/m
+  );
+  if (!m) return null;
+  let code = m[2] ?? output.match(/code:\s*'([A-Z0-9_]{4,})'/)?.[1] ?? null;
+  return {
+    kind: "runtime_error",
+    headline: clip(`${m[1]}${code ? ` [${code}]` : ""}: ${m[3]}`, 150),
+    detail: null,
+    explanation: null,
+    searchQuery: code ? buildQuery(`node ${code}`, m[3]) ?? `node ${code}` : buildQuery(m[1], m[3])
+  };
+}
+function extractGit(output) {
+  let m = output.match(/^(fatal|error):\s*(.+)$/m);
+  return m ? {
+    kind: "git",
+    headline: `git ${m[1]}: ${clip(m[2], 130)}`,
+    detail: null,
+    explanation: null,
+    searchQuery: buildQuery(`git ${m[1]}`, m[2])
+  } : null;
+}
+var NODE_TEST_NAME = /^✖ (?!failing tests:)(.+?)(?: \([\d.]+m?s\))?$/, JEST_TEST_NAME = /^✕ (.+?)(?: \(\d+ ?m?s\))?$/, PYTEST_NAME = /^FAILED (\S+)/, GO_TEST_NAME = /^--- FAIL: (\S+)/;
+function extractTestFailures(output) {
+  let count = output.match(/^ℹ fail (\d+)/m)?.[1] ?? output.match(/Tests:\s+(\d+) failed/)?.[1] ?? output.match(/Tests\s+(\d+) failed/)?.[1] ?? output.match(/=+ .*?\b(\d+) failed/)?.[1] ?? output.match(/^\s*(\d+) failing\b/m)?.[1] ?? output.match(/test result: FAILED\. \d+ passed; (\d+) failed/)?.[1] ?? null, names = [];
+  for (let l of lines(output)) {
+    let name = l.match(NODE_TEST_NAME)?.[1] ?? l.match(JEST_TEST_NAME)?.[1] ?? l.match(PYTEST_NAME)?.[1] ?? l.match(GO_TEST_NAME)?.[1];
+    if (name && !names.includes(name) && names.push(name), names.length >= 3) break;
+  }
+  if (count === null && names.length === 0) return null;
+  let n = count !== null ? Number(count) : names.length;
+  return count !== null && n === 0 ? null : {
+    kind: "tests_failed",
+    headline: `${n} test${n === 1 ? "" : "s"} failed`,
+    detail: names.length > 0 ? clip(names.join(" \xB7 "), 220) : null,
+    explanation: "The test run finished but some tests failed. During test-driven development this is often deliberate (the test is written before the fix); check whether a later run passes.",
+    searchQuery: null
+  };
+}
+var SIGNAL_LINE = /\b(?:error|errors|fatal|failed|failure|exception|panic|denied|not permitted|permission|cannot|could not|couldn't|unable to|not found|no such file|traceback|invalid)\b/i, NOT_A_SIGNAL = /\b0 (?:errors?|failures?|failed)\b|\bno errors?\b|^\s*#|^\d+:\s/i;
+function extractGeneric(output, cmdName) {
+  let signal = lines(output).find((l) => SIGNAL_LINE.test(l) && !NOT_A_SIGNAL.test(l));
+  return signal ? {
+    kind: "command_failed",
+    headline: clip(signal, 150),
+    detail: null,
+    explanation: null,
+    searchQuery: looksSearchable(signal) ? buildQuery(cmdName, signal) : null
+  } : null;
+}
+var SHELL_EXIT = {
+  124: {
+    headline: "Timed out",
+    explanation: "The command was stopped because it ran longer than its time limit."
+  },
+  126: {
+    headline: "Not executable (permission denied)",
+    explanation: "The file exists but could not be executed \u2014 usually a missing execute permission."
+  },
+  127: {
+    headline: "Command not found",
+    explanation: "The shell could not find this program. It is not installed or not on PATH in this environment."
+  },
+  130: {
+    headline: "Interrupted",
+    explanation: "The command was cancelled (Ctrl-C / SIGINT) before it finished."
+  },
+  137: {
+    headline: "Killed",
+    explanation: "The process was force-killed (SIGKILL), most often because it ran out of memory or was stopped externally."
+  },
+  139: {
+    headline: "Crashed (segmentation fault)",
+    explanation: "The program crashed on an invalid memory access."
+  },
+  143: {
+    headline: "Terminated",
+    explanation: "The process was asked to stop (SIGTERM), e.g. by a timeout or cancellation."
+  }
+}, CURL_EXIT = {
+  6: "Could not resolve host",
+  7: "Could not connect to server",
+  22: "Server returned an HTTP error (4xx/5xx)",
+  28: "Request timed out",
+  35: "TLS/SSL handshake failed",
+  52: "Server sent an empty reply",
+  56: "Connection was reset",
+  60: "TLS certificate could not be verified"
+};
+function expected(kind, headline, explanation, detail = null) {
+  return { verdict: "expected", kind, headline, detail, explanation, searchQuery: null };
+}
+function triageCommandFailure(commandLine, exitCode, output) {
+  if (exitCode === 0) return null;
+  let cmd = analyzeCommand(commandLine), out = (output || "").replace(/\r\n?/g, `
+`), hasOutput = out.trim().length > 0, name = cmd.name || "command", outputLooksBroken = lines(out).some((l) => SIGNAL_LINE.test(l) && !NOT_A_SIGNAL.test(l));
+  if (exitCode === 1 && !outputLooksBroken) {
+    if (isGrep(cmd) || GREP_FAMILY.has(cmd.lastStageName) && !hasOutput)
+      return expected(
+        "no_match",
+        "No matches found",
+        `${GREP_FAMILY.has(cmd.lastStageName) ? cmd.lastStageName : name} exits with code 1 when nothing matches the pattern. This is a normal result, not a failure.`
+      );
+    if (["diff", "cmp", "colordiff"].includes(name) || name === "git" && cmd.args[0] === "diff" && cmd.args.some((a) => a === "--exit-code" || a === "--quiet"))
+      return expected(
+        "differences",
+        "Differences found",
+        `${name === "git" ? "git diff" : name} exits with code 1 when the inputs differ. This is a normal result, not a failure.`
+      );
+    if (["test", "[", "[["].includes(name))
+      return expected("condition_false", "Condition was false", "A shell test evaluated to false. This is a normal result, not a failure.");
+    if (["which", "pgrep", "pidof", "hash", "type"].includes(name) || name === "command" && /^-[vV]$/.test(cmd.args[0] ?? ""))
+      return expected(
+        "probe_not_found",
+        "Not found (availability check)",
+        "The agent was checking whether something exists or is running, and it was not. This is a normal answer to the check."
+      );
+  }
+  let shell = SHELL_EXIT[exitCode];
+  if (shell) {
+    let missing = exitCode === 127 ? out.match(/(\S+): (?:command )?not found/)?.[1] : null;
+    return {
+      verdict: "error",
+      kind: `exit_${exitCode}`,
+      headline: missing ? `Command not found: ${missing}` : `${shell.headline} (${name})`,
+      detail: null,
+      explanation: shell.explanation,
+      searchQuery: null
+    };
+  }
+  if (name === "curl" && CURL_EXIT[exitCode])
+    return {
+      verdict: "error",
+      kind: "curl",
+      headline: `curl: ${CURL_EXIT[exitCode]}`,
+      detail: null,
+      explanation: null,
+      searchQuery: null
+    };
+  let extracted = extractTypeScript(out) ?? (isTestCommand(cmd) ? extractTestFailures(out) : null) ?? extractEslint(out) ?? extractNpm(out) ?? extractPython(out) ?? (name === "git" ? extractGit(out) : null) ?? extractNode(out) ?? extractGeneric(out, name);
+  if (extracted)
+    return { verdict: "error", ...extracted };
+  let tail = lines(out).slice(-2).join(" \xB7 ");
+  return {
+    verdict: "error",
+    kind: "command_failed",
+    headline: `${name} exited with code ${exitCode}`,
+    detail: tail ? clip(tail, 200) : null,
+    explanation: null,
+    searchQuery: null
+  };
+}
+function sentenceHead(text) {
+  let m = text.match(/^(.{8,160}?[.!?])(?:\s|$)/);
+  return m ? { headline: m[1], rest: text.slice(m[1].length).trim() } : { headline: clip(text, 150), rest: "" };
+}
+function mcpErrorText(body) {
+  let t = body.trim();
+  if (!t.startsWith("{")) return null;
+  try {
+    return (JSON.parse(t).content ?? []).map((c) => typeof c?.text == "string" ? c.text : "").join(" ").trim() || null;
+  } catch {
+    return null;
+  }
+}
+function triageToolFailure(toolName, body) {
+  let text = (mcpErrorText(body) ?? body ?? "").replace(/\s+/g, " ").trim(), prev = "";
+  for (; text !== prev; )
+    prev = text, text = text.replace(/^encountered error in (?:step|tool) execution\s*:\s*/i, "").trim();
+  if (!text)
+    return {
+      verdict: "error",
+      kind: "tool_error",
+      headline: "Tool returned an error",
+      detail: null,
+      explanation: null,
+      searchQuery: null
+    };
+  let known = explainToolError(text, toolName), hook = text.match(/^tool call denied by pre-tool hook\s*:\s*/i), body2 = hook ? text.slice(hook[0].length) : text, { headline, rest } = sentenceHead(body2);
+  if (known?.isAntigravityInternal)
+    return {
+      verdict: "error",
+      kind: `internal_${known.title.toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_|_$/g, "")}`,
+      headline: hook ? `Blocked by hook: ${headline}` : headline,
+      detail: rest ? clip(rest, 220) : null,
+      explanation: known.explanation,
+      searchQuery: null,
+      internal: !0
+    };
+  let prefix = toolName.startsWith("mcp_") ? toolName.replace(/^mcp_/, "").split("_")[0] : toolName;
+  return {
+    verdict: "error",
+    kind: "tool_error",
+    headline,
+    detail: rest ? clip(rest, 220) : null,
+    explanation: known?.explanation ?? null,
+    searchQuery: looksSearchable(text) ? buildQuery(prefix, headline) : null
+  };
+}
+var EXPECTED_FAILURE_TAKE = /\b(?:as expected|fails? as expected|expected (?:to )?fail(?:ure|ing|s)?|(?:this|that|the) (?:failure|error) is expected|red phase|failing test first|tests? (?:should|to) fail first)\b/i;
+function applyAgentTake(triage, agentTake) {
+  return !agentTake || triage.verdict !== "error" || !["tests_failed", "command_failed"].includes(triage.kind) || !EXPECTED_FAILURE_TAKE.test(agentTake) ? triage : {
+    ...triage,
+    verdict: "expected",
+    explanation: "The agent's next message says this failure was expected (for example, a test written before the fix)."
+  };
+}
+
 // src/server/transcriptParser.ts
 function isIdleWaitTool(toolName) {
   return toolName === "swarm_wait";
@@ -3903,9 +4345,9 @@ function makePreview(text, maxLen) {
   return sanitizePreviewText(text, maxLen);
 }
 function extractGenericHeaders(content) {
-  let lines = content.split(/\r?\n/), createdAtMs = null, completedAtMs = null, bodyStartLine = 0, limit = Math.min(lines.length, 8);
+  let lines2 = content.split(/\r?\n/), createdAtMs = null, completedAtMs = null, bodyStartLine = 0, limit = Math.min(lines2.length, 8);
   for (let i = 0; i < limit; i++) {
-    let line = lines[i].trim();
+    let line = lines2[i].trim();
     if (line.startsWith("Created At:")) {
       let parsed = parseTimestampMs(line.slice(11));
       parsed !== null && createdAtMs === null && (createdAtMs = parsed), bodyStartLine = i + 1;
@@ -3922,21 +4364,34 @@ function extractGenericHeaders(content) {
     }
     break;
   }
-  let body = lines.slice(bodyStartLine).join(`
+  let body = lines2.slice(bodyStartLine).join(`
 `);
   return { createdAtMs, completedAtMs, body };
 }
+function previewAgentText(content, thinking) {
+  let pick = [content, thinking].map((v) => typeof v == "string" ? v.replace(/\s+/g, " ").trim() : "").find((v) => v.length >= 15);
+  if (!pick) return null;
+  let clean = sanitizePreviewText(pick, 600).replace(/[*_`#>]+/g, "").trim(), sentences = clean.match(/[^.!?]+[.!?]+(?:\s|$)/g), kept = sentences ? sentences.slice(0, 2).filter((s, i) => i === 0 || s.trim().length >= 12) : null, head = kept ? kept.join("").trim() : clean;
+  return head.length > 260 ? `${head.slice(0, 257).trimEnd()}...` : head || null;
+}
 function detectToolError(status, body) {
-  return status === "ERROR" ? {
-    isError: !0,
-    errorPreview: makePreview(body || "Step status ERROR", 180)
-  } : body.match(/Command exited with code ([1-9]\d*)/) ? {
-    isError: !0,
-    errorPreview: makePreview(body, 180)
-  } : body.startsWith("Encountered error in tool execution") || /"isError"\s*:\s*true/.test(body) || /isError:\s*true/.test(body) ? {
-    isError: !0,
-    errorPreview: makePreview(body, 180)
-  } : { isError: !1, errorPreview: null };
+  if (status === "ERROR")
+    return {
+      isError: !0,
+      errorPreview: makePreview(body || "Step status ERROR", 500)
+    };
+  let trimmed = body.trimStart(), firstLine = trimmed.split(/\r?\n/, 1)[0] ?? "", exitCodeMatch = firstLine.match(/^Command exited with code (\d+)/);
+  return exitCodeMatch ? Number(exitCodeMatch[1]) !== 0 ? { isError: !0, errorPreview: makePreview(trimmed, 500) } : { isError: !1, errorPreview: null } : /^Encountered error in (?:tool|step) execution/.test(firstLine) ? { isError: !0, errorPreview: makePreview(trimmed, 500) } : /^isError:\s*true\b/.test(firstLine) || isJsonErrorResult(trimmed) ? { isError: !0, errorPreview: makePreview(trimmed, 500) } : { isError: !1, errorPreview: null };
+}
+function isJsonErrorResult(trimmed) {
+  if (!trimmed.startsWith("{") || !/"isError"\s*:\s*true/.test(trimmed))
+    return !1;
+  try {
+    let parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed == "object" && parsed.isError === !0;
+  } catch {
+    return /^\{\s*"isError"\s*:\s*true/.test(trimmed);
+  }
 }
 var skillFrontmatterCache = /* @__PURE__ */ new Map();
 function extractYamlName(text) {
@@ -4099,7 +4554,7 @@ function classifyTool(toolName, args, body) {
   };
 }
 async function parseTranscriptFile(transcriptPath, conversationId) {
-  let turns = [], plannerSteps = [], toolCalls = [], candidatePaths = [], modelsSet = /* @__PURE__ */ new Set(), slashSet = /* @__PURE__ */ new Set(), pendingQueue = [], currentTurnIndex = -1, minTs = Number.POSITIVE_INFINITY, maxTs = 0, hasTokenTelemetry = !1, firstSystemMessage = null, activeSelectedModel = null, hasCoordinatorSignal = !1, explicitSwarmWorkerTag = !1, hasBoardTools = !1, swarmTitle = null, unavailableByModel = /* @__PURE__ */ new Map(), recordSwarmToolSignals = (toolName, args, classified) => {
+  let turns = [], plannerSteps = [], plannerTexts = [], toolCalls = [], candidatePaths = [], modelsSet = /* @__PURE__ */ new Set(), slashSet = /* @__PURE__ */ new Set(), pendingQueue = [], currentTurnIndex = -1, minTs = Number.POSITIVE_INFINITY, maxTs = 0, hasTokenTelemetry = !1, firstSystemMessage = null, activeSelectedModel = null, hasCoordinatorSignal = !1, explicitSwarmWorkerTag = !1, hasBoardTools = !1, swarmTitle = null, unavailableByModel = /* @__PURE__ */ new Map(), recordSwarmToolSignals = (toolName, args, classified) => {
     toolName === "swarm" && (hasCoordinatorSignal = !0, (typeof args.action == "string" ? args.action.trim().toLowerCase() : "") === "title" && typeof args.title == "string" && args.title.trim() && (swarmTitle = makePreview(args.title.trim(), 80))), isSwarmBoardTool(toolName) && (hasBoardTools = !0), classified.skillName === "swarm_pane" ? hasCoordinatorSignal = !0 : classified.skillName === "swarm_monitor" && (explicitSwarmWorkerTag = !0), classified.targetPath && /\/\.system_generated\/swarm\/plan\.json$/i.test(
       classified.targetPath.replace(/\\/g, "/")
     ) && (hasCoordinatorSignal = !0);
@@ -4130,7 +4585,10 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
         resultBytes: 0,
         estResultTokens: 0,
         isError: !1,
-        errorPreview: null
+        errorPreview: null,
+        exitCode: null,
+        errorTriage: null,
+        agentTake: null
       });
     }
   }, stream = fs.createReadStream(transcriptPath, { encoding: "utf8" }), rl = readline.createInterface({ input: stream, crlfDelay: 1 / 0 });
@@ -4203,6 +4661,10 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
         totalContextTokens,
         toolCallCount: calls.length,
         status: typeof raw.status == "string" ? raw.status : "DONE"
+      }), plannerTexts.push({
+        stepIndex,
+        turnIndex: currentTurnIndex,
+        text: previewAgentText(raw.content, raw.thinking)
       });
       for (let tc of calls) {
         let toolName = typeof tc?.name == "string" && tc.name.trim() ? tc.name.trim() : "unknown_tool";
@@ -4220,7 +4682,15 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
     if (raw.type === "GENERIC" && raw.source === "MODEL" && pendingQueue.length > 0) {
       let pending = pendingQueue.shift(), content = typeof raw.content == "string" ? raw.content : "", { createdAtMs, completedAtMs, body } = extractGenericHeaders(content), startedAtMs2 = createdAtMs ?? (stepCreatedAtMs || pending.plannerCreatedAtMs), endMs = completedAtMs ?? startedAtMs2, durationMs = completedAtMs !== null && startedAtMs2 !== null ? Math.max(0, completedAtMs - startedAtMs2) : 0;
       endMs > maxTs && (maxTs = endMs), startedAtMs2 > 0 && startedAtMs2 < minTs && (minTs = startedAtMs2);
-      let resultBytes = Buffer.byteLength(body, "utf8"), estResultTokens = Math.ceil(resultBytes / 4), { isError, errorPreview } = detectToolError(raw.status, body), classified = classifyTool(pending.toolName, pending.args, body);
+      let resultBytes = Buffer.byteLength(body, "utf8"), estResultTokens = Math.ceil(resultBytes / 4), { isError: baseIsError, errorPreview: basePreview } = detectToolError(
+        raw.status,
+        body
+      ), { exitCode, output: commandOutput } = parseCommandResult(body), errorTriage = null;
+      if (exitCode !== null && exitCode !== 0) {
+        let commandLine = typeof pending.args.CommandLine == "string" ? pending.args.CommandLine : "";
+        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput);
+      } else baseIsError && (errorTriage = triageToolFailure(pending.toolName, body));
+      let isError = errorTriage ? errorTriage.verdict === "error" : baseIsError, errorPreview = errorTriage ? basePreview ?? makePreview(body, 500) : basePreview, classified = classifyTool(pending.toolName, pending.args, body);
       recordSwarmToolSignals(pending.toolName, pending.args, classified), classified.targetPath && candidatePaths.push(classified.targetPath);
       for (let hint of classified.commandPathHints) candidatePaths.push(hint);
       toolCalls.push({
@@ -4245,11 +4715,22 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
         resultBytes,
         estResultTokens,
         isError,
-        errorPreview
+        errorPreview: isError ? errorPreview : null,
+        exitCode,
+        errorTriage,
+        agentTake: null,
+        // Kept until the post-pass decides (agent take may downgrade to expected).
+        ...errorTriage ? { rawErrorPreview: errorPreview } : {}
       });
     }
   }
   flushPendingTools();
+  for (let tc of toolCalls) {
+    let withRaw = tc, rawPreview = withRaw.rawErrorPreview ?? null;
+    if (delete withRaw.rawErrorPreview, !tc.errorTriage) continue;
+    let next = plannerTexts.filter((p) => p.turnIndex === tc.turnIndex && p.stepIndex > tc.stepIndex).slice(0, 3).find((p) => p.text);
+    tc.agentTake = next?.text ?? null, tc.errorTriage = applyAgentTake(tc.errorTriage, tc.agentTake), tc.isError = tc.errorTriage.verdict === "error", tc.errorPreview = tc.isError ? rawPreview : null;
+  }
   let firstPrompt = turns.find((t) => t.promptText && t.promptText !== "(implicit start)"), hasExplicitUserPrompt = !!firstPrompt, title = conversationId.slice(0, 8);
   if (firstPrompt) {
     let cleaned = firstPrompt.promptText.replace(/^\/[a-zA-Z0-9_-]+\s*/, "").trim();
@@ -5047,7 +5528,7 @@ function formatErrorSampleTarget(tc) {
   return preview ? preview.slice(0, 90) : null;
 }
 function normalizeErrorSampleMessage(raw) {
-  return (raw || "").trim().replace(/\s+/g, " ").slice(0, 180) || "Tool reported an execution error.";
+  return (raw || "").trim().replace(/\s+/g, " ").slice(0, 500) || "Tool reported an execution error.";
 }
 function addErrorSample(map, sample, includeChildInKey = !0) {
   let key = includeChildInKey ? `${sample.childName ?? ""}|${sample.toolName}|${sample.message.toLowerCase()}` : `${sample.toolName}|${sample.message.toLowerCase()}`, existing = map.get(key);
@@ -5236,6 +5717,8 @@ function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) 
           toolName: tc.toolName,
           target: formatErrorSampleTarget(tc),
           count: 1,
+          ...tc.errorTriage?.headline ? { headline: tc.errorTriage.headline } : {},
+          ...tc.errorTriage?.searchQuery ? { searchQuery: tc.errorTriage.searchQuery } : {},
           ...c.conversationId ? { conversationId: c.conversationId } : {},
           ...c.title ? { conversationTitle: c.title } : {},
           stepIndex: tc.stepIndex,
@@ -6098,7 +6581,10 @@ function analyzeConversation(parsed, hookEvents, meta) {
     attributedInputTokens: 0,
     compoundedCacheTokens: 0,
     isError: tc.isError,
-    errorPreview: tc.errorPreview
+    errorPreview: tc.errorPreview,
+    exitCode: tc.exitCode ?? null,
+    errorTriage: tc.errorTriage ?? null,
+    agentTake: tc.agentTake ?? null
   })), toolsByPlanner = /* @__PURE__ */ new Map();
   for (let tc of analyzedTools) {
     let arr = toolsByPlanner.get(tc.plannerStepIndex) ?? [];
@@ -6559,6 +7045,8 @@ function aggregateSkillToolMetrics(toolCalls, plannerSteps, pricingRules) {
         toolName: tc.toolName,
         target: formatErrorSampleTarget(tc),
         count: 1,
+        ...tc.errorTriage?.headline ? { headline: tc.errorTriage.headline } : {},
+        ...tc.errorTriage?.searchQuery ? { searchQuery: tc.errorTriage.searchQuery } : {},
         ...tc.conversationId ? { conversationId: tc.conversationId } : {},
         ...tc.conversationTitle ? { conversationTitle: tc.conversationTitle } : {},
         stepIndex: tc.stepIndex
@@ -7626,13 +8114,12 @@ function buildDashboardData(db, options) {
   };
 }
 
-// src/server/scanner.ts
-import fs7 from "node:fs";
-import os2 from "node:os";
-import path5 from "node:path";
-
 // src/server/conversationTitles.ts
-var DEFAULT_TIMEOUT_MS = 2500, DEFAULT_MAX_PAGES = 10, DEFAULT_PAGE_SIZE = 100;
+var DEFAULT_TIMEOUT_MS = 2500, CREATE_TIMEOUT_MS = 1e4, DEFAULT_MAX_PAGES = 10, DEFAULT_PAGE_SIZE = 100;
+function canUseConversationService(options = {}) {
+  let lsAddress = (options.lsAddress ?? process.env.ANTIGRAVITY_LS_ADDRESS ?? "").trim();
+  return !!((options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? "").trim() && isLoopbackAddress(lsAddress));
+}
 function isLoopbackAddress(rawAddress) {
   if (typeof rawAddress != "string") return null;
   let trimmed = rawAddress.trim();
@@ -7712,6 +8199,106 @@ async function fetchSidebarConversationTitles(options = {}) {
   }
   return result;
 }
+async function fetchConversationProjectMeta(conversationId, options = {}) {
+  let trimmedId = typeof conversationId == "string" ? conversationId.trim() : "";
+  if (!trimmedId) return null;
+  let lsAddress = (options.lsAddress ?? process.env.ANTIGRAVITY_LS_ADDRESS ?? "").trim(), csrfToken = (options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? "").trim();
+  if (!lsAddress || !csrfToken) return null;
+  let baseUrl = isLoopbackAddress(lsAddress);
+  if (!baseUrl) return null;
+  let fetchFn = options.fetchFn ?? globalThis.fetch;
+  if (typeof fetchFn != "function") return null;
+  let timeoutMs = typeof options.timeoutMs == "number" && options.timeoutMs > 0 ? options.timeoutMs : DEFAULT_TIMEOUT_MS, controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
+  typeof timer.unref == "function" && timer.unref();
+  try {
+    let res = await fetchFn(
+      `${baseUrl}/product.v1.ConversationService/GetConversation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-antigravity-csrf-token": csrfToken
+        },
+        body: JSON.stringify({ conversationId: trimmedId }),
+        signal: controller.signal
+      }
+    );
+    if (!res.ok) return null;
+    let data = await res.json(), projectId = typeof data?.metadata?.projectId == "string" ? data.metadata.projectId.trim() : "";
+    if (!projectId || isStandaloneProjectId(projectId)) return null;
+    let environmentId = typeof data?.metadata?.environmentId == "string" ? data.metadata.environmentId.trim() : "";
+    return {
+      projectId,
+      ...environmentId ? { environmentId } : {}
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function createAntigravityConversation(input, options = {}) {
+  let lsAddress = (options.lsAddress ?? process.env.ANTIGRAVITY_LS_ADDRESS ?? "").trim(), csrfToken = (options.csrfToken ?? process.env.ANTIGRAVITY_CSRF_TOKEN ?? "").trim();
+  if (!lsAddress || !csrfToken)
+    throw new Error("Antigravity ConversationService is unavailable (missing address or token).");
+  let baseUrl = isLoopbackAddress(lsAddress);
+  if (!baseUrl)
+    throw new Error("Refusing to call non-loopback ConversationService address.");
+  let prompt = typeof input.prompt == "string" ? input.prompt.trim() : "";
+  if (!prompt)
+    throw new Error("Cannot create conversation with an empty prompt.");
+  let fetchFn = options.fetchFn ?? globalThis.fetch;
+  if (typeof fetchFn != "function")
+    throw new Error("Fetch API is unavailable.");
+  let body = {
+    prompt: [{ text: prompt }]
+  }, rawTitle = typeof input.title == "string" ? input.title.trim() : "";
+  rawTitle && (body.title = sanitizePreviewText(rawTitle, 120));
+  let rawProjectId = typeof input.projectId == "string" ? input.projectId.trim() : "";
+  if (rawProjectId && !isStandaloneProjectId(rawProjectId)) {
+    body.projectId = rawProjectId;
+    let rawEnvironmentId = typeof input.environmentId == "string" ? input.environmentId.trim() : "";
+    rawEnvironmentId && (body.environmentId = rawEnvironmentId);
+  }
+  if (Array.isArray(input.tags) && input.tags.length > 0) {
+    let cleanTags = input.tags.map((t) => typeof t == "string" ? t.trim() : "").filter(Boolean);
+    cleanTags.length > 0 && (body.tags = cleanTags);
+  }
+  let rawModel = typeof input.model == "string" ? input.model.trim() : "";
+  rawModel && (body.model = rawModel);
+  let timeoutMs = typeof options.timeoutMs == "number" && options.timeoutMs > 0 ? options.timeoutMs : CREATE_TIMEOUT_MS, controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
+  typeof timer.unref == "function" && timer.unref();
+  try {
+    let res = await fetchFn(
+      `${baseUrl}/product.v1.ConversationService/CreateConversation`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Connect-Protocol-Version": "1",
+          "x-antigravity-csrf-token": csrfToken
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      }
+    );
+    if (!res.ok)
+      throw new Error(`CreateConversation failed (HTTP ${res.status})`);
+    let data = await res.json(), conversationId = typeof data?.conversation?.id == "string" ? data.conversation.id.trim() : "";
+    if (!conversationId)
+      throw new Error("CreateConversation returned no conversation ID.");
+    let customTitle = typeof data?.conversation?.annotations?.title == "string" ? data.conversation.annotations.title.trim() : "", summaryTitle = typeof data?.conversation?.state?.summary == "string" ? data.conversation.state.summary.trim() : "";
+    return { conversationId, title: customTitle || summaryTitle || null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// src/server/scanner.ts
+import fs7 from "node:fs";
+import os2 from "node:os";
+import path5 from "node:path";
 
 // src/server/db.ts
 import fs5 from "node:fs";
@@ -7730,7 +8317,26 @@ function loadDatabaseSync2() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", TrackerDatabase = class {
+var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "4";
+function parseErrorTriageJson(raw) {
+  if (typeof raw != "string" || !raw) return null;
+  try {
+    let parsed = JSON.parse(raw);
+    if (parsed && (parsed.verdict === "error" || parsed.verdict === "expected") && typeof parsed.headline == "string")
+      return {
+        verdict: parsed.verdict,
+        kind: typeof parsed.kind == "string" ? parsed.kind : "unknown",
+        headline: parsed.headline,
+        detail: typeof parsed.detail == "string" ? parsed.detail : null,
+        explanation: typeof parsed.explanation == "string" ? parsed.explanation : null,
+        searchQuery: typeof parsed.searchQuery == "string" ? parsed.searchQuery : null,
+        ...parsed.internal ? { internal: !0 } : {}
+      };
+  } catch {
+  }
+  return null;
+}
+var TrackerDatabase = class {
   db;
   dbPath;
   constructor(dataDir) {
@@ -8010,9 +8616,17 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
       ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
     ])
       convColSet.has(colName) || this.db.exec(`ALTER TABLE conversations ADD COLUMN ${colName} ${colDef};`);
-    this.db.prepare("PRAGMA table_info(tool_calls)").all().some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
+    let tcCols = this.db.prepare("PRAGMA table_info(tool_calls)").all();
+    tcCols.some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
       "ALTER TABLE tool_calls ADD COLUMN child_conversation_ids_json TEXT NOT NULL DEFAULT '[]';"
-    ), this.db.prepare("PRAGMA table_info(model_pricing)").all().some((c) => c.name === "retired") || this.db.exec("ALTER TABLE model_pricing ADD COLUMN retired INTEGER;");
+    );
+    for (let [colName, colDef] of [
+      ["exit_code", "INTEGER"],
+      ["error_triage_json", "TEXT"],
+      ["agent_take", "TEXT"]
+    ])
+      tcCols.some((c) => c.name === colName) || this.db.exec(`ALTER TABLE tool_calls ADD COLUMN ${colName} ${colDef};`);
+    this.db.prepare("PRAGMA table_info(model_pricing)").all().some((c) => c.name === "retired") || this.db.exec("ALTER TABLE model_pricing ADD COLUMN retired INTEGER;");
     let versionRow = this.db.prepare("PRAGMA user_version").get();
     Number(versionRow?.user_version ?? 0) < 9 && this.db.exec(`
         DELETE FROM indexed_files WHERE path LIKE '%transcript%';
@@ -8527,8 +9141,9 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
           tool_name, category, mcp_server, skill_name, skill_plugin, target_path,
           child_conversation_id, child_conversation_ids_json, started_at_ms, completed_at_ms, duration_ms,
           args_preview, result_bytes, est_result_tokens, attributed_input_tokens,
-          compounded_cache_tokens, is_error, error_preview
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          compounded_cache_tokens, is_error, error_preview,
+          exit_code, error_triage_json, agent_take
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (let tc of input.toolCalls) {
         let serializedLinks = tc.childLinks && tc.childLinks.length > 0 ? tc.childLinks : tc.childConversationId ? [{ conversationId: tc.childConversationId, role: null, typeName: null }] : [];
@@ -8555,7 +9170,10 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
           tc.attributedInputTokens,
           tc.compoundedCacheTokens,
           tc.isError ? 1 : 0,
-          tc.errorPreview
+          tc.errorPreview,
+          tc.exitCode ?? null,
+          tc.errorTriage ? JSON.stringify(tc.errorTriage) : null,
+          tc.agentTake ?? null
         );
       }
       this.db.exec("COMMIT");
@@ -8682,7 +9300,10 @@ var DatabaseSync2 = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "2", Tracke
         attributedInputTokens: Number(r.attributed_input_tokens),
         compoundedCacheTokens: Number(r.compounded_cache_tokens),
         isError: Number(r.is_error) === 1,
-        errorPreview: r.error_preview ? String(r.error_preview) : null
+        errorPreview: r.error_preview ? String(r.error_preview) : null,
+        exitCode: r.exit_code !== null && r.exit_code !== void 0 ? Number(r.exit_code) : null,
+        errorTriage: parseErrorTriageJson(r.error_triage_json),
+        agentTake: r.agent_take ? String(r.agent_take) : null
       };
     });
   }
@@ -8958,10 +9579,10 @@ function ingestHookEvents(db, eventsPath, options = {}) {
   }
   if (lastNewlineIdx < 0)
     return { ingestedCount: 0, touchedConversationIds: [] };
-  let completeBuf = chunkBuf.subarray(0, lastNewlineIdx + 1), newOffset = startOffset + lastNewlineIdx + 1, text = completeBuf.toString("utf8"), toInsert = [], touched = /* @__PURE__ */ new Set(), lines = text.split(`
+  let completeBuf = chunkBuf.subarray(0, lastNewlineIdx + 1), newOffset = startOffset + lastNewlineIdx + 1, text = completeBuf.toString("utf8"), toInsert = [], touched = /* @__PURE__ */ new Set(), lines2 = text.split(`
 `);
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i].trim();
+  for (let i = 0; i < lines2.length; i++) {
+    let line = lines2[i].trim();
     if (!line) continue;
     let raw;
     try {
@@ -9893,7 +10514,7 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.11.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.12.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
@@ -10085,7 +10706,12 @@ var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"])
   projectPath: external_exports.string().max(1024),
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
-}, AssignProjectSchema = external_exports.object(assignProjectShape), AppServiceError = class extends Error {
+}, AssignProjectSchema = external_exports.object(assignProjectShape), startConversationShape = {
+  prompt: external_exports.string().trim().min(1).max(16e3),
+  title: external_exports.string().trim().max(160).optional(),
+  sourceConversationId: external_exports.string().trim().max(256).optional(),
+  projectPath: external_exports.string().trim().max(2048).optional()
+}, StartConversationSchema = external_exports.object(startConversationShape), AppServiceError = class extends Error {
   statusCode;
   constructor(message, statusCode = 400) {
     super(message), this.name = "AppServiceError", this.statusCode = statusCode;
@@ -10100,7 +10726,10 @@ function readUiHtml(uiHtmlPath) {
   return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Flight Recorder</h3><p>UI bundle not found at ${target}. Run <code>npm run build</code>.</p></body></html>`;
 }
 function createTrackerAppService(ctx) {
-  let scanNow = async () => runScan({
+  let isStartConversationAvailable = () => !!ctx.createConversation || canUseConversationService(), attachCapabilities = (dashboard) => ({
+    ...dashboard,
+    canStartConversation: isStartConversationAvailable()
+  }), scanNow = async () => runScan({
     db: ctx.db,
     dataDir: ctx.dataDir,
     brainRoots: ctx.brainRoots,
@@ -10110,10 +10739,12 @@ function createTrackerAppService(ctx) {
   return {
     scanNow,
     async getDashboardData(input = {}) {
-      return input.skipScan || await scanNow(), buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      return input.skipScan || await scanNow(), attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
     },
     async getProjectDetail(input) {
       let detail = buildProjectDetail(ctx.db, input.projectPath, {
@@ -10144,10 +10775,12 @@ function createTrackerAppService(ctx) {
           changed: !1,
           scannedAtMs
         };
-      let dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      });
+      let dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      );
       return {
         stats,
         changed,
@@ -10156,20 +10789,24 @@ function createTrackerAppService(ctx) {
       };
     },
     async updatePricing(input) {
-      return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      }) };
+      return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      ) };
     },
     async assignProject(input) {
       ctx.db.setProjectOverride(
         input.conversationId,
         input.projectPath.trim() || "Unassigned"
       );
-      let dashboard = buildDashboardData(ctx.db, {
-        preset: input.timeRange,
-        sinceMs: input.sinceMs
-      }), chatDetail = buildConversationDetail(ctx.db, input.conversationId);
+      let dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs
+        })
+      ), chatDetail = buildConversationDetail(ctx.db, input.conversationId);
       return {
         dashboard,
         chatDetail
@@ -10177,6 +10814,47 @@ function createTrackerAppService(ctx) {
     },
     async checkUpdate() {
       return checkForUpdate({ pluginRoot: ctx.pluginRoot });
+    },
+    async startConversation(input) {
+      if (!isStartConversationAvailable())
+        throw new AppServiceError(
+          "Starting a new conversation is unavailable outside Antigravity.",
+          503
+        );
+      let lookupConvId = input.sourceConversationId?.trim() || "";
+      if (!lookupConvId && input.projectPath && !isVirtualProjectPath(input.projectPath)) {
+        let targetPath = input.projectPath.trim();
+        lookupConvId = ctx.db.getAllConversationRecords().filter((r) => r.projectPath === targetPath).sort((a, b) => {
+          let aRoot = a.parentConversationId ? 0 : 1, bRoot = b.parentConversationId ? 0 : 1;
+          return aRoot !== bRoot ? bRoot - aRoot : b.endedAtMs - a.endedAtMs;
+        })[0]?.conversationId ?? "";
+      }
+      let projectMeta = null;
+      if (lookupConvId)
+        try {
+          projectMeta = await (ctx.fetchConversationMeta ?? fetchConversationProjectMeta)(lookupConvId);
+        } catch {
+          projectMeta = null;
+        }
+      try {
+        let created = await (ctx.createConversation ?? createAntigravityConversation)({
+          prompt: input.prompt,
+          title: input.title,
+          projectId: projectMeta?.projectId,
+          environmentId: projectMeta?.environmentId,
+          tags: ["flight-recorder"]
+        });
+        return {
+          ok: !0,
+          conversationId: created.conversationId,
+          title: created.title
+        };
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          502
+        );
+      }
     }
   };
 }
@@ -10775,10 +11453,10 @@ function isAllowedLoopbackOrigin(origin) {
     return !1;
   }
 }
-function verifySidecarToken(provided, expected) {
-  if (!expected) return !0;
+function verifySidecarToken(provided, expected2) {
+  if (!expected2) return !0;
   if (!provided) return !1;
-  let a = Buffer.from(provided, "utf8"), b = Buffer.from(expected, "utf8");
+  let a = Buffer.from(provided, "utf8"), b = Buffer.from(expected2, "utf8");
   return a.length !== b.length ? !1 : crypto2.timingSafeEqual(a, b);
 }
 function resolveInitialHostTheme(configJsonPath = path9.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
@@ -11152,6 +11830,14 @@ async function createTrackerSidecarServer(options) {
   ), app.api(
     "/api/check-update",
     createApiHandler(null, () => appService.checkUpdate(), ResponseClass),
+    "POST"
+  ), app.api(
+    "/api/start-conversation",
+    createApiHandler(
+      StartConversationSchema,
+      (input) => appService.startConversation(input),
+      ResponseClass
+    ),
     "POST"
   ), {
     app,

@@ -10,6 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+### Added
+
+- **triage:** Smart error triage engine (`src/shared/errorTriage.ts`) that interprets command exit codes (TypeScript, ESLint, npm, Python, Node, git, curl, signals, and test runners), treats expected non-zero results (`grep` no-match, `diff` differences, `test`/`which` probes, and agent-confirmed TDD failures) as non-errors, captures the agent's next-step reaction ("Agent's take"), and builds clean web-search queries only for real searchable error signatures.
+- **ui:** One-click **"Ask agent in new chat"** / **"Troubleshoot in New Chat"** actions powered by local Antigravity `ConversationService/CreateConversation` (`POST /api/start-conversation`) with automatic project/environment inheritance and immediate conversation opening, plus graceful fallback to sending or copying.
+- **ui:** Structured Timeline error detail drawer (`Tried`, `Failed`, `Why`, `Agent`, `Next` with clickable retry step links, collapsible full output) and high-visibility error styling with `Needs attention` vs. `Recovered` row badges, turn step summaries, and `Needs attention` / `All errors` filter pills.
+
+### Fixed
+
+- **parser:** Prevented false-positive errors on successful tool outputs (such as `read_file` or `grep` results containing `isError: true` or `Command exited with code 1`) by inspecting only the leading status line or top-level JSON `isError` field, and raised stored error previews from 180 to 500 characters (`ENRICHMENT_SCHEMA_VERSION` bumped to `"4"` for automatic one-time re-indexing).
+
 ## [0.11.0] - 2026-12-15
 
 ### Documentation
@@ -255,7 +267,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.9.3...v0.10.0
