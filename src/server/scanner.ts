@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { LOCAL_HOST_ID } from "../shared/hosts.js";
 import {
   isAbsoluteLocalPath,
   isUnsafeRemotePath,
@@ -26,7 +27,11 @@ import type {
   SurfaceType,
   SwarmRole
 } from "../shared/types.js";
-import { analyzeConversation, analyzeDbOnlyConversation } from "./analytics.js";
+import {
+  analyzeConversation,
+  analyzeDbOnlyConversation,
+  projectDisplayName
+} from "./analytics.js";
 import {
   getCompanionDbSignature,
   readConversationGenMetadata,
@@ -46,6 +51,7 @@ import {
   type TrackerDatabase
 } from "./db.js";
 import { ingestHookEvents } from "./hookIngestor.js";
+import { ingestRemoteSnapshots } from "./remoteSnapshots.js";
 import { parseTranscriptFile, type ParsedTranscript } from "./transcriptParser.js";
 
 export interface BrainRootConfig {
@@ -59,6 +65,9 @@ export interface ScannerOptions {
   brainRoots?: BrainRootConfig[];
   eventsPath?: string;
   fetchSidebarTitles?: () => Promise<Map<string, SidebarConversationTitle>>;
+  isRemoteMirror?: boolean;
+  remoteHomeDir?: string | null;
+  skipRemoteSnapshotIngest?: boolean;
 }
 
 export interface ScanStats {
@@ -69,6 +78,9 @@ export interface ScanStats {
   titlesUpdated?: number;
   projectsUpdated?: number;
   runStatusUpdated?: number;
+  remoteSnapshotsImported?: number;
+  remoteConversationsImported?: number;
+  remoteHostsRemoved?: number;
 }
 
 interface DiscoveredTranscript {
@@ -358,13 +370,41 @@ export function findProjectRootForPath(
   return null;
 }
 
-export function inferProjectFromPaths(candidatePaths: string[]): string | null {
+function detectRemoteHomeDir(
+  candidatePaths: string[],
+  explicitHome?: string | null
+): string {
+  const trimmed = explicitHome?.trim();
+  if (trimmed) return trimmed.replace(/[\\/]+$/, "");
+  for (const p of candidatePaths) {
+    const norm = (p || "").replace(/\\/g, "/");
+    const m = /^(\/(?:home|Users)\/[^/]+)(?:\/|$)/.exec(norm);
+    if (m) return m[1];
+  }
+  return "/home/user";
+}
+
+export function inferProjectFromPaths(
+  candidatePaths: string[],
+  options?: { isRemoteMirror?: boolean; remoteHomeDir?: string | null }
+): string | null {
+  const isRemoteMirror = Boolean(options?.isRemoteMirror);
+  const remoteHome = isRemoteMirror
+    ? detectRemoteHomeDir(candidatePaths, options?.remoteHomeDir)
+    : undefined;
   const votes = new Map<string, number>();
   for (const p of candidatePaths) {
     if (!p || isUnsafeRemotePath(p)) continue;
-    const root = findProjectRootForPath(p);
+    const root = isRemoteMirror
+      ? findProjectRootForPath(p, {
+          existsFn: () => false,
+          isFileFn: () => false,
+          readFileFn: () => null,
+          homeDir: remoteHome
+        })
+      : findProjectRootForPath(p);
     if (!root || isUnsafeRemotePath(root)) continue;
-    const hasGit = fs.existsSync(path.join(root, ".git"));
+    const hasGit = isRemoteMirror ? false : fs.existsSync(path.join(root, ".git"));
     votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
   }
   if (votes.size === 0) return null;
@@ -654,10 +694,15 @@ function discoverTranscripts(
  * Derives unique Antigravity root directories (`<root>/brain` -> `<root>`) from configured `brainRoots`
  * and loads `conversation_summaries.db` once per root.
  */
-function deriveAntigravityRoots(brainRoots: BrainRootConfig[]): AntigravityRootState[] {
+function deriveAntigravityRoots(
+  brainRoots: BrainRootConfig[],
+  options?: { isRemoteMirror?: boolean }
+): AntigravityRootState[] {
   const roots: AntigravityRootState[] = [];
   const seenKeys = new Set<string>();
-  const normalizeWorkspacePath = (p: string) => resolveWorktreeMainRoot(p);
+  const normalizeWorkspacePath = options?.isRemoteMirror
+    ? (p: string) => p
+    : (p: string) => resolveWorktreeMainRoot(p);
 
   for (const root of brainRoots) {
     const cleanDir = root.dir.replace(/[\\/]+$/, "");
@@ -762,6 +807,9 @@ function maybeSyncSkippedRunStatus(
   existingConv: StoredConversationRow,
   summaryRecord: AntigravitySummaryRecord | null
 ): boolean {
+  if (existingConv.hostId !== LOCAL_HOST_ID) {
+    return false;
+  }
   if (summaryRecord && existingConv.runStatus !== summaryRecord.runStatus) {
     db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
     return true;
@@ -931,7 +979,8 @@ function resolveProject(
   >,
   sidebarTitles: Map<string, SidebarConversationTitle>,
   projectIdToPath: Map<string, string>,
-  summaryWorkspacePaths: string[] = []
+  summaryWorkspacePaths: string[] = [],
+  options?: { isRemoteMirror?: boolean; remoteHomeDir?: string | null }
 ): {
   projectPath: string;
   projectSource: ProjectSource;
@@ -939,6 +988,14 @@ function resolveProject(
   subagentRole: string | null;
   subagentType: string | null;
 } {
+  const isRemoteMirror = Boolean(options?.isRemoteMirror);
+  const remoteHomeOverride = isRemoteMirror
+    ? detectRemoteHomeDir(summaryWorkspacePaths, options?.remoteHomeDir)
+    : undefined;
+  const normalizePath = (p: string) =>
+    isRemoteMirror ? p : resolveWorktreeMainRoot(p);
+  const isIgnored = (p: string) =>
+    isIgnoredSystemPath(p, remoteHomeOverride);
   const link = subagentLinks.get(conversationId) ?? null;
   const parentConversationId = link?.parentConversationId ?? null;
   const subagentRole = link?.role ?? null;
@@ -988,8 +1045,8 @@ function resolveProject(
   for (const ev of hookEvents) {
     for (const wp of ev.workspacePaths) {
       if (wp && !isUnsafeRemotePath(wp)) {
-        const normalizedWp = resolveWorktreeMainRoot(wp);
-        if (!isIgnoredSystemPath(normalizedWp)) {
+        const normalizedWp = normalizePath(wp);
+        if (!isIgnored(normalizedWp)) {
           return {
             projectPath: normalizedWp,
             projectSource: "hook",
@@ -1001,8 +1058,8 @@ function resolveProject(
       }
     }
     if (ev.cwd && !isUnsafeRemotePath(ev.cwd)) {
-      const normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
-      if (!isIgnoredSystemPath(normalizedCwd)) {
+      const normalizedCwd = normalizePath(ev.cwd);
+      if (!isIgnored(normalizedCwd)) {
         return {
           projectPath: normalizedCwd,
           projectSource: "hook",
@@ -1017,8 +1074,8 @@ function resolveProject(
   // 4. Authoritative Antigravity SQLite workspace_uris (conversation_summaries.db or trajectory_metadata_blob)
   for (const wp of summaryWorkspacePaths) {
     if (wp && !isUnsafeRemotePath(wp)) {
-      const normalizedWp = resolveWorktreeMainRoot(wp);
-      if (!isIgnoredSystemPath(normalizedWp)) {
+      const normalizedWp = normalizePath(wp);
+      if (!isIgnored(normalizedWp)) {
         return {
           projectPath: normalizedWp,
           projectSource: "summary_db",
@@ -1056,7 +1113,7 @@ function resolveProject(
 
   // 6. Heuristic inference from file & command paths referenced in transcript
   if (parsed) {
-    const inferred = inferProjectFromPaths(parsed.candidatePaths);
+    const inferred = inferProjectFromPaths(parsed.candidatePaths, options);
     if (inferred) {
       return {
         projectPath: inferred,
@@ -1104,19 +1161,20 @@ export function runScan(options: ScannerOptions): Promise<ScanStats> {
 
 async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
   const { db, dataDir } = options;
+  const isRemoteMirror = Boolean(options.isRemoteMirror);
   const eventsPath = options.eventsPath ?? path.join(dataDir, "events.jsonl");
   const brainRoots = options.brainRoots ?? defaultBrainRoots();
 
   const fetchTitles =
     options.fetchSidebarTitles ??
-    (process.env.NODE_ENV === "test"
+    (isRemoteMirror || process.env.NODE_ENV === "test"
       ? async () => new Map<string, SidebarConversationTitle>()
       : () => fetchSidebarConversationTitles());
   const sidebarTitles = await fetchTitles().catch(
     () => new Map<string, SidebarConversationTitle>()
   );
 
-  const antigravityRoots = deriveAntigravityRoots(brainRoots);
+  const antigravityRoots = deriveAntigravityRoots(brainRoots, { isRemoteMirror });
   const needsEnrichmentBackfill =
     db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION;
 
@@ -1368,7 +1426,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         subagentLinks,
         sidebarTitles,
         projectIdToPath,
-        summaryRecord?.workspacePaths ?? []
+        summaryRecord?.workspacePaths ?? [],
+        { isRemoteMirror, remoteHomeDir: options.remoteHomeDir }
       );
       updateProjectIdSiblingMap(
         projectIdToPath,
@@ -1437,6 +1496,13 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         }
       }
 
+      analyzed.hostId = LOCAL_HOST_ID;
+      analyzed.remoteProjectName = isVirtualProjectPath(analyzed.projectPath)
+        ? null
+        : projectDisplayName(
+            analyzed.projectPath,
+            isRemoteMirror ? { isRemote: true } : undefined
+          );
       db.upsertConversation(analyzed);
       db.upsertIndexedFile({
         path: item.transcriptPath,
@@ -1482,7 +1548,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         subagentLinks,
         sidebarTitles,
         projectIdToPath,
-        summaryWorkspaceCandidates
+        summaryWorkspaceCandidates,
+        { isRemoteMirror, remoteHomeDir: options.remoteHomeDir }
       );
       updateProjectIdSiblingMap(
         projectIdToPath,
@@ -1532,6 +1599,13 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         genMetadata,
         autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
       });
+      analyzed.hostId = LOCAL_HOST_ID;
+      analyzed.remoteProjectName = isVirtualProjectPath(analyzed.projectPath)
+        ? null
+        : projectDisplayName(
+            analyzed.projectPath,
+            isRemoteMirror ? { isRemote: true } : undefined
+          );
       db.upsertConversation(analyzed);
       indexedCount += 1;
     } catch (err) {
@@ -1546,7 +1620,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
   for (const [childId, link] of subagentLinks.entries()) {
     const childRow = db.getConversationRecord(childId);
     const parentRow = db.getConversationRecord(link.parentConversationId);
-    if (!childRow || !parentRow) continue;
+    if (
+      !childRow ||
+      !parentRow ||
+      childRow.hostId !== LOCAL_HOST_ID ||
+      parentRow.hostId !== LOCAL_HOST_ID
+    ) {
+      continue;
+    }
 
     const needsLinkUpdate =
       childRow.parentConversationId !== link.parentConversationId ||
@@ -1614,6 +1695,15 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     db.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION);
   }
 
+  const remoteStats = options.skipRemoteSnapshotIngest
+    ? {
+        snapshotsDiscovered: 0,
+        snapshotsImported: 0,
+        conversationsImported: 0,
+        hostsRemoved: 0
+      }
+    : ingestRemoteSnapshots(db, dataDir);
+
   return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length + dbOnlyDiscoveredCount,
@@ -1621,6 +1711,9 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     transcriptsSkipped: skipped,
     titlesUpdated,
     projectsUpdated,
-    runStatusUpdated
+    runStatusUpdated,
+    remoteSnapshotsImported: remoteStats.snapshotsImported,
+    remoteConversationsImported: remoteStats.conversationsImported,
+    remoteHostsRemoved: remoteStats.hostsRemoved
   };
 }

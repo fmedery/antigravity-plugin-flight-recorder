@@ -9,12 +9,19 @@ import {
   AppServiceError,
   AssignProjectSchema,
   ChatDetailQuerySchema,
+  CheckUpdateSchema,
   createTrackerAppService,
   DashboardQuerySchema,
+  DeleteRemoteHostConfigSchema,
+  DismissUpdateSchema,
+  ImportRemoteSnapshotSchema,
   ProjectDetailQuerySchema,
   readUiHtml,
+  RemoveRemoteHostSchema,
   RescanQuerySchema,
+  SaveRemoteHostConfigSchema,
   StartConversationSchema,
+  UpdatePreferencesSchema,
   UpdatePricingSchema,
   type TrackerServerContext
 } from "./appService.js";
@@ -22,6 +29,8 @@ import { resolveAndPrepareDataDir } from "./dataDir.js";
 import { TrackerDatabase } from "./db.js";
 import { resolveHostTheme } from "./hostTheme.js";
 import { readInstalledVersion } from "./updateCheck.js";
+
+export { indexRemoteMirrorToSnapshot } from "./remoteSnapshots.js";
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
 const LS_WATCH_INTERVAL_MS = 5_000;
@@ -327,6 +336,7 @@ export class StandaloneLoopbackSidecar implements SidecarAppLike {
     string,
     Map<string, (data?: Record<string, unknown>) => unknown>
   >();
+  private readonly apiBodyLimits = new Map<string, number>();
   private server: http.Server | null = null;
   public port: number;
   public readonly host: string;
@@ -366,6 +376,11 @@ export class StandaloneLoopbackSidecar implements SidecarAppLike {
       this.apis.set(routePath, methodMap);
     }
     methodMap.set(method.toUpperCase(), handler);
+    return this;
+  }
+
+  setApiBodyLimit(routePath: string, maxBytes: number): this {
+    this.apiBodyLimits.set(routePath, maxBytes);
     return this;
   }
 
@@ -506,7 +521,9 @@ export class StandaloneLoopbackSidecar implements SidecarAppLike {
 
         let bodyObj: Record<string, unknown> | null = null;
         if (method !== "GET" && method !== "HEAD") {
-          const parsedBody = await readBoundedJsonBody(req, res, this.bodyLimitBytes);
+          const limitBytes =
+            this.apiBodyLimits.get(pathname) ?? this.bodyLimitBytes;
+          const parsedBody = await readBoundedJsonBody(req, res, limitBytes);
           if ("aborted" in parsedBody) return;
           if (!parsedBody.ok) {
             res.writeHead(parsedBody.status, {
@@ -801,7 +818,31 @@ export async function createTrackerSidecarServer(
 
   app.api(
     "/api/check-update",
-    createApiHandler(null, () => appService.checkUpdate(), ResponseClass),
+    createApiHandler(
+      CheckUpdateSchema,
+      (input) => appService.checkUpdate(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  app.api(
+    "/api/dismiss-update",
+    createApiHandler(
+      DismissUpdateSchema,
+      (input) => appService.dismissUpdate(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  app.api(
+    "/api/update-preferences",
+    createApiHandler(
+      UpdatePreferencesSchema,
+      (input) => appService.setUpdatePreferences(input),
+      ResponseClass
+    ),
     "POST"
   );
 
@@ -810,6 +851,49 @@ export async function createTrackerSidecarServer(
     createApiHandler(
       StartConversationSchema,
       (input) => appService.startConversation(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  if (app instanceof StandaloneLoopbackSidecar) {
+    app.setApiBodyLimit("/api/import-remote-snapshot", 48 * 1024 * 1024);
+  }
+  app.api(
+    "/api/import-remote-snapshot",
+    createApiHandler(
+      ImportRemoteSnapshotSchema,
+      (input) => appService.importRemoteSnapshot(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  app.api(
+    "/api/remove-remote-host",
+    createApiHandler(
+      RemoveRemoteHostSchema,
+      (input) => appService.removeRemoteHost(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  app.api(
+    "/api/save-remote-host-config",
+    createApiHandler(
+      SaveRemoteHostConfigSchema,
+      (input) => appService.saveRemoteHostConfig(input),
+      ResponseClass
+    ),
+    "POST"
+  );
+
+  app.api(
+    "/api/delete-remote-host-config",
+    createApiHandler(
+      DeleteRemoteHostConfigSchema,
+      (input) => appService.deleteRemoteHostConfig(input),
       ResponseClass
     ),
     "POST"

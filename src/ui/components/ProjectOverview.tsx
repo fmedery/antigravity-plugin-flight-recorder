@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useState } from "react";
+import { ALL_HOSTS_FILTER, isRemoteHost, makeProjectKey } from "../../shared/hosts";
 import { TIME_RANGE_PRESETS } from "../../shared/timeRange.js";
 import {
   formatTokenSharePct,
@@ -41,6 +42,7 @@ import {
 } from "../format";
 import { CostCell } from "./CostCell";
 import { HomeOverview } from "./HomeOverview";
+import { HostFilterBar } from "./HostFilterBar";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiInfoTip, type KpiInfoFact } from "./KpiInfoTip";
 import { KpiPopover } from "./KpiPopover";
@@ -646,13 +648,15 @@ function buildKpiDeltas(
 interface AllProjectsProps {
   dashboard: DashboardData;
   billingPlan?: BillingPlanId;
+  hostFilter?: string;
   canSendMessage?: boolean;
   canStartConversation?: boolean;
   timeRange?: TimeRangePreset;
   updatingRange?: boolean;
   initialTab?: HomeTab;
   onTimeRangeChange?: (preset: TimeRangePreset) => void;
-  onSelectProject: (projectPath: string) => void;
+  onHostFilterChange?: (hostId: string) => void;
+  onSelectProject: (projectPath: string, hostId?: string) => void;
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
   onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: (focusModel?: string) => void;
@@ -667,12 +671,14 @@ type ProjectSort = "lastActivityMs" | "cost" | "tokens" | "activeMs" | "chats";
 export const AllProjectsView: React.FC<AllProjectsProps> = ({
   dashboard,
   billingPlan,
+  hostFilter,
   canSendMessage = false,
   canStartConversation = false,
   timeRange = "all",
   updatingRange = false,
   initialTab = "overview",
   onTimeRangeChange,
+  onHostFilterChange,
   onSelectProject,
   onSelectChat,
   onOpenConversation,
@@ -714,6 +720,8 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   const matchesProjectQuery = (p: ProjectSummary, q: string): boolean =>
     p.projectName.toLowerCase().includes(q) ||
     p.projectPath.toLowerCase().includes(q) ||
+    (Boolean(p.hostId) && p.hostId!.toLowerCase().includes(q)) ||
+    (isRemoteHost(p.hostId) && q.length >= 2 && "ssh".includes(q)) ||
     projectSubtitle(p.projectPath).toLowerCase().includes(q) ||
     p.models.some((m) => m.toLowerCase().includes(q)) ||
     p.topPluginsSkills.some((s) => s.toLowerCase().includes(q)) ||
@@ -795,9 +803,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
 
     return (
       <tr
-        key={p.projectPath}
+        key={makeProjectKey(p.projectPath, p.hostId)}
         className="clickable"
-        onClick={() => onSelectProject(p.projectPath)}
+        onClick={() => onSelectProject(p.projectPath, p.hostId)}
       >
         <td>
           <div
@@ -809,6 +817,9 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
             }}
           >
             <span>{p.projectName}</span>
+            {isRemoteHost(p.hostId) && (
+              <span className="badge badge-host">SSH · {p.hostId}</span>
+            )}
             {isStandaloneConversationsProject(p.projectPath) && (
               <span className="badge badge-info">Standalone</span>
             )}
@@ -890,6 +901,13 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
         hasActivity={tot.chatCount + tot.subagentCount > 0}
         loading={updatingRange}
         onChange={(next) => onTimeRangeChange?.(next)}
+      />
+
+      <HostFilterBar
+        value={hostFilter ?? dashboard.hostFilter ?? ALL_HOSTS_FILTER}
+        hosts={dashboard.availableHosts ?? []}
+        loading={updatingRange}
+        onChange={(next) => onHostFilterChange?.(next)}
       />
 
       <div
@@ -1436,10 +1454,18 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                                     </span>
                                   )
                                 )}
+                                {isRemoteHost(c.hostId) && (
+                                  <span
+                                    className="badge badge-host"
+                                    style={{ marginRight: 6 }}
+                                  >
+                                    SSH · {c.hostId}
+                                  </span>
+                                )}
                                 {c.title}
                               </div>
                               <RunStatusBadge runStatus={c.runStatus} />
-                              {onOpenConversation && (
+                              {onOpenConversation && !isRemoteHost(c.hostId) && (
                                 <button
                                   type="button"
                                   className="chat-jump-btn"
@@ -1624,10 +1650,15 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
                   : chat.subagentRole || "Subagent"}
               </span>
             )}
+            {isRemoteHost(chat.hostId) && (
+              <span className="badge badge-host" style={{ marginRight: 6 }}>
+                SSH · {chat.hostId}
+              </span>
+            )}
             {chat.title}
           </div>
           <RunStatusBadge runStatus={chat.runStatus} />
-          {onOpenConversation && (
+          {onOpenConversation && !isRemoteHost(chat.hostId) && (
             <button
               type="button"
               className="chat-jump-btn"
@@ -1874,6 +1905,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   const tabIdPrefix = `proj-tab-${rawTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const s = detail.summary;
+  const isRemoteProject = isRemoteHost(s.hostId);
   const totalTokens =
     s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens;
   const projectFreshOutput = s.tokens.inputTokens + s.tokens.outputTokens;
@@ -1949,6 +1981,9 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
           }}
         >
           <span>{s.projectName}</span>
+          {isRemoteProject && (
+            <span className="badge badge-host">SSH · {s.hostId}</span>
+          )}
           {isStandaloneConversationsProject(s.projectPath) && (
             <span className="badge badge-info">Standalone</span>
           )}
@@ -2433,7 +2468,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
             {usageSubtab === "files" && (
               <div className="panel">
                 <div className="panel-caption">
-                  Files touched in this project (<code>r</code> read · <code>e</code> edit · <code>c</code> create) — Context Carry is total tokens added and re-read in later steps.{onOpenFile ? " Click a path to open it." : ""}
+                  Files touched in this project (<code>r</code> read · <code>e</code> edit · <code>c</code> create) — Context Carry is total tokens added and re-read in later steps.{onOpenFile && !isRemoteProject ? " Click a path to open it." : ""}
                 </div>
                 <div className="table-wrap">
                   <table className="data-table">
@@ -2477,7 +2512,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                         detail.filesTouched.map((f) => (
                           <tr key={f.path}>
                             <td>
-                              {onOpenFile ? (
+                              {onOpenFile && !isRemoteProject ? (
                                 <button
                                   type="button"
                                   onClick={() => onOpenFile(f.path)}
@@ -2494,7 +2529,14 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                                   {f.path}
                                 </button>
                               ) : (
-                                <span style={{ fontFamily: "monospace" }}>
+                                <span
+                                  style={{ fontFamily: "monospace" }}
+                                  title={
+                                    isRemoteProject
+                                      ? "Remote host path — cannot open in local file viewer"
+                                      : undefined
+                                  }
+                                >
                                   {f.path}
                                 </span>
                               )}

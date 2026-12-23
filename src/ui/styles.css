@@ -2326,6 +2326,100 @@ table.data-table tbody tr.err-detail-row:hover {
   flex-shrink: 0;
 }
 
+.btn-update-available {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: color-mix(in oklab, var(--txt-info) 45%, var(--bdr-secondary));
+  color: var(--txt-info);
+}
+
+.update-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--txt-info);
+  flex-shrink: 0;
+}
+
+.update-mode-pill {
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--bdr-secondary);
+  color: var(--txt-tertiary);
+}
+
+.update-mode-badge-manual {
+  background: var(--bg-tertiary);
+  border: 1px solid var(--bdr-secondary);
+  color: var(--txt-secondary);
+}
+
+.update-mode-badge-auto {
+  background: var(--bg-info);
+  border: 1px solid color-mix(in oklab, var(--txt-info) 30%, var(--bdr-secondary));
+  color: var(--txt-info);
+}
+
+.updates-modal-card {
+  max-width: 540px;
+  max-height: 85vh;
+}
+
+.updates-status-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  font-size: 12px;
+  color: var(--txt-primary);
+}
+
+.updates-status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--txt-info);
+}
+
+.updates-status-meta {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--txt-tertiary);
+}
+
+.updates-pref-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bdr-secondary);
+}
+
+.updates-pref-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--txt-primary);
+  cursor: pointer;
+}
+
+.updates-pref-desc {
+  margin-top: 4px;
+  margin-left: 22px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--txt-secondary);
+}
+
 .update-banner {
   margin-top: 8px;
   padding: 10px 12px;
@@ -3560,5 +3654,306 @@ tr.pricing-row-retired td {
 
   .health-ring {
     border-color: CanvasText;
+  }
+}
+
+/* Multi-host remote SSH badges, filter bar, and remotes modal */
+.badge-host {
+  background: color-mix(in oklab, var(--txt-info) 12%, var(--bg-secondary));
+  color: var(--txt-info);
+  border: 1px solid color-mix(in oklab, var(--txt-info) 28%, var(--bdr-secondary));
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.host-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.host-filter-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--txt-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.host-filter-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.host-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--bdr-secondary);
+  background: var(--bg-secondary);
+  color: var(--txt-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.host-filter-btn:hover {
+  color: var(--txt-primary);
+  background: var(--bg-tertiary);
+}
+
+.host-filter-btn.active,
+.host-filter-btn[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--txt-info) 14%, var(--bg-primary));
+  border-color: color-mix(in oklab, var(--txt-info) 45%, var(--bdr-primary));
+  color: var(--txt-primary);
+  font-weight: 600;
+}
+
+.host-filter-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.host-filter-count {
+  font-size: 11px;
+  color: var(--txt-tertiary);
+}
+
+.host-error-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--txt-danger);
+  flex-shrink: 0;
+}
+
+.remotes-modal-card {
+  max-width: 600px;
+  width: 100%;
+  height: auto;
+  max-height: 85vh;
+}
+
+.remotes-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.remotes-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.remotes-modal-body > .remotes-modal-section:first-child {
+  border-top: none;
+}
+
+.remotes-modal-section {
+  padding: 12px 0;
+  border-top: 1px solid var(--bdr-secondary);
+}
+
+.remotes-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--txt-primary);
+  margin-bottom: 8px;
+}
+
+.remotes-empty {
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  color: var(--txt-secondary);
+  font-size: 12px;
+}
+
+.remotes-host-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.remotes-host-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+}
+
+.remotes-host-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.remotes-host-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.remotes-host-meta {
+  font-size: 11.5px;
+  color: var(--txt-secondary);
+}
+
+.remotes-host-error {
+  font-size: 11.5px;
+  color: var(--txt-danger);
+}
+
+.remotes-add-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.remotes-target-code {
+  font-size: 11.5px;
+  color: var(--txt-secondary);
+}
+
+.remotes-automation-box {
+  margin-top: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.remotes-automation-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.remotes-automation-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--txt-primary);
+}
+
+.remotes-advanced-details {
+  padding-bottom: 4px;
+}
+
+.remotes-advanced-summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--txt-secondary);
+  list-style-position: inside;
+  user-select: none;
+}
+
+.remotes-advanced-body {
+  margin-top: 10px;
+}
+
+.remotes-import-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.remotes-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remotes-field-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--txt-secondary);
+}
+
+.remotes-field-hint {
+  font-size: 11px;
+  color: var(--txt-tertiary);
+}
+
+.remotes-file-input {
+  font-size: 12px;
+  color: var(--txt-primary);
+}
+
+.remotes-form-error {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-danger);
+  border: 1px solid color-mix(in oklab, var(--txt-danger) 28%, var(--bdr-secondary));
+  color: var(--txt-danger);
+  font-size: 12px;
+}
+
+.remotes-cmd-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.remotes-cmd-label {
+  font-size: 11.5px;
+  color: var(--txt-secondary);
+}
+
+.remotes-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.remotes-cmd-code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  font-size: 11.5px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .remotes-add-form,
+  .remotes-import-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .remotes-automation-box,
+  .remotes-cmd-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }

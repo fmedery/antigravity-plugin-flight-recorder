@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ALL_HOSTS_FILTER, isRemoteHost, makeProjectKey } from "../shared/hosts";
 import { pathBaseName } from "../shared/paths";
 import { CONVERSATIONS_PROJECT_PATH } from "../shared/projects";
 import { getBillingPlanOption, isQuotaBillingPlan } from "../shared/pricing";
@@ -8,6 +9,8 @@ import type {
   DashboardData,
   ModelPricingRule,
   ProjectDetail,
+  RemoteSyncMode,
+  SavedRemoteHostConfig,
   StartConversationResult,
   TimeRangePreset,
   TroubleshootPromptOptions,
@@ -18,7 +21,9 @@ import {
   AllProjectsView,
   ProjectDetailView
 } from "./components/ProjectOverview";
+import { RemoteHostsModal } from "./components/RemoteHostsModal";
 import { SettingsModal } from "./components/SettingsModal";
+import { UpdatesModal } from "./components/UpdatesModal";
 import { fmtRelativeAge } from "./format";
 import {
   createHostBridge,
@@ -56,6 +61,9 @@ export const AppRoot: React.FC = () => {
   const [selectedProjectPath, setSelectedProjectPath] = useState<string | null>(
     null
   );
+  const [selectedProjectHostId, setSelectedProjectHostId] = useState<string | null>(
+    null
+  );
   const [projectDetail, setProjectDetail] = useState<ProjectDetail | null>(null);
   const [selectedConversationId, setSelectedConversationId] = useState<
     string | null
@@ -63,6 +71,14 @@ export const AppRoot: React.FC = () => {
   const [initialChatStep, setInitialChatStep] = useState<number | null>(null);
   const [chatDetail, setChatDetail] = useState<ConversationDetail | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showRemotesModal, setShowRemotesModal] = useState(false);
+  const [showUpdatesModal, setShowUpdatesModal] = useState(false);
+  const [importingRemote, setImportingRemote] = useState(false);
+  const [removingHostId, setRemovingHostId] = useState<string | null>(null);
+  const [savingHostConfig, setSavingHostConfig] = useState(false);
+  const [deletingConfigHostId, setDeletingConfigHostId] = useState<string | null>(
+    null
+  );
   const [settingsFocusModel, setSettingsFocusModel] = useState<string | null>(
     null
   );
@@ -74,12 +90,18 @@ export const AppRoot: React.FC = () => {
     setShowSettings(false);
     setSettingsFocusModel(null);
   }, []);
+  const [hostFilter, setHostFilter] = useState<string>(ALL_HOSTS_FILTER);
+  const hostFilterRef = useRef<string>(ALL_HOSTS_FILTER);
   const [timeRange, setTimeRange] = useState<TimeRangePreset>("7d");
   const timeRangeRef = useRef<TimeRangePreset>("7d");
   const [updatingRange, setUpdatingRange] = useState(false);
   const rangeReqIdRef = useRef(0);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [savingUpdatePref, setSavingUpdatePref] = useState(false);
+  const [updateCheckError, setUpdateCheckError] = useState<string | null>(null);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const autoUpdateCheckedRef = useRef(false);
   const [lastScanAtMs, setLastScanAtMs] = useState<number | null>(null);
   const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const [autoRefreshing, setAutoRefreshing] = useState(false);
@@ -87,16 +109,22 @@ export const AppRoot: React.FC = () => {
   const scanInFlightRef = useRef(false);
   const viewRef = useRef<ViewMode>(view);
   const selectedProjectPathRef = useRef<string | null>(selectedProjectPath);
+  const selectedProjectHostIdRef = useRef<string | null>(selectedProjectHostId);
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   const showSettingsRef = useRef(showSettings);
+  const showRemotesModalRef = useRef(showRemotesModal);
+  const showUpdatesModalRef = useRef(showUpdatesModal);
   const savingPricingRef = useRef(savingPricing);
   const updatingRangeRef = useRef(updatingRange);
   const lastScanAtMsRef = useRef<number | null>(lastScanAtMs);
 
   viewRef.current = view;
   selectedProjectPathRef.current = selectedProjectPath;
+  selectedProjectHostIdRef.current = selectedProjectHostId;
   selectedConversationIdRef.current = selectedConversationId;
   showSettingsRef.current = showSettings;
+  showRemotesModalRef.current = showRemotesModal;
+  showUpdatesModalRef.current = showUpdatesModal;
   savingPricingRef.current = savingPricing;
   updatingRangeRef.current = updatingRange;
   lastScanAtMsRef.current = lastScanAtMs;
@@ -119,10 +147,10 @@ export const AppRoot: React.FC = () => {
     try {
       setLoading(true);
       setErrorMsg(null);
-      const data = await callAction<DashboardData>(
-        "get_dashboard_data",
-        buildClientTimeRangeArgs(timeRangeRef.current)
-      );
+      const data = await callAction<DashboardData>("get_dashboard_data", {
+        ...buildClientTimeRangeArgs(timeRangeRef.current),
+        hostId: hostFilterRef.current
+      });
       const ts = data?.generatedAtMs || Date.now();
       setDashboard(data);
       setLastScanAtMs(ts);
@@ -135,19 +163,25 @@ export const AppRoot: React.FC = () => {
   }, [callAction]);
 
   const openProject = useCallback(
-    async (projectPath: string) => {
+    async (projectPath: string, hostId?: string | null) => {
       try {
         setErrorMsg(null);
         setSelectedProjectPath(projectPath);
+        const resolvedHostId = hostId?.trim() || null;
+        setSelectedProjectHostId(resolvedHostId);
         setSelectedConversationId(null);
         setInitialChatStep(null);
         setChatDetail(null);
         setView("project");
         const detail = await callAction<ProjectDetail>("get_project_detail", {
           projectPath,
+          ...(resolvedHostId ? { hostId: resolvedHostId } : {}),
           ...buildClientTimeRangeArgs(timeRangeRef.current)
         });
         setProjectDetail(detail);
+        if (detail?.summary?.hostId) {
+          setSelectedProjectHostId(detail.summary.hostId);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       }
@@ -168,6 +202,7 @@ export const AppRoot: React.FC = () => {
         setChatDetail(detail);
         if (detail?.summary?.projectPath) {
           setSelectedProjectPath(detail.summary.projectPath);
+          setSelectedProjectHostId(detail.summary.hostId ?? null);
         }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -204,7 +239,7 @@ export const AppRoot: React.FC = () => {
             if (sc.selectedConversationId) {
               void openChat(sc.selectedConversationId);
             } else if (sc.selectedProjectPath) {
-              void openProject(sc.selectedProjectPath);
+              void openProject(sc.selectedProjectPath, sc.selectedHostId);
             } else if (sc.initialView) {
               setView(sc.initialView);
             }
@@ -236,6 +271,8 @@ export const AppRoot: React.FC = () => {
     if (!connected || scanInFlightRef.current) return;
     if (
       showSettingsRef.current ||
+      showRemotesModalRef.current ||
+      showUpdatesModalRef.current ||
       savingPricingRef.current ||
       updatingRangeRef.current
     ) {
@@ -257,7 +294,11 @@ export const AppRoot: React.FC = () => {
         changed?: boolean;
         scannedAtMs?: number;
         dashboard?: DashboardData;
-      }>("rescan_all", { ...rangeArgs, onlyIfChanged: true });
+      }>("rescan_all", {
+        ...rangeArgs,
+        hostId: hostFilterRef.current,
+        onlyIfChanged: true
+      });
 
       const scanTs = res.scannedAtMs ?? res.dashboard?.generatedAtMs ?? Date.now();
       setLastScanAtMs(scanTs);
@@ -268,6 +309,9 @@ export const AppRoot: React.FC = () => {
         if (viewRef.current === "project" && selectedProjectPathRef.current) {
           const pDetail = await callAction<ProjectDetail>("get_project_detail", {
             projectPath: selectedProjectPathRef.current,
+            ...(selectedProjectHostIdRef.current
+              ? { hostId: selectedProjectHostIdRef.current }
+              : {}),
             ...rangeArgs
           });
           setProjectDetail(pDetail);
@@ -328,6 +372,35 @@ export const AppRoot: React.FC = () => {
     };
   }, [connected, hasDashboard, runAutoRefresh]);
 
+  const autoUpdateCheckEnabled = dashboard?.autoUpdateCheckEnabled === true;
+
+  useEffect(() => {
+    if (!connected || !hasDashboard || autoUpdateCheckedRef.current) return;
+    autoUpdateCheckedRef.current = true;
+    if (!autoUpdateCheckEnabled) return;
+    let cancelled = false;
+
+    void callAction<UpdateCheckResult>("check_update", { force: false })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.status === "update_available" && res.latestVersion) {
+          setUpdateResult(res);
+          setUpdateBannerDismissed(
+            Boolean(res.dismissedVersion && res.dismissedVersion === res.latestVersion)
+          );
+        } else if (res.status === "up_to_date") {
+          setUpdateResult(res);
+        }
+      })
+      .catch(() => {
+        // Automatic background update check silently ignores errors.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [autoUpdateCheckEnabled, callAction, connected, hasDashboard]);
+
   const handleRescan = async () => {
     if (scanInFlightRef.current) return;
     const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
@@ -336,10 +409,14 @@ export const AppRoot: React.FC = () => {
       setRescanning(true);
       setErrorMsg(null);
       const res = await callAction<{
-        stats: { transcriptsIndexed: number; hookEventsIngested: number };
+        stats: {
+          transcriptsIndexed: number;
+          hookEventsIngested: number;
+          remoteSnapshotsImported?: number;
+        };
         scannedAtMs?: number;
         dashboard: DashboardData;
-      }>("rescan_all", rangeArgs);
+      }>("rescan_all", { ...rangeArgs, hostId: hostFilterRef.current });
       if (res.dashboard) setDashboard(res.dashboard);
       const scanTs = res.scannedAtMs ?? res.dashboard?.generatedAtMs ?? Date.now();
       setLastScanAtMs(scanTs);
@@ -347,6 +424,7 @@ export const AppRoot: React.FC = () => {
       if (view === "project" && selectedProjectPath) {
         const pDetail = await callAction<ProjectDetail>("get_project_detail", {
           projectPath: selectedProjectPath,
+          ...(selectedProjectHostId ? { hostId: selectedProjectHostId } : {}),
           ...rangeArgs
         });
         setProjectDetail(pDetail);
@@ -356,8 +434,11 @@ export const AppRoot: React.FC = () => {
         });
         setChatDetail(cDetail);
       }
+      const remoteCount = res.stats?.remoteSnapshotsImported ?? 0;
+      const remoteNote =
+        remoteCount > 0 ? `, ${remoteCount} remote snapshot(s)` : "";
       setStatusNotice(
-        `Scanned: ${res.stats?.transcriptsIndexed ?? 0} updated chat(s), ${res.stats?.hookEventsIngested ?? 0} hook event(s).`
+        `Scanned: ${res.stats?.transcriptsIndexed ?? 0} updated chat(s), ${res.stats?.hookEventsIngested ?? 0} hook event(s)${remoteNote}.`
       );
       setTimeout(() => setStatusNotice(null), 4000);
     } catch (err) {
@@ -378,12 +459,14 @@ export const AppRoot: React.FC = () => {
       const res = await callAction<{ dashboard: DashboardData }>("update_pricing", {
         rules,
         billingPlan,
+        hostId: hostFilterRef.current,
         ...rangeArgs
       });
       if (res.dashboard) setDashboard(res.dashboard);
       if (view === "project" && selectedProjectPath) {
         const pDetail = await callAction<ProjectDetail>("get_project_detail", {
           projectPath: selectedProjectPath,
+          ...(selectedProjectHostId ? { hostId: selectedProjectHostId } : {}),
           ...rangeArgs
         });
         setProjectDetail(pDetail);
@@ -409,11 +492,17 @@ export const AppRoot: React.FC = () => {
       const res = await callAction<{
         dashboard: DashboardData;
         chatDetail: ConversationDetail;
-      }>("assign_project", { conversationId, projectPath, ...rangeArgs });
+      }>("assign_project", {
+        conversationId,
+        projectPath,
+        hostId: hostFilterRef.current,
+        ...rangeArgs
+      });
       if (res.dashboard) setDashboard(res.dashboard);
       if (res.chatDetail) {
         setChatDetail(res.chatDetail);
         setSelectedProjectPath(res.chatDetail.summary.projectPath);
+        setSelectedProjectHostId(res.chatDetail.summary.hostId ?? null);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -432,10 +521,12 @@ export const AppRoot: React.FC = () => {
         const [pDetail, dash] = await Promise.all([
           callAction<ProjectDetail>("get_project_detail", {
             projectPath: selectedProjectPath,
+            ...(selectedProjectHostId ? { hostId: selectedProjectHostId } : {}),
             ...rangeArgs
           }),
           callAction<DashboardData>("get_dashboard_data", {
             ...rangeArgs,
+            hostId: hostFilterRef.current,
             skipScan: true
           })
         ]);
@@ -446,6 +537,7 @@ export const AppRoot: React.FC = () => {
       } else {
         const dash = await callAction<DashboardData>("get_dashboard_data", {
           ...rangeArgs,
+          hostId: hostFilterRef.current,
           skipScan: true
         });
         if (reqId === rangeReqIdRef.current) {
@@ -461,6 +553,185 @@ export const AppRoot: React.FC = () => {
         setUpdatingRange(false);
       }
     }
+  };
+
+  const handleHostFilterChange = async (nextHostId: string) => {
+    const resolved = nextHostId || ALL_HOSTS_FILTER;
+    hostFilterRef.current = resolved;
+    setHostFilter(resolved);
+    setUpdatingRange(true);
+    setErrorMsg(null);
+    const reqId = ++rangeReqIdRef.current;
+    const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
+    try {
+      const dash = await callAction<DashboardData>("get_dashboard_data", {
+        ...rangeArgs,
+        hostId: resolved,
+        skipScan: true
+      });
+      if (reqId === rangeReqIdRef.current) {
+        setDashboard(dash);
+      }
+    } catch (err) {
+      if (reqId === rangeReqIdRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (reqId === rangeReqIdRef.current) {
+        setUpdatingRange(false);
+      }
+    }
+  };
+
+  const handleImportRemoteSnapshot = async (input: {
+    hostId: string;
+    displayName: string;
+    sqliteBase64: string;
+  }) => {
+    const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
+    setImportingRemote(true);
+    setErrorMsg(null);
+    try {
+      const res = await callAction<{
+        host: { hostId: string; conversationCount: number };
+        importedCount: number;
+        dashboard: DashboardData;
+      }>("import_remote_snapshot", {
+        ...input,
+        hostFilter: hostFilterRef.current,
+        ...rangeArgs
+      });
+      if (res.dashboard) setDashboard(res.dashboard);
+      setLastScanAtMs(Date.now());
+      setNowTickMs(Date.now());
+      setStatusNotice(
+        `Imported "${res.host.hostId}" (${res.importedCount} conversation(s)).`
+      );
+      setTimeout(() => setStatusNotice(null), 4000);
+    } finally {
+      setImportingRemote(false);
+    }
+  };
+
+  const handleRemoveRemoteHost = async (hostId: string) => {
+    const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
+    setRemovingHostId(hostId);
+    setErrorMsg(null);
+    try {
+      const res = await callAction<{
+        removedHostId: string;
+        dashboard: DashboardData;
+      }>("remove_remote_host", {
+        hostId,
+        hostFilter: hostFilterRef.current,
+        ...rangeArgs
+      });
+      if (hostFilterRef.current === hostId) {
+        hostFilterRef.current = ALL_HOSTS_FILTER;
+        setHostFilter(ALL_HOSTS_FILTER);
+      }
+      if (
+        view === "project" &&
+        selectedProjectHostId === hostId
+      ) {
+        setView("projects");
+        setSelectedProjectPath(null);
+        setSelectedProjectHostId(null);
+        setProjectDetail(null);
+      } else if (
+        view === "chat" &&
+        chatDetail?.summary.hostId === hostId
+      ) {
+        setView("projects");
+        setSelectedConversationId(null);
+        setChatDetail(null);
+      }
+      if (res.dashboard) setDashboard(res.dashboard);
+      setStatusNotice(`Removed remote host "${res.removedHostId}".`);
+      setTimeout(() => setStatusNotice(null), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRemovingHostId(null);
+    }
+  };
+
+  const handleSaveRemoteHostConfig = async (input: {
+    sshTarget: string;
+    hostId?: string;
+    mode: RemoteSyncMode;
+  }) => {
+    const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
+    setSavingHostConfig(true);
+    setErrorMsg(null);
+    try {
+      const res = await callAction<{
+        saved: SavedRemoteHostConfig;
+        dashboard: DashboardData;
+      }>("save_remote_host_config", {
+        ...input,
+        hostFilter: hostFilterRef.current,
+        ...rangeArgs
+      });
+      if (res.dashboard) setDashboard(res.dashboard);
+      setStatusNotice(
+        `Saved SSH host "${res.saved.hostId}" (${res.saved.sshTarget}).`
+      );
+      setTimeout(() => setStatusNotice(null), 4000);
+    } finally {
+      setSavingHostConfig(false);
+    }
+  };
+
+  const handleDeleteRemoteHostConfig = async (hostId: string) => {
+    const rangeArgs = buildClientTimeRangeArgs(timeRangeRef.current);
+    setDeletingConfigHostId(hostId);
+    setErrorMsg(null);
+    try {
+      const res = await callAction<{
+        removedHostId: string;
+        dashboard: DashboardData;
+      }>("delete_remote_host_config", {
+        hostId,
+        hostFilter: hostFilterRef.current,
+        ...rangeArgs
+      });
+      if (res.dashboard) setDashboard(res.dashboard);
+      setStatusNotice(
+        `Removed saved SSH host "${res.removedHostId}" from auto-sync list.`
+      );
+      setTimeout(() => setStatusNotice(null), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeletingConfigHostId(null);
+    }
+  };
+
+  const handleSetupAutomationInChat = () => {
+    const savedHosts = dashboard?.savedRemoteHosts ?? [];
+    const scriptPath = dashboard?.syncScriptPath;
+    const remotesDir = dashboard?.remotesDir;
+    const hostsSummary =
+      savedHosts.length > 0
+        ? `Saved SSH host(s): ${savedHosts
+            .map((h) => `${h.hostId} (${h.sshTarget}, mode=${h.mode})`)
+            .join(", ")}.`
+        : "No SSH hosts are saved yet — ask me for my SSH host target(s) before or after creating the automation.";
+    const pathHints: string[] = [];
+    if (scriptPath) pathHints.push(`Detected sync script path: ${scriptPath}`);
+    if (remotesDir) pathHints.push(`Detected snapshots directory: ${remotesDir}`);
+    const prompt = [
+      "Set up the Flight Recorder Remote Sync native Antigravity Automation (ID: flight-recorder-remote-sync) for my machine.",
+      hostsSummary,
+      ...pathHints,
+      "Detect all paths dynamically for my OS, stable Node binary, timezone, and Flight Recorder data directory (do not hardcode macOS paths).",
+      "Keep the automation disabled by default (never edit config.json or auto-enable it) and show the Automation card so I can enable it and test with Run Now."
+    ].join("\n\n");
+    setShowRemotesModal(false);
+    void handleTroubleshootPrompt(prompt, {
+      title: "Set up Flight Recorder Remote SSH Automation"
+    });
   };
 
   const handleOpenFileInAuxPane = async (filePath: string) => {
@@ -597,35 +868,97 @@ export const AppRoot: React.FC = () => {
   const handleCheckUpdate = async () => {
     try {
       setCheckingUpdate(true);
-      const res = await callAction<UpdateCheckResult>("check_update", {});
+      setUpdateCheckError(null);
+      const res = await callAction<UpdateCheckResult>("check_update", {
+        force: true
+      });
       if (res.status === "update_available") {
         setUpdateResult(res);
+        setUpdateBannerDismissed(false);
+        setUpdateCheckError(null);
       } else if (res.status === "up_to_date") {
-        setUpdateResult(null);
-        setStatusNotice(`Flight Recorder v${res.currentVersion} is up to date.`);
-        setTimeout(() => setStatusNotice(null), 4000);
+        setUpdateResult(res);
+        setUpdateBannerDismissed(false);
+        setUpdateCheckError(null);
       } else {
-        setUpdateResult(null);
-        setStatusNotice(
-          `Update check failed: ${res.message ?? "Could not reach GitHub."}`
-        );
-        setTimeout(() => setStatusNotice(null), 5000);
+        const msg = res.message ?? "Could not reach GitHub.";
+        setUpdateCheckError(msg);
       }
     } catch (err) {
-      setUpdateResult(null);
       const errMsg = err instanceof Error ? err.message : String(err);
       if (/404|not found/i.test(errMsg)) {
-        setStatusNotice(
+        setUpdateCheckError(
           "Flight Recorder needs a reload — toggle Flight Recorder off/on in Customizations (or restart Antigravity) and try again."
         );
       } else {
-        setStatusNotice(`Update check failed: ${errMsg}`);
+        setUpdateCheckError(errMsg);
       }
-      setTimeout(() => setStatusNotice(null), 5000);
     } finally {
       setCheckingUpdate(false);
     }
   };
+
+  const handleToggleAutoUpdateCheck = async (enabled: boolean) => {
+    setSavingUpdatePref(true);
+    setUpdateCheckError(null);
+    try {
+      const res = await callAction<{
+        ok: true;
+        autoUpdateCheckEnabled: boolean;
+      }>("set_update_preferences", {
+        autoUpdateCheckEnabled: enabled
+      });
+      setDashboard((prev) =>
+        prev
+          ? { ...prev, autoUpdateCheckEnabled: res.autoUpdateCheckEnabled }
+          : prev
+      );
+      if (res.autoUpdateCheckEnabled && !updateResult) {
+        void callAction<UpdateCheckResult>("check_update", { force: false })
+          .then((checkRes) => {
+            if (checkRes.status === "update_available" && checkRes.latestVersion) {
+              setUpdateResult(checkRes);
+              setUpdateBannerDismissed(
+                Boolean(
+                  checkRes.dismissedVersion &&
+                    checkRes.dismissedVersion === checkRes.latestVersion
+                )
+              );
+            } else if (checkRes.status === "up_to_date") {
+              setUpdateResult(checkRes);
+            }
+          })
+          .catch(() => {
+            // Silently ignore errors from background check triggered on opt-in.
+          });
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (/404|not found/i.test(errMsg)) {
+        setUpdateCheckError(
+          "Flight Recorder needs a reload — toggle Flight Recorder off/on in Customizations (or restart Antigravity) and try again."
+        );
+      } else {
+        setUpdateCheckError(`Could not save update preference: ${errMsg}`);
+      }
+    } finally {
+      setSavingUpdatePref(false);
+    }
+  };
+
+  const handleDismissUpdate = () => {
+    setUpdateBannerDismissed(true);
+    const version = updateResult?.latestVersion;
+    if (version) {
+      void callAction("dismiss_update", { version }).catch(() => {
+        // Best-effort persistence; banner remains dismissed for this session.
+      });
+    }
+  };
+
+  const hasUpdateAvailable =
+    updateResult?.status === "update_available" &&
+    Boolean(updateResult.latestVersion);
 
   const projectLabel =
     projectDetail?.summary.projectName ??
@@ -664,10 +997,17 @@ export const AppRoot: React.FC = () => {
               <button
                 type="button"
                 className={`breadcrumb-btn ${view === "project" ? "active" : ""}`}
-                onClick={() => void openProject(selectedProjectPath)}
+                onClick={() =>
+                  void openProject(selectedProjectPath, selectedProjectHostId)
+                }
               >
                 {projectLabel}
               </button>
+              {isRemoteHost(selectedProjectHostId ?? projectDetail?.summary.hostId) && (
+                <span className="badge badge-host">
+                  SSH · {selectedProjectHostId ?? projectDetail?.summary.hostId}
+                </span>
+              )}
             </>
           )}
 
@@ -711,6 +1051,17 @@ export const AppRoot: React.FC = () => {
           <button
             type="button"
             className="btn"
+            title="Manage and import remote SSH host snapshots"
+            onClick={() => setShowRemotesModal(true)}
+            disabled={!dashboard}
+          >
+            {(dashboard?.remoteHosts?.length ?? 0) > 0
+              ? `Remotes (${dashboard!.remoteHosts!.length})`
+              : "Remotes"}
+          </button>
+          <button
+            type="button"
+            className="btn"
             title={
               isQuotaPlan
                 ? `${activePlanOption.label} — click to change billing plan or inspect model USD rates`
@@ -723,12 +1074,26 @@ export const AppRoot: React.FC = () => {
           </button>
           <button
             type="button"
-            className="btn"
-            title="Check GitHub for a newer Flight Recorder version"
-            onClick={() => void handleCheckUpdate()}
-            disabled={!connected || checkingUpdate}
+            className={hasUpdateAvailable ? "btn btn-update-available" : "btn"}
+            title={
+              hasUpdateAvailable
+                ? `Update available: v${updateResult!.currentVersion} → v${updateResult!.latestVersion} (click to view or manage update checks)`
+                : !autoUpdateCheckEnabled
+                  ? "Manual update checks only (automatic daily checks are off — click to check now or enable)"
+                  : "Automatic daily update checks are on — click to view status or check now"
+            }
+            onClick={() => {
+              setUpdateCheckError(null);
+              setShowUpdatesModal(true);
+            }}
+            disabled={!connected}
           >
             {checkingUpdate ? "Checking..." : "Updates"}
+            {!checkingUpdate && hasUpdateAvailable ? (
+              <span className="update-dot" aria-hidden="true" />
+            ) : !checkingUpdate && !autoUpdateCheckEnabled ? (
+              <span className="update-mode-pill">Manual</span>
+            ) : null}
           </button>
         </div>
       </header>
@@ -765,7 +1130,7 @@ export const AppRoot: React.FC = () => {
         </div>
       )}
 
-      {updateResult?.status === "update_available" && (
+      {updateResult?.status === "update_available" && !updateBannerDismissed && (
         <div className="update-banner" role="status">
           <div className="update-banner-head">
             <strong>
@@ -790,7 +1155,7 @@ export const AppRoot: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setUpdateResult(null)}
+                onClick={handleDismissUpdate}
               >
                 Dismiss
               </button>
@@ -849,12 +1214,14 @@ export const AppRoot: React.FC = () => {
             <AllProjectsView
               dashboard={dashboard}
               billingPlan={dashboard.billingPlan ?? "payg"}
+              hostFilter={hostFilter}
               canSendMessage={canMessage}
               canStartConversation={canStartConversation}
               timeRange={timeRange}
               updatingRange={updatingRange}
               onTimeRangeChange={(next) => void handleTimeRangeChange(next)}
-              onSelectProject={(p) => void openProject(p)}
+              onHostFilterChange={(next) => void handleHostFilterChange(next)}
+              onSelectProject={(p, hId) => void openProject(p, hId)}
               onSelectChat={(id, stepIdx) => void openChat(id, stepIdx)}
               onOpenConversation={
                 canOpenConversation
@@ -870,7 +1237,10 @@ export const AppRoot: React.FC = () => {
 
           {view === "project" && projectDetail && (
             <ProjectDetailView
-              key={projectDetail.summary.projectPath}
+              key={makeProjectKey(
+                projectDetail.summary.projectPath,
+                projectDetail.summary.hostId
+              )}
               detail={projectDetail}
               pricingRules={dashboard.pricingRules}
               billingPlan={dashboard.billingPlan ?? "payg"}
@@ -940,6 +1310,45 @@ export const AppRoot: React.FC = () => {
           onClose={closeSettings}
           onSave={handleSavePricing}
           onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
+        />
+      )}
+
+      {showRemotesModal && dashboard && (
+        <RemoteHostsModal
+          remoteHosts={dashboard.remoteHosts ?? []}
+          savedRemoteHosts={dashboard.savedRemoteHosts ?? []}
+          remotesDir={dashboard.remotesDir}
+          syncScriptPath={dashboard.syncScriptPath}
+          importing={importingRemote}
+          removingHostId={removingHostId}
+          savingHostConfig={savingHostConfig}
+          deletingConfigHostId={deletingConfigHostId}
+          onClose={() => setShowRemotesModal(false)}
+          onImportSnapshot={handleImportRemoteSnapshot}
+          onRemoveHost={handleRemoveRemoteHost}
+          onSaveHostConfig={handleSaveRemoteHostConfig}
+          onDeleteHostConfig={handleDeleteRemoteHostConfig}
+          onSetupAutomationInChat={handleSetupAutomationInChat}
+          onCopyText={(text, notice) => void handleCopyText(text, notice)}
+        />
+      )}
+
+      {showUpdatesModal && (
+        <UpdatesModal
+          currentVersion={APP_VERSION}
+          updateResult={updateResult}
+          checking={checkingUpdate}
+          autoCheckEnabled={autoUpdateCheckEnabled}
+          savingPref={savingUpdatePref}
+          errorText={updateCheckError}
+          nowTickMs={nowTickMs}
+          onClose={() => setShowUpdatesModal(false)}
+          onCheckNow={() => void handleCheckUpdate()}
+          onToggleAutoCheck={(enabled) =>
+            void handleToggleAutoUpdateCheck(enabled)
+          }
+          onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
+          onCopyText={(text, notice) => void handleCopyText(text, notice)}
         />
       )}
     </div>

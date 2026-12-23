@@ -267,7 +267,7 @@ function collectStandaloneSkillNames(dirPath: string, target: Set<string>): void
 
 export function discoverInstalledPlugins(
   pluginsDirs?: string | string[],
-  options?: { projectPath?: string | null }
+  options?: { projectPath?: string | null; isRemote?: boolean }
 ): InstalledPluginRegistry {
   const hasExplicitDirs = Array.isArray(pluginsDirs) || typeof pluginsDirs === "string";
   let dirs: string[];
@@ -278,7 +278,12 @@ export function discoverInstalledPlugins(
   } else {
     dirs = [];
     const proj = options?.projectPath;
-    if (proj && !isVirtualProjectPath(proj) && !isUnsafeRemotePath(proj)) {
+    if (
+      proj &&
+      !options?.isRemote &&
+      !isVirtualProjectPath(proj) &&
+      !isUnsafeRemotePath(proj)
+    ) {
       for (const rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
         const candidate = path.join(proj, rootName, "plugins");
         try {
@@ -293,7 +298,7 @@ export function discoverInstalledPlugins(
       path.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
     );
   }
-  const cacheKey = `${dirs.join(path.delimiter)}|proj=${options?.projectPath ?? ""}|explicit=${hasExplicitDirs ? 1 : 0}`;
+  const cacheKey = `${dirs.join(path.delimiter)}|proj=${options?.isRemote ? "" : (options?.projectPath ?? "")}|remote=${options?.isRemote ? 1 : 0}|explicit=${hasExplicitDirs ? 1 : 0}`;
   const now = Date.now();
   const cached = pluginRegistryCache.get(cacheKey);
   if (cached && cached.expiresAt > now) {
@@ -1045,14 +1050,15 @@ export function computeScopeSkillEfficiency(
     registry?: InstalledPluginRegistry;
     fallbackChatCount?: number;
     projectPath?: string | null;
+    isRemote?: boolean;
   } = {}
 ): ScopeEfficiencyResult {
   const registry =
     options.registry ??
     discoverInstalledPlugins(
       undefined,
-      options.projectPath !== undefined
-        ? { projectPath: options.projectPath }
+      options.projectPath !== undefined || options.isRemote !== undefined
+        ? { projectPath: options.projectPath, isRemote: options.isRemote }
         : undefined
     );
   const fallbackChatCount = options.fallbackChatCount ?? 1;

@@ -565,9 +565,9 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     const readme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");
     assert.match(readme, /fmedery\/antigravity-plugin-flight-recorder/);
     assert.match(readme, /PowerShell/i);
-    assert.match(readme, /USERPROFILE/);
-    assert.match(readme, /Download ZIP/i);
-    assert.match(readme, /agy plugin install/);
+    assert.match(readme, /LOCALAPPDATA/);
+    assert.match(readme, /sync-remote\.mjs/);
+    assert.match(readme, /--install-automation/);
 
     // 4. Server version, lockfile parity, exact dist/ markers, & plain .mjs script syntax checks
     const expectedPluginVersion = JSON.parse(
@@ -670,6 +670,14 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     assert.match(uiHtml, /What to do:/);
     assert.match(uiHtml, /Troubleshoot/);
     assert.match(uiHtml, /\/api\/check-update/);
+    assert.match(uiHtml, /\/api\/dismiss-update/);
+    assert.match(uiHtml, /\/api\/update-preferences/);
+    assert.match(uiHtml, /Check for updates automatically/);
+    assert.match(uiHtml, /btn-update-available/);
+    assert.match(uiHtml, /update-dot/);
+    assert.match(uiHtml, /update-mode-pill/);
+    assert.match(uiHtml, /Manual only/);
+    assert.match(uiHtml, /Auto \(daily\)/);
     assert.match(uiHtml, /app-version/);
     assert.equal(
       uiHtml.includes("@modelcontextprotocol/ext-apps"),

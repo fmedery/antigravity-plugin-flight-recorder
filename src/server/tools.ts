@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { isRemoteHost, LOCAL_HOST_ID } from "../shared/hosts.js";
 import { pathBaseName, sameLocalPath, unwrapFileUri } from "../shared/paths.js";
 import { formatPluginOriginScope } from "../shared/plugins.js";
 import {
@@ -27,15 +28,27 @@ import {
 import {
   buildSidecarDeepLink,
   createTrackerAppService,
+  resolveSyncScriptPath,
   timeRangeSchema,
   type TrackerServerContext
 } from "./appService.js";
 import type { TrackerDatabase } from "./db.js";
+import {
+  getRemotesDir,
+  loadSavedRemoteHostConfigs
+} from "./remoteSnapshots.js";
 import { readInstalledVersion } from "./updateCheck.js";
 
 export type { TrackerServerContext };
 
-function formatConversationLink(title: string, conversationId: string): string {
+function formatConversationLink(
+  title: string,
+  conversationId: string,
+  hostId?: string
+): string {
+  if (isRemoteHost(hostId)) {
+    return `**${title}**`;
+  }
   const safeTitle = title.replace(/[\[\]]/g, (ch) => `\\${ch}`);
   return `[${safeTitle}](conversation://${conversationId})`;
 }
@@ -247,19 +260,22 @@ function fmtPluginSkillLines(
 function resolveProjectMatch(
   db: TrackerDatabase,
   projectPath?: string,
-  projectName?: string
-): string | null {
-  const dash = buildDashboardData(db);
+  projectName?: string,
+  hostId?: string
+): { projectPath: string; hostId?: string } | null {
+  const dash = buildDashboardData(db, { hostId });
   if (dash.projects.length === 0) return null;
 
   if (projectPath) {
     const cleanInput = unwrapFileUri(projectPath);
     const exact = dash.projects.find((p) => sameLocalPath(p.projectPath, cleanInput));
-    if (exact) return exact.projectPath;
+    if (exact) return { projectPath: exact.projectPath, hostId: exact.hostId };
     const byBasename = dash.projects.find(
       (p) => p.projectName.toLowerCase() === pathBaseName(cleanInput).toLowerCase()
     );
-    if (byBasename) return byBasename.projectPath;
+    if (byBasename) {
+      return { projectPath: byBasename.projectPath, hostId: byBasename.hostId };
+    }
   }
 
   if (projectName) {
@@ -269,14 +285,15 @@ function resolveProjectMatch(
         p.projectName.toLowerCase() === lower ||
         p.projectPath.toLowerCase().includes(lower)
     );
-    if (match) return match.projectPath;
+    if (match) return { projectPath: match.projectPath, hostId: match.hostId };
   }
 
   // Default to the most recently active assigned project, else first project.
   const nonVirtual = dash.projects.find(
     (p) => !isVirtualProjectPath(p.projectPath)
   );
-  return (nonVirtual ?? dash.projects[0]).projectPath;
+  const picked = nonVirtual ?? dash.projects[0];
+  return { projectPath: picked.projectPath, hostId: picked.hostId };
 }
 
 export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
@@ -300,6 +317,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           .string()
           .optional()
           .describe("Optional absolute project workspace path to open directly."),
+        hostId: z
+          .string()
+          .optional()
+          .describe("Optional host filter ('all', 'local', or a synced remote host ID)."),
         conversationId: z
           .string()
           .optional()
@@ -313,12 +334,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         )
       }
     },
-    async ({ projectPath, conversationId, view, timeRange }) => {
+    async ({ projectPath, hostId, conversationId, view, timeRange }) => {
       await scanNow();
-      const dashboard = buildDashboardData(ctx.db, { preset: timeRange });
+      const dashboard = buildDashboardData(ctx.db, { preset: timeRange, hostId });
 
       const resolvedProject = projectPath
-        ? resolveProjectMatch(ctx.db, projectPath)
+        ? resolveProjectMatch(ctx.db, projectPath, undefined, hostId)
         : null;
       const initialView =
         view ?? (conversationId ? "chat" : resolvedProject ? "project" : "projects");
@@ -345,18 +366,31 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
 
       const sidecarLink = buildSidecarDeepLink({
         view: initialView,
-        projectPath: resolvedProject,
+        projectPath: resolvedProject?.projectPath ?? null,
+        hostId: resolvedProject?.hostId ?? hostId ?? null,
         conversationId: conversationId ?? null,
         timeRange
       });
 
+      const remotesDir = getRemotesDir(ctx.dataDir);
+      const syncScriptPath = resolveSyncScriptPath(ctx.pluginRoot);
+      const savedRemoteHosts = loadSavedRemoteHostConfigs(ctx.dataDir);
+
       const structured = {
         initialView,
-        selectedProjectPath: resolvedProject,
+        selectedProjectPath: resolvedProject?.projectPath ?? null,
+        selectedHostId: resolvedProject?.hostId ?? null,
         selectedConversationId: conversationId ?? null,
         sidecarLink,
+        dataDir: ctx.dataDir,
+        remotesDir,
+        syncScriptPath,
+        savedRemoteHosts,
         dashboard: {
           ...dashboard,
+          remotesDir,
+          syncScriptPath,
+          savedRemoteHosts,
           projects: slimProjects,
           pluginSkillMetrics: slimPluginSkills,
           recentChats: dashboard.recentChats.slice(0, 20)
@@ -400,12 +434,16 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         "List all Antigravity projects discovered from transcripts and live hooks with chat counts, per-model usage percentages, token usage, cache hit ratio, active time, and estimated USD cost (Pay-as-you-go) or exact window share & Fresh + Output (Google AI Plans / Business / Gemini Enterprise).",
       inputSchema: {
         limit: z.number().int().min(1).max(100).optional(),
-        timeRange: timeRangeSchema
+        timeRange: timeRangeSchema,
+        hostId: z
+          .string()
+          .optional()
+          .describe("Optional host filter ('all', 'local', or a synced remote host ID).")
       }
     },
-    async ({ limit, timeRange }) => {
+    async ({ limit, timeRange, hostId }) => {
       await scanNow();
-      const dash = buildDashboardData(ctx.db, { preset: timeRange });
+      const dash = buildDashboardData(ctx.db, { preset: timeRange, hostId });
       const billingPlan = dash.billingPlan ?? ctx.db.getBillingPlan();
       const quotaMode = isQuotaBillingPlan(billingPlan);
       const activePlan = getBillingPlanOption(billingPlan);
@@ -419,23 +457,24 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const sinceMs = dash.timeRange.sinceMs;
       for (const r of ctx.db.getAllConversationRecords()) {
         if (r.runStatus !== "running") continue;
+        if (hostId && hostId !== "all" && r.hostId !== hostId) continue;
         const activityMs = r.endedAtMs > 0 ? r.endedAtMs : r.startedAtMs;
         if (sinceMs !== null && activityMs < sinceMs) continue;
-        runningByProject.set(
-          r.projectPath,
-          (runningByProject.get(r.projectPath) ?? 0) + 1
-        );
+        const key = `${r.hostId ?? LOCAL_HOST_ID}::${r.projectPath}`;
+        runningByProject.set(key, (runningByProject.get(key) ?? 0) + 1);
       }
 
       const lines = list.map((p) => {
         const sc = p.swarmCount ?? 0;
         const swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "";
+        const hostTag = isRemoteHost(p.hostId) ? ` [SSH: ${p.hostId}]` : "";
         const locationLabel = isStandaloneConversationsProject(p.projectPath)
           ? "standalone chats, no project"
           : isUnassignedProject(p.projectPath)
             ? "no workspace path"
             : `\`${p.projectPath}\``;
-        const runningCount = runningByProject.get(p.projectPath) ?? 0;
+        const runningKey = `${p.hostId ?? LOCAL_HOST_ID}::${p.projectPath}`;
+        const runningCount = runningByProject.get(runningKey) ?? 0;
         const runningTag =
           runningCount === 1
             ? " [Running]"
@@ -450,7 +489,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)`
             : "N/A (legacy)"
           : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
-        return `- **${p.projectName}** (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        return `- **${p.projectName}**${hostTag} (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       });
 
       const orderedPluginSkills = orderPluginSkillMetricsForPlan(
@@ -463,7 +502,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           : "";
       const ctxSummary = fmtContextHealth(dash.totals.contextHealth);
       const cmpSummary = fmtPeriodComparison(dash.periodComparison, quotaMode);
+      const remotesSummary =
+        dash.remoteHosts && dash.remoteHosts.length > 0
+          ? `Synced remote hosts: ${dash.remoteHosts.map((h) => `${h.hostId} (${h.conversationCount} chats)`).join(", ")}`
+          : null;
       const metaSummary = [
+        ...(remotesSummary ? [remotesSummary] : []),
         ...(quotaMode
           ? [
               `Billing Plan: ${activePlan.label} (exact token shares & Fresh + Output; USD hidden)`
@@ -505,18 +549,25 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       inputSchema: {
         projectPath: z.string().optional(),
         projectName: z.string().optional(),
+        hostId: z
+          .string()
+          .optional()
+          .describe("Optional host filter ('all', 'local', or a synced remote host ID)."),
         timeRange: timeRangeSchema
       }
     },
-    async ({ projectPath, projectName, timeRange }) => {
+    async ({ projectPath, projectName, hostId, timeRange }) => {
       await scanNow();
-      const resolved = resolveProjectMatch(ctx.db, projectPath, projectName);
+      const resolved = resolveProjectMatch(ctx.db, projectPath, projectName, hostId);
       if (!resolved) {
         return {
           content: [{ type: "text", text: "No tracked projects found." }]
         };
       }
-      const detail = buildProjectDetail(ctx.db, resolved, { preset: timeRange });
+      const detail = buildProjectDetail(ctx.db, resolved.projectPath, {
+        preset: timeRange,
+        hostId: resolved.hostId ?? hostId
+      });
       if (!detail) {
         return {
           content: [
@@ -554,7 +605,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0
             ? `, ${formatTokenSharePct(cTok, totalTok)} project share`
             : "";
-        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId, c.hostId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
       });
 
       const ctxSummary = fmtContextHealth(s.contextHealth);
@@ -567,6 +618,9 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const projectHeading = isStandaloneConversationsProject(s.projectPath)
         ? `# ${s.projectName} (outside of project)`
         : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
+      const hostLine = isRemoteHost(s.hostId)
+        ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`]
+        : [];
       const orderedPluginSkills = orderPluginSkillMetricsForPlan(
         detail.pluginSkillMetrics,
         quotaMode
@@ -581,6 +635,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           ];
       const text = [
         projectHeading,
+        ...hostLine,
         `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
         ...(projSwarmCount > 0
           ? [`- **Swarm Runs**: ${projSwarmCount}`]
@@ -783,7 +838,10 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
           ];
       const textParts = [
-        `# Chat: ${formatConversationLink(s.title, s.conversationId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
+        `# Chat: ${formatConversationLink(s.title, s.conversationId, s.hostId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
+        ...(isRemoteHost(s.hostId)
+          ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`]
+          : []),
         scopeLine,
         ...(dbOnlyNoteLine ? [dbOnlyNoteLine] : []),
         ...(modeLine ? [modeLine] : []),
@@ -857,10 +915,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       inputSchema: {
         conversationId: z.string().optional(),
         projectPath: z.string().optional(),
+        hostId: z
+          .string()
+          .optional()
+          .describe("Optional host filter ('all', 'local', or a synced remote host ID)."),
         focus: z.enum(["all", "tokens", "time"]).optional()
       }
     },
-    async ({ conversationId, projectPath, focus }) => {
+    async ({ conversationId, projectPath, hostId, focus }) => {
       await scanNow();
       const mode = focus ?? "all";
       let diagnostics = [];
@@ -876,16 +938,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         diagnostics = chat.diagnostics;
         scopeLabel = `Chat "${chat.summary.title}" (${conversationId})`;
       } else {
-        const resolved = resolveProjectMatch(ctx.db, projectPath);
+        const resolved = resolveProjectMatch(ctx.db, projectPath, undefined, hostId);
         if (!resolved) {
           return {
             content: [{ type: "text", text: "No tracked conversations or projects found." }]
           };
         }
-        const proj = buildProjectDetail(ctx.db, resolved);
+        const proj = buildProjectDetail(ctx.db, resolved.projectPath, {
+          hostId: resolved.hostId ?? hostId
+        });
         if (!proj) {
           return {
-            content: [{ type: "text", text: `Project not found: ${resolved}` }]
+            content: [{ type: "text", text: `Project not found: ${resolved.projectPath}` }]
           };
         }
         diagnostics = proj.diagnostics;
@@ -959,10 +1023,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         conversationId: z
           .string()
           .optional()
-          .describe("Optional conversation UUID for single-chat (+ subagents) analysis.")
+          .describe("Optional conversation UUID for single-chat (+ subagents) analysis."),
+        hostId: z
+          .string()
+          .optional()
+          .describe("Optional host filter ('all', 'local', or a synced remote host ID).")
       }
     },
-    async ({ pluginOrSkill, projectPath, conversationId }) => {
+    async ({ pluginOrSkill, projectPath, conversationId, hostId }) => {
       await scanNow();
 
       const billingPlan = ctx.db.getBillingPlan();
@@ -997,16 +1065,18 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         metrics = chat.pluginSkillMetrics;
         diagnostics = chat.diagnostics;
       } else if (projectPath) {
-        const resolved = resolveProjectMatch(ctx.db, projectPath);
+        const resolved = resolveProjectMatch(ctx.db, projectPath, undefined, hostId);
         if (!resolved) {
           return {
             content: [{ type: "text", text: `Project not found: ${projectPath}` }]
           };
         }
-        const proj = buildProjectDetail(ctx.db, resolved);
+        const proj = buildProjectDetail(ctx.db, resolved.projectPath, {
+          hostId: resolved.hostId ?? hostId
+        });
         if (!proj) {
           return {
-            content: [{ type: "text", text: `Project not found: ${resolved}` }]
+            content: [{ type: "text", text: `Project not found: ${resolved.projectPath}` }]
           };
         }
         scopeLabel = isStandaloneConversationsProject(proj.summary.projectPath)
@@ -1017,7 +1087,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         metrics = proj.pluginSkillMetrics;
         diagnostics = proj.diagnostics;
       } else {
-        const dash = buildDashboardData(ctx.db);
+        const dash = buildDashboardData(ctx.db, { hostId });
         totalActiveMs = dash.totals.time.activeMs;
         totalEstimatedCostUsd = dash.totals.tokens.estimatedCostUsd;
         metrics = dash.pluginSkillMetrics;

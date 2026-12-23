@@ -325,6 +325,7 @@ export interface DiagnosticFinding {
 
 export interface ConversationSummary {
   conversationId: string;
+  hostId?: string;
   title: string;
   titleSource?: ConversationTitleSource;
   firstPromptPreview?: string | null;
@@ -412,6 +413,7 @@ export interface PeriodComparison {
 
 export interface ProjectSummary {
   projectPath: string;
+  hostId?: string;
   projectName: string;
   chatCount: number;
   subagentCount: number;
@@ -481,6 +483,41 @@ export interface ActivitySeries {
   buckets: ActivityBucket[];
 }
 
+export type RemoteSyncMode = "auto" | "raw" | "sqlite";
+export type RemoteSyncTransport = "auto" | "rsync" | "tar";
+
+export interface SavedRemoteHostConfig {
+  hostId: string;
+  sshTarget: string;
+  mode: RemoteSyncMode;
+  transport: RemoteSyncTransport;
+  remotePath?: string | null;
+  remoteHome?: string | null;
+}
+
+export interface RemoteHostInfo {
+  hostId: string;
+  displayName: string;
+  lastSyncedAtMs: number;
+  fileSize: number;
+  conversationCount: number;
+  lastError: string | null;
+}
+
+export interface HostFilterOption {
+  hostId: string;
+  label: string;
+  chatCount: number;
+  lastSyncedAtMs?: number | null;
+  lastError?: string | null;
+}
+
+export interface RemoteImportResult {
+  host: RemoteHostInfo;
+  importedCount: number;
+  dashboard: DashboardData;
+}
+
 export interface DashboardData {
   generatedAtMs: number;
   timeRange: TimeRangeWindow;
@@ -506,6 +543,13 @@ export interface DashboardData {
   modelSignals?: Record<string, ModelAvailabilitySignal>;
   latestGlobalActivityMs?: number;
   canStartConversation?: boolean;
+  hostFilter?: string;
+  remoteHosts?: RemoteHostInfo[];
+  availableHosts?: HostFilterOption[];
+  remotesDir?: string;
+  savedRemoteHosts?: SavedRemoteHostConfig[];
+  syncScriptPath?: string;
+  autoUpdateCheckEnabled?: boolean;
 }
 
 export interface StartConversationResult {
@@ -522,8 +566,15 @@ export interface TroubleshootPromptOptions {
 
 export type PluginInstallMethod = "git" | "marketplace" | "zip";
 
+export interface CachedUpdateCheckData {
+  checkedAtMs: number;
+  latestVersion: string;
+  releaseUrl?: string;
+  source?: "github_release" | "manifest";
+}
+
 export interface UpdateCheckResult {
-  status: "up_to_date" | "update_available" | "error";
+  status: "up_to_date" | "update_available" | "error" | "disabled";
   currentVersion: string;
   latestVersion: string | null;
   installMethod: PluginInstallMethod;
@@ -534,4 +585,6 @@ export interface UpdateCheckResult {
   source?: "github_release" | "manifest";
   checkedAtMs: number;
   message?: string;
+  cached?: boolean;
+  dismissedVersion?: string | null;
 }

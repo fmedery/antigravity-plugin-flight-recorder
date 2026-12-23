@@ -1,5 +1,13 @@
 import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
+import {
+  ALL_HOSTS_FILTER,
+  formatHostLabel,
+  isRemoteHost,
+  LOCAL_HOST_ID,
+  normalizeHostId
+} from "../shared/hosts.js";
 import { normalizeBillingPlanId } from "../shared/pricing.js";
 import { isVirtualProjectPath } from "../shared/projects.js";
 import type {
@@ -7,6 +15,8 @@ import type {
   DashboardData,
   ModelPricingRule,
   ProjectDetail,
+  RemoteImportResult,
+  SavedRemoteHostConfig,
   StartConversationResult,
   TimeRangePreset,
   UpdateCheckResult
@@ -25,8 +35,19 @@ import {
   type SidebarConversationTitle
 } from "./conversationTitles.js";
 import type { TrackerDatabase } from "./db.js";
+import {
+  deleteRemoteHostConfig,
+  getRemotesDir,
+  ingestRemoteSnapshots,
+  isValidSqliteHeader,
+  loadSavedRemoteHostConfigs,
+  MAX_UPLOAD_DECODED_BYTES,
+  removeRemoteSnapshotFile,
+  saveRemoteHostConfig,
+  writeRemoteSnapshotFile
+} from "./remoteSnapshots.js";
 import { runScan, type BrainRootConfig, type ScanStats } from "./scanner.js";
-import { checkForUpdate } from "./updateCheck.js";
+import { checkForUpdate, type UpdateCheckStore } from "./updateCheck.js";
 
 export const SIDECAR_ID = "flight-recorder/dashboard";
 
@@ -50,15 +71,19 @@ export const pricingRuleSchema = z.object({
   retired: z.boolean().optional()
 });
 
+export const hostIdSchema = z.string().max(64).optional();
+
 export const dashboardQueryShape = {
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema,
-  skipScan: z.boolean().optional()
+  skipScan: z.boolean().optional(),
+  hostId: hostIdSchema
 };
 export const DashboardQuerySchema = z.object(dashboardQueryShape);
 
 export const projectDetailQueryShape = {
   projectPath: z.string().min(1).max(2048),
+  hostId: hostIdSchema,
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
 };
@@ -72,7 +97,8 @@ export const ChatDetailQuerySchema = z.object(chatDetailQueryShape);
 export const rescanQueryShape = {
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema,
-  onlyIfChanged: z.boolean().optional()
+  onlyIfChanged: z.boolean().optional(),
+  hostId: hostIdSchema
 };
 export const RescanQuerySchema = z.object(rescanQueryShape);
 
@@ -80,7 +106,8 @@ export const updatePricingShape = {
   rules: z.array(pricingRuleSchema).max(100),
   billingPlan: billingPlanSchema,
   timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
+  sinceMs: sinceMsSchema,
+  hostId: hostIdSchema
 };
 export const UpdatePricingSchema = z.object(updatePricingShape);
 
@@ -88,9 +115,77 @@ export const assignProjectShape = {
   conversationId: z.string().min(1).max(128),
   projectPath: z.string().max(1024),
   timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
+  sinceMs: sinceMsSchema,
+  hostId: hostIdSchema
 };
 export const AssignProjectSchema = z.object(assignProjectShape);
+
+export const importRemoteSnapshotShape = {
+  hostId: z.string().trim().min(1).max(80),
+  displayName: z.string().trim().max(80).optional(),
+  sqliteBase64: z.string().min(1).max(45_000_000),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+};
+export const ImportRemoteSnapshotSchema = z.object(importRemoteSnapshotShape);
+
+export const removeRemoteHostShape = {
+  hostId: z.string().trim().min(1).max(80),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+};
+export const RemoveRemoteHostSchema = z.object(removeRemoteHostShape);
+
+export const saveRemoteHostConfigShape = {
+  sshTarget: z.string().trim().min(1).max(256),
+  hostId: z.string().trim().max(80).optional(),
+  mode: z.enum(["auto", "raw", "sqlite"]).optional(),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+};
+export const SaveRemoteHostConfigSchema = z.object(saveRemoteHostConfigShape);
+
+export const deleteRemoteHostConfigShape = {
+  hostId: z.string().trim().min(1).max(80),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+};
+export const DeleteRemoteHostConfigSchema = z.object(deleteRemoteHostConfigShape);
+
+export const CheckUpdateSchema = z.object({
+  force: z.boolean().optional()
+});
+
+export const DismissUpdateSchema = z.object({
+  version: z.string().trim().min(1).max(64)
+});
+
+export const UpdatePreferencesSchema = z.object({
+  autoUpdateCheckEnabled: z.boolean()
+});
+
+function createDbUpdateCheckStore(db: TrackerDatabase): UpdateCheckStore {
+  return {
+    getCache: () => db.getUpdateCheckCache(),
+    saveCache: (entry) => db.saveUpdateCheckCache(entry),
+    getErrorAtMs: () => db.getUpdateCheckErrorAtMs(),
+    saveErrorAtMs: (tsMs) => db.saveUpdateCheckErrorAtMs(tsMs),
+    getDismissedVersion: () => db.getDismissedUpdateVersion(),
+    saveDismissedVersion: (version) => db.saveDismissedUpdateVersion(version),
+    isAutoCheckEnabled: () => db.getAutoUpdateCheckEnabled()
+  };
+}
+
+export function resolveSyncScriptPath(pluginRoot?: string): string {
+  if (pluginRoot && pluginRoot.trim()) {
+    return path.join(path.resolve(pluginRoot), "scripts", "sync-remote.mjs");
+  }
+  return path.resolve(import.meta.dirname, "..", "..", "scripts", "sync-remote.mjs");
+}
 
 export const startConversationShape = {
   prompt: z.string().trim().min(1).max(16_000),
@@ -140,6 +235,7 @@ export function readUiHtml(uiHtmlPath: string): string {
 export function buildSidecarDeepLink(params: {
   view?: "projects" | "project" | "chat";
   projectPath?: string | null;
+  hostId?: string | null;
   conversationId?: string | null;
   timeRange?: TimeRangePreset;
 }): string {
@@ -149,6 +245,9 @@ export function buildSidecarDeepLink(params: {
   }
   if (params.projectPath) {
     qs.set("targetProjectPath", params.projectPath);
+  }
+  if (isRemoteHost(params.hostId)) {
+    qs.set("targetHostId", params.hostId!);
   }
   if (params.conversationId) {
     qs.set("targetConversationId", params.conversationId);
@@ -185,10 +284,40 @@ export interface TrackerAppService {
   assignProject(
     input: z.infer<typeof AssignProjectSchema>
   ): Promise<{ dashboard: DashboardData; chatDetail: ConversationDetail | null }>;
-  checkUpdate(): Promise<UpdateCheckResult>;
+  checkUpdate(
+    input?: z.infer<typeof CheckUpdateSchema>
+  ): Promise<UpdateCheckResult>;
+  dismissUpdate(
+    input: z.infer<typeof DismissUpdateSchema>
+  ): Promise<{ ok: true; dismissedVersion: string }>;
+  setUpdatePreferences(
+    input: z.infer<typeof UpdatePreferencesSchema>
+  ): Promise<{ ok: true; autoUpdateCheckEnabled: boolean }>;
   startConversation(
     input: z.infer<typeof StartConversationSchema>
   ): Promise<StartConversationResult>;
+  importRemoteSnapshot(
+    input: z.infer<typeof ImportRemoteSnapshotSchema>
+  ): Promise<RemoteImportResult>;
+  removeRemoteHost(
+    input: z.infer<typeof RemoveRemoteHostSchema>
+  ): Promise<{ removedHostId: string; dashboard: DashboardData }>;
+  saveRemoteHostConfig(
+    input: z.infer<typeof SaveRemoteHostConfigSchema>
+  ): Promise<{ saved: SavedRemoteHostConfig; dashboard: DashboardData }>;
+  deleteRemoteHostConfig(
+    input: z.infer<typeof DeleteRemoteHostConfigSchema>
+  ): Promise<{ removedHostId: string; dashboard: DashboardData }>;
+}
+
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function decodeStrictBase64(raw: string): Buffer {
+  const cleaned = raw.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 !== 0 || !BASE64_BODY_RE.test(cleaned)) {
+    throw new AppServiceError("Invalid base64 snapshot payload.", 400);
+  }
+  return Buffer.from(cleaned, "base64");
 }
 
 export function createTrackerAppService(
@@ -199,7 +328,11 @@ export function createTrackerAppService(
 
   const attachCapabilities = (dashboard: DashboardData): DashboardData => ({
     ...dashboard,
-    canStartConversation: isStartConversationAvailable()
+    canStartConversation: isStartConversationAvailable(),
+    remotesDir: getRemotesDir(ctx.dataDir),
+    savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
+    syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
+    autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
   });
 
   const scanNow = async (): Promise<ScanStats> =>
@@ -221,7 +354,8 @@ export function createTrackerAppService(
       return attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
     },
@@ -229,13 +363,15 @@ export function createTrackerAppService(
     async getProjectDetail(input) {
       let detail = buildProjectDetail(ctx.db, input.projectPath, {
         preset: input.timeRange,
-        sinceMs: input.sinceMs
+        sinceMs: input.sinceMs,
+        hostId: input.hostId
       });
       if (!detail) {
         await scanNow();
         detail = buildProjectDetail(ctx.db, input.projectPath, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         });
       }
       if (!detail) {
@@ -267,7 +403,9 @@ export function createTrackerAppService(
         stats.hookEventsIngested > 0 ||
         (stats.titlesUpdated ?? 0) > 0 ||
         (stats.projectsUpdated ?? 0) > 0 ||
-        (stats.runStatusUpdated ?? 0) > 0;
+        (stats.runStatusUpdated ?? 0) > 0 ||
+        (stats.remoteSnapshotsImported ?? 0) > 0 ||
+        (stats.remoteHostsRemoved ?? 0) > 0;
       if (input.onlyIfChanged && !changed) {
         return {
           stats,
@@ -278,7 +416,8 @@ export function createTrackerAppService(
       const dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
       return {
@@ -297,7 +436,8 @@ export function createTrackerAppService(
       const dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
       return { dashboard };
@@ -311,7 +451,8 @@ export function createTrackerAppService(
       const dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
       const chatDetail = buildConversationDetail(ctx.db, input.conversationId);
@@ -321,8 +462,22 @@ export function createTrackerAppService(
       };
     },
 
-    async checkUpdate() {
-      return checkForUpdate({ pluginRoot: ctx.pluginRoot });
+    async checkUpdate(input?: z.infer<typeof CheckUpdateSchema>) {
+      return checkForUpdate({
+        pluginRoot: ctx.pluginRoot,
+        force: Boolean(input?.force),
+        store: createDbUpdateCheckStore(ctx.db)
+      });
+    },
+
+    async dismissUpdate(input: z.infer<typeof DismissUpdateSchema>) {
+      ctx.db.saveDismissedUpdateVersion(input.version);
+      return { ok: true, dismissedVersion: input.version };
+    },
+
+    async setUpdatePreferences(input: z.infer<typeof UpdatePreferencesSchema>) {
+      ctx.db.saveAutoUpdateCheckEnabled(input.autoUpdateCheckEnabled);
+      return { ok: true, autoUpdateCheckEnabled: input.autoUpdateCheckEnabled };
     },
 
     async startConversation(input) {
@@ -334,15 +489,24 @@ export function createTrackerAppService(
       }
 
       let lookupConvId = input.sourceConversationId?.trim() || "";
-      if (
-        !lookupConvId &&
+      let isLookupRemote = false;
+      if (lookupConvId) {
+        const rec = ctx.db.getConversationRecord(lookupConvId);
+        if (rec && isRemoteHost(rec.hostId)) {
+          isLookupRemote = true;
+        }
+      } else if (
         input.projectPath &&
         !isVirtualProjectPath(input.projectPath)
       ) {
         const targetPath = input.projectPath.trim();
         const candidates = ctx.db
           .getAllConversationRecords()
-          .filter((r) => r.projectPath === targetPath)
+          .filter(
+            (r) =>
+              r.projectPath === targetPath &&
+              (!r.hostId || r.hostId === LOCAL_HOST_ID)
+          )
           .sort((a, b) => {
             const aRoot = a.parentConversationId ? 0 : 1;
             const bRoot = b.parentConversationId ? 0 : 1;
@@ -353,7 +517,7 @@ export function createTrackerAppService(
       }
 
       let projectMeta: ConversationProjectMeta | null = null;
-      if (lookupConvId) {
+      if (lookupConvId && !isLookupRemote) {
         try {
           const fetchMeta =
             ctx.fetchConversationMeta ?? fetchConversationProjectMeta;
@@ -384,6 +548,159 @@ export function createTrackerAppService(
           502
         );
       }
+    },
+
+    async importRemoteSnapshot(input) {
+      const safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId) {
+        throw new AppServiceError(
+          `Invalid host ID "${input.hostId}". Use letters, numbers, dots, underscores, or hyphens (not "local" or "all").`,
+          400
+        );
+      }
+
+      const bytes = decodeStrictBase64(input.sqliteBase64);
+      if (bytes.length > MAX_UPLOAD_DECODED_BYTES) {
+        throw new AppServiceError(
+          `Snapshot exceeds the ${Math.round(MAX_UPLOAD_DECODED_BYTES / (1024 * 1024))} MiB upload limit. Use scripts/sync-remote.mjs or scp instead.`,
+          400
+        );
+      }
+      if (!isValidSqliteHeader(bytes)) {
+        throw new AppServiceError(
+          "File is not a valid SQLite database (missing SQLite format 3 header).",
+          400
+        );
+      }
+
+      try {
+        writeRemoteSnapshotFile(ctx.dataDir, safeHostId, bytes);
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+
+      const displayNameOverrides = new Map<string, string>();
+      displayNameOverrides.set(
+        safeHostId,
+        formatHostLabel(safeHostId, input.displayName)
+      );
+
+      const scanStats = ingestRemoteSnapshots(ctx.db, ctx.dataDir, {
+        forceHostId: safeHostId,
+        displayNameOverrides
+      });
+      const hostInfo = ctx.db
+        .getRemoteHosts()
+        .find((h) => h.hostId === safeHostId);
+      if (!hostInfo || hostInfo.lastError) {
+        const msg =
+          hostInfo?.lastError ?? "Failed to import remote snapshot.";
+        removeRemoteSnapshotFile(ctx.dataDir, safeHostId);
+        try {
+          ctx.db.deleteRemoteHost(safeHostId);
+        } catch {
+          // Ignore cleanup errors
+        }
+        throw new AppServiceError(msg, 400);
+      }
+
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return {
+        host: hostInfo,
+        importedCount: scanStats.conversationsImported,
+        dashboard
+      };
+    },
+
+    async removeRemoteHost(input) {
+      const safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId) {
+        throw new AppServiceError(
+          `Invalid remote host ID "${input.hostId}".`,
+          400
+        );
+      }
+
+      removeRemoteSnapshotFile(ctx.dataDir, safeHostId);
+      ctx.db.deleteRemoteHost(safeHostId);
+
+      const nextHostFilter =
+        input.hostFilter === safeHostId ? ALL_HOSTS_FILTER : input.hostFilter;
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: nextHostFilter
+        })
+      );
+      return {
+        removedHostId: safeHostId,
+        dashboard
+      };
+    },
+
+    async saveRemoteHostConfig(input) {
+      let saved: SavedRemoteHostConfig;
+      try {
+        saved = saveRemoteHostConfig(ctx.dataDir, {
+          sshTarget: input.sshTarget,
+          hostId: input.hostId,
+          mode: input.mode ?? "raw"
+        }).saved;
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return { saved, dashboard };
+    },
+
+    async deleteRemoteHostConfig(input) {
+      const safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId) {
+        throw new AppServiceError(
+          `Invalid remote host ID "${input.hostId}".`,
+          400
+        );
+      }
+      try {
+        deleteRemoteHostConfig(ctx.dataDir, safeHostId);
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+
+      const dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return {
+        removedHostId: safeHostId,
+        dashboard
+      };
     }
   };
 }

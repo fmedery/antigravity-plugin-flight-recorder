@@ -28,6 +28,7 @@ function loadDatabaseSync(): typeof DatabaseSyncType {
 }
 
 const DatabaseSync = loadDatabaseSync();
+import { ALL_HOSTS_FILTER, LOCAL_HOST_ID } from "../shared/hosts.js";
 import {
   DEFAULT_PRICING_RULES,
   LEGACY_DEFAULT_PRICING_UPDATES,
@@ -44,6 +45,7 @@ import {
 import type { StepTokenActivitySample } from "../shared/timeRange.js";
 import type {
   BillingPlanId,
+  CachedUpdateCheckData,
   ChildConversationLink,
   ConversationDetail,
   ConversationSummary,
@@ -54,6 +56,7 @@ import type {
   ModelPricingRule,
   PlannerStepRecord,
   ProjectSource,
+  RemoteHostInfo,
   RunStatus,
   SkillToolMetric,
   SurfaceType,
@@ -123,6 +126,8 @@ export interface IndexedFileRow {
 
 export interface PersistConversationInput {
   conversationId: string;
+  hostId?: string;
+  remoteProjectName?: string | null;
   title: string;
   titleSource?: ConversationTitleSource;
   firstPromptPreview?: string | null;
@@ -221,6 +226,8 @@ export class TrackerDatabase {
 
       CREATE TABLE IF NOT EXISTS conversations (
         conversation_id TEXT PRIMARY KEY,
+        host_id TEXT NOT NULL DEFAULT 'local',
+        project_name TEXT,
         title TEXT NOT NULL,
         title_source TEXT NOT NULL DEFAULT 'prompt',
         first_prompt_preview TEXT,
@@ -404,6 +411,17 @@ export class TrackerDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS remote_hosts (
+        host_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        source_file TEXT NOT NULL,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms REAL NOT NULL DEFAULT 0,
+        last_synced_at_ms INTEGER NOT NULL,
+        conversation_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      );
     `);
 
     const cols = this.db
@@ -468,6 +486,8 @@ export class TrackerDatabase {
       .all() as Array<{ name: string }>;
     const convColSet = new Set(convCols.map((c) => c.name));
     for (const [colName, colDef] of [
+      ["host_id", "TEXT NOT NULL DEFAULT 'local'"],
+      ["project_name", "TEXT"],
       ["has_token_telemetry", "INTEGER NOT NULL DEFAULT 1"],
       ["swarm_role", "TEXT"],
       ["swarm_title", "TEXT"],
@@ -489,6 +509,11 @@ export class TrackerDatabase {
         this.db.exec(`ALTER TABLE conversations ADD COLUMN ${colName} ${colDef};`);
       }
     }
+
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_conversations_host ON conversations(host_id);
+      CREATE INDEX IF NOT EXISTS idx_conversations_host_project ON conversations(host_id, project_path);
+    `);
 
     const tcCols = this.db
       .prepare("PRAGMA table_info(tool_calls)")
@@ -941,6 +966,93 @@ export class TrackerDatabase {
       .run(key, value);
   }
 
+  deleteAppMeta(key: string): void {
+    this.db.prepare("DELETE FROM app_meta WHERE key = ?").run(key);
+  }
+
+  getUpdateCheckCache(): CachedUpdateCheckData | null {
+    const raw = this.getAppMeta("update_check_cache");
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Partial<CachedUpdateCheckData>;
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        typeof parsed.checkedAtMs !== "number" ||
+        !Number.isFinite(parsed.checkedAtMs) ||
+        parsed.checkedAtMs <= 0 ||
+        typeof parsed.latestVersion !== "string" ||
+        !parsed.latestVersion.trim()
+      ) {
+        return null;
+      }
+      const source =
+        parsed.source === "github_release" || parsed.source === "manifest"
+          ? parsed.source
+          : undefined;
+      return {
+        checkedAtMs: parsed.checkedAtMs,
+        latestVersion: parsed.latestVersion.trim(),
+        ...(typeof parsed.releaseUrl === "string" && parsed.releaseUrl.trim()
+          ? { releaseUrl: parsed.releaseUrl.trim() }
+          : {}),
+        ...(source ? { source } : {})
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  saveUpdateCheckCache(entry: CachedUpdateCheckData | null): void {
+    if (!entry) {
+      this.deleteAppMeta("update_check_cache");
+      return;
+    }
+    this.setAppMeta("update_check_cache", JSON.stringify(entry));
+  }
+
+  getUpdateCheckErrorAtMs(): number | null {
+    const raw = this.getAppMeta("update_check_error_at_ms");
+    if (!raw) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+
+  saveUpdateCheckErrorAtMs(tsMs: number | null): void {
+    if (tsMs === null || !Number.isFinite(tsMs) || tsMs <= 0) {
+      this.deleteAppMeta("update_check_error_at_ms");
+      return;
+    }
+    this.setAppMeta("update_check_error_at_ms", String(Math.trunc(tsMs)));
+  }
+
+  getDismissedUpdateVersion(): string | null {
+    const raw = this.getAppMeta("dismissed_update_version");
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    return trimmed ? trimmed : null;
+  }
+
+  saveDismissedUpdateVersion(version: string | null): void {
+    const trimmed = typeof version === "string" ? version.trim() : "";
+    if (!trimmed) {
+      this.deleteAppMeta("dismissed_update_version");
+      return;
+    }
+    this.setAppMeta("dismissed_update_version", trimmed);
+  }
+
+  getAutoUpdateCheckEnabled(): boolean {
+    const raw = this.getAppMeta("auto_update_check_enabled");
+    if (raw === null) return false;
+    const normalized = raw.trim().toLowerCase();
+    return normalized === "1" || normalized === "true";
+  }
+
+  saveAutoUpdateCheckEnabled(enabled: boolean): void {
+    this.setAppMeta("auto_update_check_enabled", enabled ? "1" : "0");
+  }
+
   getBillingPlan(): BillingPlanId {
     const val = this.getAppMeta("billing_plan_id");
     return normalizeBillingPlanId(val);
@@ -958,12 +1070,17 @@ export class TrackerDatabase {
   }
 
   upsertConversation(input: PersistConversationInput): void {
+    const hostId = input.hostId?.trim() || LOCAL_HOST_ID;
+    const remoteProjectName =
+      typeof input.remoteProjectName === "string" && input.remoteProjectName.trim()
+        ? input.remoteProjectName.trim()
+        : null;
     this.db.exec("BEGIN");
     try {
       this.db
         .prepare(`
           INSERT INTO conversations (
-            conversation_id, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
+            conversation_id, host_id, project_name, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
             parent_conversation_id, subagent_role, subagent_type,
             swarm_role, swarm_title, swarm_tasks_json,
             started_at_ms, ended_at_ms, termination_reason,
@@ -973,8 +1090,10 @@ export class TrackerDatabase {
             thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
+            host_id = excluded.host_id,
+            project_name = COALESCE(excluded.project_name, conversations.project_name),
             title = excluded.title,
             title_source = excluded.title_source,
             first_prompt_preview = COALESCE(excluded.first_prompt_preview, conversations.first_prompt_preview),
@@ -1023,6 +1142,8 @@ export class TrackerDatabase {
         `)
         .run(
           input.conversationId,
+          hostId,
+          remoteProjectName,
           input.title,
           input.titleSource ?? "prompt",
           input.firstPromptPreview ?? null,
@@ -1234,39 +1355,39 @@ export class TrackerDatabase {
     return rows.map(mapStoredConversationRow);
   }
 
-  getStepTokenActivity(sinceMs?: number | null): StepTokenActivitySample[] {
+  getStepTokenActivity(
+    sinceMs?: number | null,
+    hostId?: string | null
+  ): StepTokenActivitySample[] {
     const hasSince = typeof sinceMs === "number" && Number.isFinite(sinceMs) && sinceMs > 0;
-    const rows = (
-      hasSince
-        ? this.db
-            .prepare(`
-              SELECT
-                ps.conversation_id,
-                ps.created_at_ms,
-                ps.input_tokens,
-                ps.cache_read_tokens,
-                ps.output_tokens
-              FROM planner_steps ps
-              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
-              WHERE ps.created_at_ms >= ?
-                 OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?
-              ORDER BY ps.created_at_ms ASC
-            `)
-            .all(sinceMs, sinceMs)
-        : this.db
-            .prepare(`
-              SELECT
-                ps.conversation_id,
-                ps.created_at_ms,
-                ps.input_tokens,
-                ps.cache_read_tokens,
-                ps.output_tokens
-              FROM planner_steps ps
-              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
-              ORDER BY ps.created_at_ms ASC
-            `)
-            .all()
-    ) as Array<Record<string, unknown>>;
+    const hasHost = Boolean(hostId && hostId !== ALL_HOSTS_FILTER);
+    const clauses: string[] = [];
+    const params: Array<number | string> = [];
+    if (hasSince) {
+      clauses.push(
+        "(ps.created_at_ms >= ? OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?)"
+      );
+      params.push(sinceMs!, sinceMs!);
+    }
+    if (hasHost) {
+      clauses.push("c.host_id = ?");
+      params.push(hostId!);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`
+        SELECT
+          ps.conversation_id,
+          ps.created_at_ms,
+          ps.input_tokens,
+          ps.cache_read_tokens,
+          ps.output_tokens
+        FROM planner_steps ps
+        INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+        ${whereSql}
+        ORDER BY ps.created_at_ms ASC
+      `)
+      .all(...params) as Array<Record<string, unknown>>;
 
     return rows.map((r) => ({
       conversationId: String(r.conversation_id),
@@ -1422,12 +1543,16 @@ export class TrackerDatabase {
   > {
     const rows = this.db
       .prepare(`
-        SELECT conversation_id, child_conversation_id, child_conversation_ids_json, args_preview
-        FROM tool_calls
-        WHERE (child_conversation_id IS NOT NULL AND child_conversation_id != '')
-           OR (child_conversation_ids_json IS NOT NULL AND child_conversation_ids_json != '' AND child_conversation_ids_json != '[]')
+        SELECT tc.conversation_id, tc.child_conversation_id, tc.child_conversation_ids_json, tc.args_preview
+        FROM tool_calls tc
+        INNER JOIN conversations c ON c.conversation_id = tc.conversation_id
+        WHERE c.host_id = ?
+          AND (
+            (tc.child_conversation_id IS NOT NULL AND tc.child_conversation_id != '')
+            OR (tc.child_conversation_ids_json IS NOT NULL AND tc.child_conversation_ids_json != '' AND tc.child_conversation_ids_json != '[]')
+          )
       `)
-      .all() as Array<Record<string, unknown>>;
+      .all(LOCAL_HOST_ID) as Array<Record<string, unknown>>;
 
     const map = new Map<
       string,
@@ -1472,28 +1597,48 @@ export class TrackerDatabase {
     return map;
   }
 
-  getModelAvailabilitySignals(): {
+  getModelAvailabilitySignals(hostId?: string | null): {
     signals: Record<string, ModelAvailabilitySignal>;
     latestGlobalActivityMs: number;
   } {
     const signals: Record<string, ModelAvailabilitySignal> = {};
     let latestGlobalActivityMs = 0;
+    const hasHost = Boolean(hostId && hostId !== ALL_HOSTS_FILTER);
+    const includeHooks = !hasHost || hostId === LOCAL_HOST_ID;
 
-    const maxConvRow = this.db
-      .prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations")
-      .get() as { max_ended?: number | null } | undefined;
+    const maxConvRow = (
+      hasHost
+        ? this.db
+            .prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations WHERE host_id = ?")
+            .get(hostId!)
+        : this.db
+            .prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations")
+            .get()
+    ) as { max_ended?: number | null } | undefined;
     if (maxConvRow?.max_ended && Number.isFinite(Number(maxConvRow.max_ended))) {
       latestGlobalActivityMs = Math.max(latestGlobalActivityMs, Number(maxConvRow.max_ended));
     }
 
-    const seenRows = this.db
-      .prepare(`
-        SELECT LOWER(TRIM(model)) AS model, MAX(created_at_ms) AS last_seen_ms
-        FROM planner_steps
-        WHERE model IS NOT NULL AND TRIM(model) != ''
-        GROUP BY LOWER(TRIM(model))
-      `)
-      .all() as Array<{ model: string; last_seen_ms: number | null }>;
+    const seenRows = (
+      hasHost
+        ? this.db
+            .prepare(`
+              SELECT LOWER(TRIM(ps.model)) AS model, MAX(ps.created_at_ms) AS last_seen_ms
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              WHERE c.host_id = ? AND ps.model IS NOT NULL AND TRIM(ps.model) != ''
+              GROUP BY LOWER(TRIM(ps.model))
+            `)
+            .all(hostId!)
+        : this.db
+            .prepare(`
+              SELECT LOWER(TRIM(model)) AS model, MAX(created_at_ms) AS last_seen_ms
+              FROM planner_steps
+              WHERE model IS NOT NULL AND TRIM(model) != ''
+              GROUP BY LOWER(TRIM(model))
+            `)
+            .all()
+    ) as Array<{ model: string; last_seen_ms: number | null }>;
 
     for (const r of seenRows) {
       const model = String(r.model || "").trim().toLowerCase();
@@ -1529,22 +1674,36 @@ export class TrackerDatabase {
       signals[model] = existing;
     };
 
-    const errRows = this.db
-      .prepare(
-        "SELECT LOWER(TRIM(model)) AS model, error_ts_ms, reason FROM model_error_signals ORDER BY error_ts_ms DESC"
-      )
-      .all() as Array<{ model: string; error_ts_ms: number; reason: string }>;
+    const errRows = (
+      hasHost
+        ? this.db
+            .prepare(`
+              SELECT LOWER(TRIM(mes.model)) AS model, mes.error_ts_ms, mes.reason
+              FROM model_error_signals mes
+              INNER JOIN conversations c ON c.conversation_id = mes.conversation_id
+              WHERE c.host_id = ?
+              ORDER BY mes.error_ts_ms DESC
+            `)
+            .all(hostId!)
+        : this.db
+            .prepare(
+              "SELECT LOWER(TRIM(model)) AS model, error_ts_ms, reason FROM model_error_signals ORDER BY error_ts_ms DESC"
+            )
+            .all()
+    ) as Array<{ model: string; error_ts_ms: number; reason: string }>;
     for (const r of errRows) {
       mergeError(String(r.model || ""), Number(r.error_ts_ms ?? 0), String(r.reason ?? ""));
     }
 
-    const hookErrRows = this.db
-      .prepare("SELECT ts_ms, error FROM hook_events WHERE error IS NOT NULL AND error != ''")
-      .all() as Array<{ ts_ms: number; error: string }>;
-    for (const r of hookErrRows) {
-      const extracted = extractUnavailableModelError(String(r.error || ""));
-      if (extracted) {
-        mergeError(extracted.model, Number(r.ts_ms ?? 0), extracted.reason);
+    if (includeHooks) {
+      const hookErrRows = this.db
+        .prepare("SELECT ts_ms, error FROM hook_events WHERE error IS NOT NULL AND error != ''")
+        .all() as Array<{ ts_ms: number; error: string }>;
+      for (const r of hookErrRows) {
+        const extracted = extractUnavailableModelError(String(r.error || ""));
+        if (extracted) {
+          mergeError(extracted.model, Number(r.ts_ms ?? 0), extracted.reason);
+        }
       }
     }
 
@@ -1556,9 +1715,9 @@ export class TrackerDatabase {
 
     const rows = this.db
       .prepare(
-        "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations"
+        "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations WHERE host_id = ?"
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(LOCAL_HOST_ID) as Array<Record<string, unknown>>;
 
     const updateStmt = this.db.prepare(`
       UPDATE conversations
@@ -1621,9 +1780,9 @@ export class TrackerDatabase {
 
     const rows = this.db
       .prepare(
-        "SELECT conversation_id, project_path, project_source FROM conversations"
+        "SELECT conversation_id, project_path, project_source FROM conversations WHERE host_id = ?"
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(LOCAL_HOST_ID) as Array<Record<string, unknown>>;
 
     const votes = new Map<string, Map<string, number>>();
     for (const row of rows) {
@@ -1682,9 +1841,9 @@ export class TrackerDatabase {
     const projectIdToPath = this.buildProjectIdPathMap(sidebarMeta);
     const rows = this.db
       .prepare(
-        "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations"
+        "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations WHERE host_id = ?"
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(LOCAL_HOST_ID) as Array<Record<string, unknown>>;
 
     const state = new Map<
       string,
@@ -1796,10 +1955,142 @@ export class TrackerDatabase {
 
     return updates.size;
   }
+
+  getRemoteHosts(): RemoteHostInfo[] {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT host_id, display_name, file_size, last_synced_at_ms, conversation_count, last_error
+        FROM remote_hosts
+        ORDER BY last_synced_at_ms DESC, host_id ASC
+      `
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      hostId: String(r.host_id),
+      displayName: String(r.display_name || r.host_id),
+      lastSyncedAtMs: Number(r.last_synced_at_ms ?? 0),
+      fileSize: Number(r.file_size ?? 0),
+      conversationCount: Number(r.conversation_count ?? 0),
+      lastError: r.last_error ? String(r.last_error) : null
+    }));
+  }
+
+  getRemoteHostMeta(hostId: string): {
+    hostId: string;
+    displayName: string;
+    sourceFile: string;
+    fileSize: number;
+    fileMtimeMs: number;
+    lastSyncedAtMs: number;
+    conversationCount: number;
+    lastError: string | null;
+  } | null {
+    const row = this.db
+      .prepare("SELECT * FROM remote_hosts WHERE host_id = ?")
+      .get(hostId) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      hostId: String(row.host_id),
+      displayName: String(row.display_name || row.host_id),
+      sourceFile: String(row.source_file || ""),
+      fileSize: Number(row.file_size ?? 0),
+      fileMtimeMs: Number(row.file_mtime_ms ?? 0),
+      lastSyncedAtMs: Number(row.last_synced_at_ms ?? 0),
+      conversationCount: Number(row.conversation_count ?? 0),
+      lastError: row.last_error ? String(row.last_error) : null
+    };
+  }
+
+  upsertRemoteHost(meta: {
+    hostId: string;
+    displayName: string;
+    sourceFile: string;
+    fileSize: number;
+    fileMtimeMs: number;
+    lastSyncedAtMs: number;
+    conversationCount: number;
+    lastError: string | null;
+  }): void {
+    this.db
+      .prepare(
+        `
+        INSERT INTO remote_hosts (
+          host_id, display_name, source_file, file_size, file_mtime_ms,
+          last_synced_at_ms, conversation_count, last_error
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(host_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          source_file = excluded.source_file,
+          file_size = excluded.file_size,
+          file_mtime_ms = excluded.file_mtime_ms,
+          last_synced_at_ms = excluded.last_synced_at_ms,
+          conversation_count = excluded.conversation_count,
+          last_error = excluded.last_error
+      `
+      )
+      .run(
+        meta.hostId,
+        meta.displayName,
+        meta.sourceFile,
+        meta.fileSize,
+        meta.fileMtimeMs,
+        meta.lastSyncedAtMs,
+        meta.conversationCount,
+        meta.lastError
+      );
+  }
+
+  deleteRemoteHost(hostId: string): { deletedConversations: number } {
+    if (!hostId || hostId === LOCAL_HOST_ID) {
+      throw new Error("Refusing to delete local host conversations.");
+    }
+    this.db.exec("BEGIN");
+    try {
+      const res = this.db
+        .prepare("DELETE FROM conversations WHERE host_id = ?")
+        .run(hostId);
+      this.db.prepare("DELETE FROM remote_hosts WHERE host_id = ?").run(hostId);
+      this.db.exec("COMMIT");
+      return { deletedConversations: Number(res.changes ?? 0) };
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  getConversationIdsForHost(hostId: string): string[] {
+    const rows = this.db
+      .prepare("SELECT conversation_id FROM conversations WHERE host_id = ?")
+      .all(hostId) as Array<{ conversation_id: string }>;
+    return rows.map((r) => String(r.conversation_id));
+  }
+
+  deleteConversationsByIds(ids: string[]): number {
+    if (ids.length === 0) return 0;
+    const stmt = this.db.prepare(
+      "DELETE FROM conversations WHERE conversation_id = ?"
+    );
+    let deleted = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (const id of ids) {
+        const res = stmt.run(id);
+        deleted += Number(res.changes ?? 0);
+      }
+      this.db.exec("COMMIT");
+      return deleted;
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
 }
 
 export interface StoredConversationRow {
   conversationId: string;
+  hostId: string;
+  remoteProjectName: string | null;
   title: string;
   titleSource?: ConversationTitleSource;
   firstPromptPreview?: string | null;
@@ -1851,6 +2142,14 @@ export interface StoredConversationRow {
 function mapStoredConversationRow(r: Record<string, unknown>): StoredConversationRow {
   return {
     conversationId: String(r.conversation_id),
+    hostId:
+      typeof r.host_id === "string" && r.host_id.trim()
+        ? r.host_id.trim()
+        : LOCAL_HOST_ID,
+    remoteProjectName:
+      typeof r.project_name === "string" && r.project_name.trim()
+        ? r.project_name.trim()
+        : null,
     title: String(r.title),
     titleSource: r.title_source === "sidebar" ? "sidebar" : "prompt",
     firstPromptPreview: r.first_prompt_preview

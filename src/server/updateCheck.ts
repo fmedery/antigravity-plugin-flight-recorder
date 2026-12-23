@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { PluginInstallMethod, UpdateCheckResult } from "../shared/types.js";
+import type {
+  CachedUpdateCheckData,
+  PluginInstallMethod,
+  UpdateCheckResult
+} from "../shared/types.js";
 import {
   buildGitPullCommand,
   compareSemver,
@@ -26,6 +30,18 @@ export const REMOTE_MANIFEST_URL =
 const MAX_RESPONSE_BYTES = 131_072;
 const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_CACHE_TTL_MS = 30_000;
+export const DEFAULT_AUTO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_ERROR_BACKOFF_MS = 60 * 60 * 1000;
+
+export interface UpdateCheckStore {
+  getCache(): CachedUpdateCheckData | null;
+  saveCache(entry: CachedUpdateCheckData | null): void;
+  getErrorAtMs(): number | null;
+  saveErrorAtMs(tsMs: number | null): void;
+  getDismissedVersion(): string | null;
+  saveDismissedVersion?(version: string | null): void;
+  isAutoCheckEnabled?(): boolean;
+}
 
 interface CachedCheck {
   expiresAtMs: number;
@@ -33,6 +49,7 @@ interface CachedCheck {
 }
 
 const checkCache = new Map<string, CachedCheck>();
+const inFlightChecks = new Map<string, Promise<UpdateCheckResult>>();
 
 export function readInstalledVersion(pluginRoot?: string | null): string {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
@@ -100,6 +117,9 @@ export interface CheckForUpdateOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   cacheTtlMs?: number;
+  errorBackoffMs?: number;
+  force?: boolean;
+  store?: UpdateCheckStore;
   nowMs?: number;
 }
 
@@ -225,17 +245,16 @@ export async function checkForUpdate(
   const platform = opts.platform ?? process.platform;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  const force = Boolean(opts.force);
+  const store = opts.store;
+  const cacheTtlMs =
+    opts.cacheTtlMs !== undefined
+      ? opts.cacheTtlMs
+      : store
+        ? DEFAULT_AUTO_CACHE_TTL_MS
+        : DEFAULT_CACHE_TTL_MS;
+  const errorBackoffMs = opts.errorBackoffMs ?? DEFAULT_ERROR_BACKOFF_MS;
   const nowMs = opts.nowMs ?? Date.now();
-
-  const useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch;
-  const cacheKey = `${pluginRoot ?? ""}::${platform}`;
-  if (useCache) {
-    const cached = checkCache.get(cacheKey);
-    if (cached && nowMs < cached.expiresAtMs) {
-      return cached.result;
-    }
-  }
 
   const currentVersion = readInstalledVersion(pluginRoot);
   const installMethod = detectInstallMethod(pluginRoot);
@@ -243,6 +262,7 @@ export async function checkForUpdate(
     installMethod === "git" && pluginRoot
       ? buildGitPullCommand(pluginRoot, platform)
       : null;
+  const dismissedVersion = store ? store.getDismissedVersion() : null;
 
   const baseResult = {
     currentVersion,
@@ -250,57 +270,153 @@ export async function checkForUpdate(
     pluginRoot,
     updateCommand,
     repoUrl: REPO_URL,
-    checkedAtMs: nowMs
+    checkedAtMs: nowMs,
+    dismissedVersion
   };
 
-  try {
-    const fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
-    if (!fetched.ok) {
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: fetched.message
-      };
-    }
-
-    const cmp = compareSemver(currentVersion, fetched.latestVersion);
-    if (cmp === null) {
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: "Unable to compare installed and remote versions."
-      };
-    }
-
-    const result: UpdateCheckResult = {
-      ...baseResult,
-      status: cmp < 0 ? "update_available" : "up_to_date",
-      latestVersion: fetched.latestVersion,
-      releaseUrl: fetched.releaseUrl,
-      source: fetched.source
-    };
-
-    if (useCache) {
-      checkCache.set(cacheKey, {
-        expiresAtMs: nowMs + cacheTtlMs,
-        result
-      });
-    }
-
-    return result;
-  } catch (err) {
-    const name = err instanceof Error ? err.name : "";
-    const message =
-      name === "TimeoutError" || name === "AbortError"
-        ? "Request timed out."
-        : "Could not reach GitHub (offline or blocked).";
+  // Auto opt-out check (manual force: true always runs).
+  if (!force && store?.isAutoCheckEnabled && !store.isAutoCheckEnabled()) {
     return {
       ...baseResult,
-      status: "error",
+      status: "disabled",
       latestVersion: null,
-      message
+      cached: false
     };
   }
+
+  // Persistent store cache & error backoff when not forcing.
+  if (!force && store) {
+    if (cacheTtlMs > 0) {
+      const cachedEntry = store.getCache();
+      if (
+        cachedEntry &&
+        parseSemver(cachedEntry.latestVersion) &&
+        nowMs >= cachedEntry.checkedAtMs &&
+        nowMs - cachedEntry.checkedAtMs < cacheTtlMs
+      ) {
+        const cmp = compareSemver(currentVersion, cachedEntry.latestVersion);
+        if (cmp !== null) {
+          return {
+            ...baseResult,
+            status: cmp < 0 ? "update_available" : "up_to_date",
+            latestVersion: cachedEntry.latestVersion,
+            releaseUrl: cachedEntry.releaseUrl,
+            source: cachedEntry.source,
+            checkedAtMs: cachedEntry.checkedAtMs,
+            cached: true
+          };
+        }
+      }
+    }
+
+    if (errorBackoffMs > 0) {
+      const errAt = store.getErrorAtMs();
+      if (
+        errAt !== null &&
+        nowMs >= errAt &&
+        nowMs - errAt < errorBackoffMs
+      ) {
+        return {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          checkedAtMs: errAt,
+          cached: true,
+          message: "Recent update check failed; retrying later."
+        };
+      }
+    }
+  }
+
+  // Fallback in-memory cache when no persistent store is provided.
+  const useMemoryCache =
+    !force && !store && cacheTtlMs > 0 && fetchImpl === globalThis.fetch;
+  const cacheKey = `${pluginRoot ?? ""}::${platform}`;
+  if (useMemoryCache) {
+    const cached = checkCache.get(cacheKey);
+    if (cached && nowMs < cached.expiresAtMs) {
+      return cached.result;
+    }
+  }
+
+  const inFlightKey = `${pluginRoot ?? ""}::${platform}::${force ? "force" : "auto"}`;
+  const existingInFlight = inFlightChecks.get(inFlightKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const promise = (async (): Promise<UpdateCheckResult> => {
+    try {
+      const fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
+      if (!fetched.ok) {
+        if (store) store.saveErrorAtMs(nowMs);
+        return {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          message: fetched.message,
+          cached: false
+        };
+      }
+
+      const cmp = compareSemver(currentVersion, fetched.latestVersion);
+      if (cmp === null) {
+        if (store) store.saveErrorAtMs(nowMs);
+        return {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          message: "Unable to compare installed and remote versions.",
+          cached: false
+        };
+      }
+
+      if (store) {
+        store.saveCache({
+          checkedAtMs: nowMs,
+          latestVersion: fetched.latestVersion,
+          releaseUrl: fetched.releaseUrl,
+          source: fetched.source
+        });
+        store.saveErrorAtMs(null);
+      }
+
+      const result: UpdateCheckResult = {
+        ...baseResult,
+        status: cmp < 0 ? "update_available" : "up_to_date",
+        latestVersion: fetched.latestVersion,
+        releaseUrl: fetched.releaseUrl,
+        source: fetched.source,
+        cached: false
+      };
+
+      if (useMemoryCache) {
+        checkCache.set(cacheKey, {
+          expiresAtMs: nowMs + cacheTtlMs,
+          result
+        });
+      }
+
+      return result;
+    } catch (err) {
+      if (store) store.saveErrorAtMs(nowMs);
+      const name = err instanceof Error ? err.name : "";
+      const message =
+        name === "TimeoutError" || name === "AbortError"
+          ? "Request timed out."
+          : "Could not reach GitHub (offline or blocked).";
+      return {
+        ...baseResult,
+        status: "error",
+        latestVersion: null,
+        message,
+        cached: false
+      };
+    } finally {
+      inFlightChecks.delete(inFlightKey);
+    }
+  })();
+
+  inFlightChecks.set(inFlightKey, promise);
+  return promise;
 }

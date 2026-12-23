@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { isRemoteHost, makeProjectKey } from "../../shared/hosts";
 import {
   formatTokenSharePct,
   getModelAvailability,
@@ -77,7 +78,7 @@ export interface HomeOverviewProps {
   billingPlan: BillingPlanId;
   timeRange: TimeRangePreset;
   rangeLabel: string;
-  onSelectProject: (projectPath: string) => void;
+  onSelectProject: (projectPath: string, hostId?: string) => void;
   onSelectChat: (conversationId: string) => void;
   onOpenTab: (tab: "projects" | "plugins" | "chats") => void;
   onSelectTimeRange?: (preset: TimeRangePreset) => void;
@@ -861,6 +862,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                           <span className="home-glance-name truncate">
                             {c.title}
                           </span>
+                          {isRemoteHost(c.hostId) && (
+                            <span className="badge badge-host">SSH · {c.hostId}</span>
+                          )}
                           <RunStatusBadge runStatus={c.runStatus} />
                         </span>
                         <span className="home-glance-sub truncate">
@@ -942,10 +946,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
 
               return (
                 <button
-                  key={p.projectPath}
+                  key={makeProjectKey(p.projectPath, p.hostId)}
                   type="button"
                   className="home-glance-row"
-                  onClick={() => onSelectProject(p.projectPath)}
+                  onClick={() => onSelectProject(p.projectPath, p.hostId)}
                 >
                   <span className="home-glance-main">
                     <span
@@ -958,6 +962,9 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                         <span className="home-glance-name truncate">
                           {p.projectName}
                         </span>
+                        {isRemoteHost(p.hostId) && (
+                          <span className="badge badge-host">SSH · {p.hostId}</span>
+                        )}
                         {isStandaloneConversationsProject(p.projectPath) && (
                           <span className="badge badge-neutral">Standalone</span>
                         )}

@@ -16,11 +16,18 @@ export type DashboardAction =
   | "update_pricing"
   | "assign_project"
   | "check_update"
-  | "start_conversation";
+  | "dismiss_update"
+  | "set_update_preferences"
+  | "start_conversation"
+  | "import_remote_snapshot"
+  | "remove_remote_host"
+  | "save_remote_host_config"
+  | "delete_remote_host_config";
 
 export interface InitialRoutePayload {
   initialView?: ViewMode;
   selectedProjectPath?: string | null;
+  selectedHostId?: string | null;
   selectedConversationId?: string | null;
   timeRange?: TimeRangePreset;
   dashboard?: DashboardData;
@@ -77,7 +84,13 @@ const ACTION_TO_API_PATH: Record<DashboardAction, string> = {
   update_pricing: "/api/pricing",
   assign_project: "/api/assign-project",
   check_update: "/api/check-update",
-  start_conversation: "/api/start-conversation"
+  dismiss_update: "/api/dismiss-update",
+  set_update_preferences: "/api/update-preferences",
+  start_conversation: "/api/start-conversation",
+  import_remote_snapshot: "/api/import-remote-snapshot",
+  remove_remote_host: "/api/remove-remote-host",
+  save_remote_host_config: "/api/save-remote-host-config",
+  delete_remote_host_config: "/api/delete-remote-host-config"
 };
 
 function parseValidTimeRange(raw: string | null): TimeRangePreset | undefined {
@@ -295,6 +308,7 @@ export function createHostBridge(): HostBridge {
           params.get("targetProjectPath")?.trim() ||
           params.get("projectPath")?.trim() ||
           null;
+        const targetHostId = params.get("targetHostId")?.trim() || null;
         const explicitTargetConv =
           params.get("targetConversationId")?.trim() || null;
         const targetConversationId =
@@ -304,7 +318,13 @@ export function createHostBridge(): HostBridge {
             : null);
         const timeRange = parseValidTimeRange(params.get("timeRange"));
 
-        if (view || targetProjectPath || targetConversationId || timeRange) {
+        if (
+          view ||
+          targetProjectPath ||
+          targetHostId ||
+          targetConversationId ||
+          timeRange
+        ) {
           handlers.onInitialPayload?.({
             initialView:
               view ??
@@ -314,6 +334,7 @@ export function createHostBridge(): HostBridge {
                   ? "project"
                   : "projects"),
             selectedProjectPath: targetProjectPath,
+            selectedHostId: targetHostId,
             selectedConversationId: targetConversationId,
             timeRange
           });

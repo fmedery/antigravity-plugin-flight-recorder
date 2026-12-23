@@ -3,12 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { TrackerDatabase } from "../src/server/db.js";
 import {
   checkForUpdate,
+  DEFAULT_AUTO_CACHE_TTL_MS,
+  DEFAULT_ERROR_BACKOFF_MS,
   detectInstallMethod,
   REMOTE_MANIFEST_URL,
   REMOTE_RELEASE_URL,
-  REPO_URL
+  REPO_URL,
+  type UpdateCheckStore
 } from "../src/server/updateCheck.js";
 import {
   buildGitPullCommand,
@@ -272,6 +276,318 @@ test("checkForUpdate checks GitHub Releases first, falls back to plugin.json on 
       assert.match(badRes.message ?? "", /valid version/);
     }
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function createDbStore(db: TrackerDatabase): UpdateCheckStore {
+  return {
+    getCache: () => db.getUpdateCheckCache(),
+    saveCache: (entry) => db.saveUpdateCheckCache(entry),
+    getErrorAtMs: () => db.getUpdateCheckErrorAtMs(),
+    saveErrorAtMs: (tsMs) => db.saveUpdateCheckErrorAtMs(tsMs),
+    getDismissedVersion: () => db.getDismissedUpdateVersion(),
+    saveDismissedVersion: (version) => db.saveDismissedUpdateVersion(version),
+    isAutoCheckEnabled: () => db.getAutoUpdateCheckEnabled()
+  };
+}
+
+test("checkForUpdate persists 24h cache, re-evaluates after upgrade, expires after 24h, backs off on error, coalesces concurrent requests, and respects opt-out and dismissedVersion", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fr-update-store-test-"));
+  const pluginRoot = path.join(tmpDir, "flight-recorder");
+  const dataDir = path.join(tmpDir, "data");
+  fs.mkdirSync(pluginRoot, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const writeVersion = (version: string) => {
+    fs.writeFileSync(
+      path.join(pluginRoot, "plugin.json"),
+      JSON.stringify({ name: "flight-recorder", version }),
+      "utf8"
+    );
+  };
+  writeVersion("0.12.0");
+
+  const db = new TrackerDatabase(dataDir);
+  const store = createDbStore(db);
+
+  const mockRelease = (tagName: string) =>
+    new Response(
+      JSON.stringify({
+        tag_name: tagName,
+        html_url: `${REPO_URL}/releases/tag/${tagName}`,
+        draft: false,
+        prerelease: false
+      }),
+      {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      }
+    );
+
+  try {
+    const t0 = 1_766_500_000_000;
+    let defaultFetchCalls = 0;
+
+    // 0. Automatic checks default to false (opt-in); force: false skips network, force: true still runs.
+    assert.equal(db.getAutoUpdateCheckEnabled(), false);
+    const defaultDisabled = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: t0 - 10_000,
+      fetchImpl: async () => {
+        defaultFetchCalls += 1;
+        return mockRelease("v0.13.0");
+      }
+    });
+    assert.equal(defaultFetchCalls, 0);
+    assert.equal(defaultDisabled.status, "disabled");
+    assert.equal(defaultDisabled.latestVersion, null);
+    assert.equal(defaultDisabled.cached, false);
+
+    const manualWhileDefaultOff = await checkForUpdate({
+      pluginRoot,
+      store,
+      force: true,
+      nowMs: t0 - 5_000,
+      fetchImpl: async () => {
+        defaultFetchCalls += 1;
+        return mockRelease("v0.13.0");
+      }
+    });
+    assert.equal(defaultFetchCalls, 1);
+    assert.equal(manualWhileDefaultOff.status, "update_available");
+    assert.equal(manualWhileDefaultOff.latestVersion, "0.13.0");
+
+    // Opt in to automatic daily checks and clear cache before testing caching/expiry/backoff.
+    db.saveAutoUpdateCheckEnabled(true);
+    assert.equal(db.getAutoUpdateCheckEnabled(), true);
+    db.saveUpdateCheckCache(null);
+
+    let fetchCalls = 0;
+
+    // 1. First auto-check hits GitHub and caches in SQLite app_meta for 24h.
+    const first = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: t0,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return mockRelease("v0.13.0");
+      }
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(first.status, "update_available");
+    assert.equal(first.latestVersion, "0.13.0");
+    assert.equal(first.cached, false);
+    assert.equal(first.dismissedVersion, null);
+    assert.deepEqual(db.getUpdateCheckCache(), {
+      checkedAtMs: t0,
+      latestVersion: "0.13.0",
+      releaseUrl: `${REPO_URL}/releases/tag/v0.13.0`,
+      source: "github_release"
+    });
+
+    // Dismissed version persists and is returned on subsequent checks.
+    db.saveDismissedUpdateVersion("0.13.0");
+    assert.equal(db.getDismissedUpdateVersion(), "0.13.0");
+
+    // Second check within 24h uses SQLite cache (no fetch).
+    const cachedHit = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: t0 + 60_000,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return mockRelease("v0.14.0");
+      }
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(cachedHit.status, "update_available");
+    assert.equal(cachedHit.latestVersion, "0.13.0");
+    assert.equal(cachedHit.cached, true);
+    assert.equal(cachedHit.checkedAtMs, t0);
+    assert.equal(cachedHit.dismissedVersion, "0.13.0");
+
+    // 2. Upgrading plugin.json within 24h immediately flips status to up_to_date without fetching.
+    writeVersion("0.13.0");
+    const afterUpgrade = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: t0 + 120_000,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return mockRelease("v0.14.0");
+      }
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(afterUpgrade.status, "up_to_date");
+    assert.equal(afterUpgrade.currentVersion, "0.13.0");
+    assert.equal(afterUpgrade.latestVersion, "0.13.0");
+    assert.equal(afterUpgrade.cached, true);
+
+    // 3. Expiry after 24h triggers a fresh fetch.
+    const tExpired = t0 + DEFAULT_AUTO_CACHE_TTL_MS + 1;
+    const afterExpiry = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tExpired,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return mockRelease("v0.14.0");
+      }
+    });
+    assert.equal(fetchCalls, 2);
+    assert.equal(afterExpiry.status, "update_available");
+    assert.equal(afterExpiry.latestVersion, "0.14.0");
+    assert.equal(afterExpiry.cached, false);
+
+    // 4. force: true bypasses the 24h cache.
+    const forced = await checkForUpdate({
+      pluginRoot,
+      store,
+      force: true,
+      nowMs: tExpired + 1_000,
+      fetchImpl: async () => {
+        fetchCalls += 1;
+        return mockRelease("v0.14.1");
+      }
+    });
+    assert.equal(fetchCalls, 3);
+    assert.equal(forced.status, "update_available");
+    assert.equal(forced.latestVersion, "0.14.1");
+    assert.equal(forced.cached, false);
+
+    // 5. Auto-check failure triggers 1h backoff; force: true bypasses; retry after 1h clears backoff.
+    db.saveUpdateCheckCache(null);
+    const tErr = tExpired + 10_000;
+    let errFetchCalls = 0;
+    const firstErr = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr,
+      fetchImpl: async () => {
+        errFetchCalls += 1;
+        throw new TypeError("offline");
+      }
+    });
+    assert.equal(errFetchCalls, 1);
+    assert.equal(firstErr.status, "error");
+    assert.equal(firstErr.cached, false);
+    assert.equal(db.getUpdateCheckErrorAtMs(), tErr);
+
+    const backedOff = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr + DEFAULT_ERROR_BACKOFF_MS - 1_000,
+      fetchImpl: async () => {
+        errFetchCalls += 1;
+        return mockRelease("v0.15.0");
+      }
+    });
+    assert.equal(errFetchCalls, 1);
+    assert.equal(backedOff.status, "error");
+    assert.equal(backedOff.cached, true);
+    assert.equal(backedOff.checkedAtMs, tErr);
+
+    const forceDuringBackoff = await checkForUpdate({
+      pluginRoot,
+      store,
+      force: true,
+      nowMs: tErr + 5_000,
+      fetchImpl: async () => {
+        errFetchCalls += 1;
+        throw new TypeError("still offline");
+      }
+    });
+    assert.equal(errFetchCalls, 2);
+    assert.equal(forceDuringBackoff.status, "error");
+    assert.equal(forceDuringBackoff.cached, false);
+
+    const afterBackoff = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr + 5_000 + DEFAULT_ERROR_BACKOFF_MS + 1,
+      fetchImpl: async () => {
+        errFetchCalls += 1;
+        return mockRelease("v0.15.0");
+      }
+    });
+    assert.equal(errFetchCalls, 3);
+    assert.equal(afterBackoff.status, "update_available");
+    assert.equal(afterBackoff.latestVersion, "0.15.0");
+    assert.equal(db.getUpdateCheckErrorAtMs(), null);
+
+    // 6. Concurrent checkForUpdate calls coalesce into a single HTTP request.
+    db.saveUpdateCheckCache(null);
+    let concurrentFetchCalls = 0;
+    let releaseFetch!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseFetch = resolve;
+    });
+    const concurrentFetch: typeof fetch = async () => {
+      concurrentFetchCalls += 1;
+      await gate;
+      return mockRelease("v0.16.0");
+    };
+    const p1 = checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr + 100_000_000,
+      fetchImpl: concurrentFetch
+    });
+    const p2 = checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr + 100_000_000,
+      fetchImpl: concurrentFetch
+    });
+    releaseFetch();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(concurrentFetchCalls, 1);
+    assert.equal(r1.status, "update_available");
+    assert.equal(r2.status, "update_available");
+    assert.equal(r1.latestVersion, "0.16.0");
+    assert.equal(r2.latestVersion, "0.16.0");
+
+    // 7. Turning auto-check back off disables automatic checks (0 fetches) while manual force: true still runs.
+    db.saveUpdateCheckCache(null);
+    db.saveAutoUpdateCheckEnabled(false);
+    assert.equal(db.getAutoUpdateCheckEnabled(), false);
+    let optOutFetchCalls = 0;
+    const disabledRes = await checkForUpdate({
+      pluginRoot,
+      store,
+      nowMs: tErr + 200_000_000,
+      fetchImpl: async () => {
+        optOutFetchCalls += 1;
+        return mockRelease("v0.17.0");
+      }
+    });
+    assert.equal(optOutFetchCalls, 0);
+    assert.equal(disabledRes.status, "disabled");
+    assert.equal(disabledRes.latestVersion, null);
+    assert.equal(disabledRes.cached, false);
+
+    const manualDuringOptOut = await checkForUpdate({
+      pluginRoot,
+      store,
+      force: true,
+      nowMs: tErr + 200_000_001,
+      fetchImpl: async () => {
+        optOutFetchCalls += 1;
+        return mockRelease("v0.17.0");
+      }
+    });
+    assert.equal(optOutFetchCalls, 1);
+    assert.equal(manualDuringOptOut.status, "update_available");
+    assert.equal(manualDuringOptOut.latestVersion, "0.17.0");
+
+    // 8. Clearing dismissed version works cleanly.
+    db.saveDismissedUpdateVersion(null);
+    assert.equal(db.getDismissedUpdateVersion(), null);
+  } finally {
+    db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -18,6 +18,7 @@
     "build:ui": "vite build",
     "build": "npm run build:server && npm run build:ui",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/test/*.test.js",
+    "sync-remote": "node scripts/sync-remote.mjs",
     "install-plugin": "node scripts/install-plugin.mjs",
     "version:check": "node scripts/check-version.mjs",
     "version:bump": "node scripts/bump-version.mjs",

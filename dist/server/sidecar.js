@@ -11,7 +11,7 @@ import crypto2 from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import os5 from "node:os";
-import path9 from "node:path";
+import path11 from "node:path";
 import { pathToFileURL } from "node:url";
 
 // node_modules/zod/v3/external.js
@@ -368,7 +368,7 @@ function getErrorMap() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  let { data, path: path10, errorMaps, issueData } = params, fullPath = [...path10, ...issueData.path || []], fullIssue = {
+  let { data, path: path12, errorMaps, issueData } = params, fullPath = [...path12, ...issueData.path || []], fullIssue = {
     ...issueData,
     path: fullPath
   };
@@ -457,8 +457,8 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path10, key) {
-    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path10, this._key = key;
+  constructor(parent, value, path12, key) {
+    this._cachedPath = [], this.parent = parent, this.data = value, this._path = path12, this._key = key;
   }
   get path() {
     return this._cachedPath.length || (Array.isArray(this._key) ? this._cachedPath.push(...this._path, ...this._key) : this._cachedPath.push(...this._path, this._key)), this._cachedPath;
@@ -2950,7 +2950,41 @@ var instanceOfType = (cls, params = {
 var NEVER = INVALID;
 
 // src/server/appService.ts
-import fs9 from "node:fs";
+import fs10 from "node:fs";
+import path8 from "node:path";
+
+// src/shared/hosts.ts
+var LOCAL_HOST_ID = "local";
+var VALID_HOST_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/, CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+function normalizeHostId(raw) {
+  if (typeof raw != "string" || CONTROL_CHAR_RE.test(raw)) return null;
+  let value = raw.trim();
+  return !value || value.includes("/") || value.includes("\\") || (value = value.replace(/^ssh:/i, ""), value = value.replace(/\.(?:sqlite|db)$/i, ""), value = value.trim().toLowerCase().replace(/\s+/g, "-"), !value || value.length > 64 || value === LOCAL_HOST_ID || value === "all" || value === "." || value === ".." || value.includes("..")) ? null : VALID_HOST_ID_RE.test(value) ? value : null;
+}
+function deriveHostIdFromSshTarget(target) {
+  if (typeof target != "string" || CONTROL_CHAR_RE.test(target)) return null;
+  let value = target.trim();
+  if (!value) return null;
+  value = value.replace(/^ssh:\/\//i, "");
+  let slashIdx = value.indexOf("/");
+  slashIdx >= 0 && (value = value.slice(0, slashIdx));
+  let atIdx = value.lastIndexOf("@");
+  if (atIdx >= 0 && (value = value.slice(atIdx + 1)), value.startsWith("[")) {
+    let closeIdx = value.indexOf("]");
+    closeIdx > 1 && (value = value.slice(1, closeIdx).replace(/[^a-zA-Z0-9._-]/g, "-"));
+  } else
+    value = value.replace(/:\d+$/, "");
+  return normalizeHostId(value);
+}
+function isRemoteHost(hostId) {
+  return !!(hostId && hostId !== LOCAL_HOST_ID);
+}
+function formatHostLabel(hostId, displayName) {
+  return !hostId || hostId === LOCAL_HOST_ID ? "Local" : (typeof displayName == "string" ? displayName.trim() : "") || hostId;
+}
+function makeProjectKey(projectPath, hostId) {
+  return isRemoteHost(hostId) ? `${hostId}::${projectPath}` : projectPath;
+}
 
 // src/shared/pricing.ts
 function isValidBillingPlanId(raw) {
@@ -4777,7 +4811,7 @@ function loadDatabaseSync() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync = loadDatabaseSync(), READ_TIMEOUT_MS = 250, MAX_PROTO_STRING_BYTES = 300, MAX_PROTO_DEPTH = 6, DEFAULT_AUTO_COMPACT_WINDOW = 1048576, UTF8_DECODER = new TextDecoder("utf-8", { fatal: !0 }), CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
+var DatabaseSync = loadDatabaseSync(), READ_TIMEOUT_MS = 250, MAX_PROTO_STRING_BYTES = 300, MAX_PROTO_DEPTH = 6, DEFAULT_AUTO_COMPACT_WINDOW = 1048576, UTF8_DECODER = new TextDecoder("utf-8", { fatal: !0 }), CONTROL_CHAR_RE2 = /[\u0000-\u001F\u007F-\u009F]/;
 function readVarint(buf, offset) {
   let result = 0n, shift = 0n, pos = offset;
   for (; pos < buf.length; ) {
@@ -4817,7 +4851,7 @@ function parseProto(buf, depth = 0) {
       if (slice.length > 0 && slice.length < MAX_PROTO_STRING_BYTES)
         try {
           let text = UTF8_DECODER.decode(slice);
-          CONTROL_CHAR_RE.test(text) || (decodedString = text);
+          CONTROL_CHAR_RE2.test(text) || (decodedString = text);
         } catch {
         }
       decodedString !== null ? fields.push({ tag, type: "string", val: decodedString }) : depth < MAX_PROTO_DEPTH && fields.push({ tag, type: "message", val: parseProto(slice, depth + 1) });
@@ -5236,7 +5270,7 @@ function discoverInstalledPlugins(pluginsDirs, options) {
   else {
     dirs = [];
     let proj = options?.projectPath;
-    if (proj && !isVirtualProjectPath(proj) && !isUnsafeRemotePath(proj))
+    if (proj && !options?.isRemote && !isVirtualProjectPath(proj) && !isUnsafeRemotePath(proj))
       for (let rootName of WORKSPACE_CUSTOMIZATION_ROOTS) {
         let candidate = path2.join(proj, rootName, "plugins");
         try {
@@ -5249,7 +5283,7 @@ function discoverInstalledPlugins(pluginsDirs, options) {
       path2.join(os.homedir(), ".gemini", "antigravity", "builtin", "plugins")
     );
   }
-  let cacheKey = `${dirs.join(path2.delimiter)}|proj=${options?.projectPath ?? ""}|explicit=${hasExplicitDirs ? 1 : 0}`, now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
+  let cacheKey = `${dirs.join(path2.delimiter)}|proj=${options?.isRemote ? "" : options?.projectPath ?? ""}|remote=${options?.isRemote ? 1 : 0}|explicit=${hasExplicitDirs ? 1 : 0}`, now = Date.now(), cached = pluginRegistryCache.get(cacheKey);
   if (cached && cached.expiresAt > now)
     return cached.registry;
   let byId = /* @__PURE__ */ new Map(), cliToPlugin = /* @__PURE__ */ new Map(), mcpToPlugin = /* @__PURE__ */ new Map(), builtinSkillNames = /* @__PURE__ */ new Set(), globalSkillNames = /* @__PURE__ */ new Set();
@@ -5614,7 +5648,7 @@ function comparePluginSkillMetricsByImpact(a, b) {
 function computeScopeSkillEfficiency(conversations, pricingRules, options = {}) {
   let registry = options.registry ?? discoverInstalledPlugins(
     void 0,
-    options.projectPath !== void 0 ? { projectPath: options.projectPath } : void 0
+    options.projectPath !== void 0 || options.isRemote !== void 0 ? { projectPath: options.projectPath, isRemote: options.isRemote } : void 0
   ), fallbackChatCount = options.fallbackChatCount ?? 1, orderedConvs = sortConversationsParentsFirst(conversations), scopeConvIds = new Set(orderedConvs.map((c) => c.conversationId)), childrenMap = /* @__PURE__ */ new Map(), parentById = /* @__PURE__ */ new Map();
   for (let c of orderedConvs)
     if (c.parentConversationId && scopeConvIds.has(c.parentConversationId)) {
@@ -7225,11 +7259,15 @@ function resolveProjectDisplayName(projectPath) {
   let gitName = resolveGitOriginRepoName(projectPath);
   return gitName || pathBaseName(projectPath) || projectPath;
 }
-function projectDisplayName(projectPath) {
+function projectDisplayName(projectPath, options) {
   if (!projectPath || projectPath === UNASSIGNED_PROJECT_PATH)
     return UNASSIGNED_PROJECT_PATH;
   if (projectPath === CONVERSATIONS_PROJECT_PATH)
     return CONVERSATIONS_PROJECT_PATH;
+  if (options?.isRemote) {
+    let cachedName = options.cachedName?.trim();
+    return cachedName || pathBaseName(projectPath) || projectPath;
+  }
   let now = Date.now(), cached = projectNameCache.get(projectPath);
   if (cached && cached.expiresAt > now)
     return cached.name;
@@ -7382,12 +7420,16 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
   ) : 0;
   return {
     conversationId: row.conversationId,
+    hostId: row.hostId,
     title: row.title,
     titleSource: row.titleSource ?? "prompt",
     firstPromptPreview: row.firstPromptPreview ?? null,
     surface: row.surface,
     projectPath: row.projectPath,
-    projectName: projectDisplayName(row.projectPath),
+    projectName: projectDisplayName(row.projectPath, {
+      isRemote: isRemoteHost(row.hostId),
+      cachedName: row.remoteProjectName
+    }),
     projectSource: row.projectSource,
     parentConversationId: row.parentConversationId,
     subagentRole: row.subagentRole,
@@ -7446,7 +7488,7 @@ function buildConversationDetail(db, conversationId) {
   if (!row) return null;
   let pricingRules = db.getPricingRules(), turns = db.getTurnsForConversation(conversationId), rawSteps = db.getPlannerStepsForConversation(conversationId), toolCalls = db.getToolCallsForConversation(conversationId), allConvs = db.getAllConversationRecords(), childrenByParent = /* @__PURE__ */ new Map();
   for (let c of allConvs)
-    if (c.parentConversationId) {
+    if (c.parentConversationId && c.hostId === row.hostId) {
       let list = childrenByParent.get(c.parentConversationId) ?? [];
       list.push(c), childrenByParent.set(c.parentConversationId, list);
     }
@@ -7522,7 +7564,7 @@ function buildConversationDetail(db, conversationId) {
       ...subagentEffInputs
     ],
     pricingRules,
-    { projectPath: row.projectPath }
+    { projectPath: row.projectPath, isRemote: isRemoteHost(row.hostId) }
   ), topForRoot = chatEff.topPluginsByConv.get(row.conversationId);
   topForRoot && topForRoot.length > 0 && (summary.topPluginsSkills = topForRoot);
   for (let sub of subagents) {
@@ -7797,9 +7839,39 @@ function emptyTimeSummary() {
   };
 }
 function buildProjectDetail(db, projectPath, options, internalOpts) {
-  let bounds = resolveTimeRangeBounds(options), allProjectRows = (internalOpts?.allRows ?? db.getAllConversationRecords()).filter((r) => r.projectPath === projectPath);
-  if (allProjectRows.length === 0) return null;
-  let projectRows = allProjectRows.filter(
+  let bounds = resolveTimeRangeBounds(options), matchingProjectRows = (internalOpts?.allRows ?? db.getAllConversationRecords()).filter((r) => r.projectPath === projectPath);
+  if (matchingProjectRows.length === 0) return null;
+  let requestedHostId = options?.hostId && options.hostId !== "all" ? options.hostId : null, effectiveHostId;
+  if (requestedHostId) {
+    if (matchingProjectRows = matchingProjectRows.filter(
+      (r) => r.hostId === requestedHostId
+    ), matchingProjectRows.length === 0) return null;
+    effectiveHostId = requestedHostId;
+  } else {
+    let distinctHosts = Array.from(
+      new Set(matchingProjectRows.map((r) => r.hostId))
+    );
+    if (distinctHosts.length === 1)
+      effectiveHostId = distinctHosts[0];
+    else if (distinctHosts.includes(LOCAL_HOST_ID))
+      effectiveHostId = LOCAL_HOST_ID, matchingProjectRows = matchingProjectRows.filter(
+        (r) => r.hostId === LOCAL_HOST_ID
+      );
+    else {
+      let latestHost = distinctHosts[0], latestTs = -1;
+      for (let r of matchingProjectRows) {
+        let ts = rowActivityMs(r);
+        ts > latestTs && (latestTs = ts, latestHost = r.hostId);
+      }
+      effectiveHostId = latestHost, matchingProjectRows = matchingProjectRows.filter(
+        (r) => r.hostId === latestHost
+      );
+    }
+  }
+  let allProjectRows = matchingProjectRows, cachedRemoteName = allProjectRows.find((r) => r.remoteProjectName)?.remoteProjectName ?? null, resolvedProjectName = projectDisplayName(projectPath, {
+    isRemote: isRemoteHost(effectiveHostId),
+    cachedName: cachedRemoteName
+  }), projectRows = allProjectRows.filter(
     (r) => matchesTimeRange(r, bounds.sinceMs)
   ), pricingRules = db.getPricingRules(), includePeriodComparison = internalOpts?.includePeriodComparison !== !1, computeProjectPeriodComparison = (current) => {
     if (!includePeriodComparison) return null;
@@ -7808,14 +7880,15 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     let priorRows = allProjectRows.filter(
       (r) => matchesPriorTimeRange(r, priorBounds.priorSinceMs, priorBounds.priorUntilMs)
     ), priorMap = /* @__PURE__ */ new Map();
-    return priorRows.length > 0 && priorMap.set(projectPath, priorRows), buildPeriodComparison(bounds, current, priorMap, db, pricingRules);
+    return priorRows.length > 0 && priorMap.set(makeProjectKey(projectPath, effectiveHostId), priorRows), buildPeriodComparison(bounds, current, priorMap, db, pricingRules);
   };
   if (projectRows.length === 0) {
     let emptyCtxHealth = emptyContextHealth(), emptyTokens = emptyTokenSummary();
     return {
       summary: {
         projectPath,
-        projectName: projectDisplayName(projectPath),
+        hostId: effectiveHostId,
+        projectName: resolvedProjectName,
         chatCount: 0,
         subagentCount: 0,
         swarmCount: 0,
@@ -7898,7 +7971,8 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     pricingRules
   ), projEff = computeScopeSkillEfficiency(effInputs, pricingRules, {
     scopeActiveMsOverride: activeMs,
-    projectPath
+    projectPath,
+    isRemote: isRemoteHost(effectiveHostId)
   }), pluginSkillMetrics = projEff.pluginSkillMetrics;
   for (let s of summaries) {
     let convParents = projEff.topPluginsByConv.get(s.conversationId);
@@ -7934,7 +8008,8 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     (r) => r.swarmRole === "coordinator"
   ).length, summary = {
     projectPath,
-    projectName: projectDisplayName(projectPath),
+    hostId: effectiveHostId,
+    projectName: resolvedProjectName,
     chatCount: topLevel.length,
     subagentCount: subagents.length,
     swarmCount,
@@ -7980,17 +8055,61 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
   };
 }
 function buildDashboardData(db, options) {
-  let bounds = resolveTimeRangeBounds(options), allDbRows = db.getAllConversationRecords(), allRows = allDbRows.filter((r) => matchesTimeRange(r, bounds.sinceMs)), pricingRules = db.getPricingRules(), byProject = /* @__PURE__ */ new Map();
+  let bounds = resolveTimeRangeBounds(options), hostFilter = options?.hostId && options.hostId !== "all" ? options.hostId : "all", allDbRows = db.getAllConversationRecords(), remoteHosts = db.getRemoteHosts(), allTimeFiltered = allDbRows.filter(
+    (r) => matchesTimeRange(r, bounds.sinceMs)
+  ), allTimeIdsByHost = /* @__PURE__ */ new Map();
+  for (let r of allTimeFiltered) {
+    let set = allTimeIdsByHost.get(r.hostId);
+    set || (set = /* @__PURE__ */ new Set(), allTimeIdsByHost.set(r.hostId, set)), set.add(r.conversationId);
+  }
+  let topLevelCountByHost = /* @__PURE__ */ new Map();
+  for (let r of allTimeFiltered) {
+    let hostIds = allTimeIdsByHost.get(r.hostId);
+    r.parentConversationId && hostIds?.has(r.parentConversationId) || topLevelCountByHost.set(r.hostId, (topLevelCountByHost.get(r.hostId) ?? 0) + 1);
+  }
+  let availableHosts = [];
+  if (remoteHosts.length > 0) {
+    let totalChatsAllHosts = 0;
+    for (let c of topLevelCountByHost.values()) totalChatsAllHosts += c;
+    availableHosts.push({
+      hostId: "all",
+      label: "All Hosts",
+      chatCount: totalChatsAllHosts
+    }), availableHosts.push({
+      hostId: LOCAL_HOST_ID,
+      label: "Local",
+      chatCount: topLevelCountByHost.get(LOCAL_HOST_ID) ?? 0
+    });
+    for (let rh of remoteHosts)
+      availableHosts.push({
+        hostId: rh.hostId,
+        label: formatHostLabel(rh.hostId, rh.displayName),
+        chatCount: topLevelCountByHost.get(rh.hostId) ?? 0,
+        lastSyncedAtMs: rh.lastSyncedAtMs,
+        lastError: rh.lastError
+      });
+  } else
+    availableHosts.push({
+      hostId: LOCAL_HOST_ID,
+      label: "Local",
+      chatCount: topLevelCountByHost.get(LOCAL_HOST_ID) ?? 0
+    });
+  let scopedDbRows = hostFilter === "all" ? allDbRows : allDbRows.filter((r) => r.hostId === hostFilter), allRows = scopedDbRows.filter((r) => matchesTimeRange(r, bounds.sinceMs)), pricingRules = db.getPricingRules(), byProject = /* @__PURE__ */ new Map();
   for (let r of allRows) {
-    let arr = byProject.get(r.projectPath) ?? [];
-    arr.push(r), byProject.set(r.projectPath, arr);
+    let key = makeProjectKey(r.projectPath, r.hostId);
+    byProject.has(key) || byProject.set(key, { projectPath: r.projectPath, hostId: r.hostId });
   }
   let projectDetails = [];
-  for (let projectPath of byProject.keys()) {
-    let detail = buildProjectDetail(db, projectPath, bounds, {
-      includePeriodComparison: !1,
-      allRows: allDbRows
-    });
+  for (let group of byProject.values()) {
+    let detail = buildProjectDetail(
+      db,
+      group.projectPath,
+      { ...bounds, hostId: group.hostId },
+      {
+        includePeriodComparison: !1,
+        allRows: scopedDbRows
+      }
+    );
     detail && detail.chats.length > 0 && projectDetails.push(detail);
   }
   let projects = projectDetails.map((d) => d.summary).sort((a, b) => b.lastActivityMs - a.lastActivityMs), positiveFirsts = projects.map((p) => p.firstActivityMs).filter((x) => x > 0), firstActivityMs = positiveFirsts.length > 0 ? Math.min(...positiveFirsts) : 0, lastActivityMs = projects.reduce(
@@ -8007,14 +8126,14 @@ function buildDashboardData(db, options) {
   ), priorBounds = computePriorTimeRangeBounds(bounds), periodComparison = null;
   if (priorBounds) {
     let priorRowsByProject = /* @__PURE__ */ new Map();
-    for (let r of allDbRows)
+    for (let r of scopedDbRows)
       if (matchesPriorTimeRange(
         r,
         priorBounds.priorSinceMs,
         priorBounds.priorUntilMs
       )) {
-        let arr = priorRowsByProject.get(r.projectPath) ?? [];
-        arr.push(r), priorRowsByProject.set(r.projectPath, arr);
+        let key = makeProjectKey(r.projectPath, r.hostId), arr = priorRowsByProject.get(key) ?? [];
+        arr.push(r), priorRowsByProject.set(key, arr);
       }
     periodComparison = buildPeriodComparison(
       bounds,
@@ -8036,7 +8155,7 @@ function buildDashboardData(db, options) {
   }
   let pluginSkillMetrics = mergePluginSkillMetrics(
     projectDetails.map((d) => ({
-      projectPath: d.summary.projectPath,
+      projectPath: makeProjectKey(d.summary.projectPath, d.summary.hostId),
       metrics: d.pluginSkillMetrics
     })),
     {
@@ -8046,7 +8165,7 @@ function buildDashboardData(db, options) {
     }
   ), recentChats = allRows.slice(0, 25).map((r) => {
     let steps = db.getPlannerStepsForConversation(r.conversationId), tools = db.getToolCallsForConversation(r.conversationId), turns = db.getTurnsForConversation(r.conversationId), children = allRows.filter(
-      (c) => c.parentConversationId === r.conversationId
+      (c) => c.parentConversationId === r.conversationId && c.hostId === r.hostId
     );
     return buildConversationSummary(
       r,
@@ -8056,7 +8175,7 @@ function buildDashboardData(db, options) {
       pricingRules,
       children
     );
-  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals(), allRowIds = new Set(allRows.map((r) => r.conversationId)), stepActivity = db.getStepTokenActivity(bounds.sinceMs), activitySeries = buildActivitySeries(
+  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals(hostFilter), allRowIds = new Set(allRows.map((r) => r.conversationId)), stepActivity = db.getStepTokenActivity(bounds.sinceMs, hostFilter), activitySeries = buildActivitySeries(
     stepActivity,
     allRows.map((r) => ({
       conversationId: r.conversationId,
@@ -8110,7 +8229,10 @@ function buildDashboardData(db, options) {
     billingPlan: db.getBillingPlan(),
     unpricedModels: totalsTokens.unpricedModels,
     modelSignals,
-    latestGlobalActivityMs
+    latestGlobalActivityMs,
+    hostFilter,
+    remoteHosts,
+    availableHosts
   };
 }
 
@@ -8295,10 +8417,10 @@ async function createAntigravityConversation(input, options = {}) {
   }
 }
 
-// src/server/scanner.ts
-import fs7 from "node:fs";
-import os2 from "node:os";
-import path5 from "node:path";
+// src/server/remoteSnapshots.ts
+import fs8 from "node:fs";
+import { createRequire as createRequire3 } from "node:module";
+import path6 from "node:path";
 
 // src/server/db.ts
 import fs5 from "node:fs";
@@ -8368,6 +8490,8 @@ var TrackerDatabase = class {
 
       CREATE TABLE IF NOT EXISTS conversations (
         conversation_id TEXT PRIMARY KEY,
+        host_id TEXT NOT NULL DEFAULT 'local',
+        project_name TEXT,
         title TEXT NOT NULL,
         title_source TEXT NOT NULL DEFAULT 'prompt',
         first_prompt_preview TEXT,
@@ -8551,6 +8675,17 @@ var TrackerDatabase = class {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS remote_hosts (
+        host_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        source_file TEXT NOT NULL,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms REAL NOT NULL DEFAULT 0,
+        last_synced_at_ms INTEGER NOT NULL,
+        conversation_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      );
     `), this.db.prepare("PRAGMA table_info(planner_steps)").all().some((c) => c.name === "seq_index") || this.db.exec(`
         DROP TABLE IF EXISTS planner_steps;
         CREATE TABLE planner_steps (
@@ -8598,6 +8733,8 @@ var TrackerDatabase = class {
       psCols.has(colName) || this.db.exec(`ALTER TABLE planner_steps ADD COLUMN ${colName} ${colDef};`);
     let convCols = this.db.prepare("PRAGMA table_info(conversations)").all(), convColSet = new Set(convCols.map((c) => c.name));
     for (let [colName, colDef] of [
+      ["host_id", "TEXT NOT NULL DEFAULT 'local'"],
+      ["project_name", "TEXT"],
       ["has_token_telemetry", "INTEGER NOT NULL DEFAULT 1"],
       ["swarm_role", "TEXT"],
       ["swarm_title", "TEXT"],
@@ -8616,6 +8753,10 @@ var TrackerDatabase = class {
       ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
     ])
       convColSet.has(colName) || this.db.exec(`ALTER TABLE conversations ADD COLUMN ${colName} ${colDef};`);
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_conversations_host ON conversations(host_id);
+      CREATE INDEX IF NOT EXISTS idx_conversations_host_project ON conversations(host_id, project_path);
+    `);
     let tcCols = this.db.prepare("PRAGMA table_info(tool_calls)").all();
     tcCols.some((c) => c.name === "child_conversation_ids_json") || this.db.exec(
       "ALTER TABLE tool_calls ADD COLUMN child_conversation_ids_json TEXT NOT NULL DEFAULT '[]';"
@@ -8929,6 +9070,70 @@ var TrackerDatabase = class {
       `
     ).run(key, value);
   }
+  deleteAppMeta(key) {
+    this.db.prepare("DELETE FROM app_meta WHERE key = ?").run(key);
+  }
+  getUpdateCheckCache() {
+    let raw = this.getAppMeta("update_check_cache");
+    if (!raw) return null;
+    try {
+      let parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed != "object" || typeof parsed.checkedAtMs != "number" || !Number.isFinite(parsed.checkedAtMs) || parsed.checkedAtMs <= 0 || typeof parsed.latestVersion != "string" || !parsed.latestVersion.trim())
+        return null;
+      let source = parsed.source === "github_release" || parsed.source === "manifest" ? parsed.source : void 0;
+      return {
+        checkedAtMs: parsed.checkedAtMs,
+        latestVersion: parsed.latestVersion.trim(),
+        ...typeof parsed.releaseUrl == "string" && parsed.releaseUrl.trim() ? { releaseUrl: parsed.releaseUrl.trim() } : {},
+        ...source ? { source } : {}
+      };
+    } catch {
+      return null;
+    }
+  }
+  saveUpdateCheckCache(entry) {
+    if (!entry) {
+      this.deleteAppMeta("update_check_cache");
+      return;
+    }
+    this.setAppMeta("update_check_cache", JSON.stringify(entry));
+  }
+  getUpdateCheckErrorAtMs() {
+    let raw = this.getAppMeta("update_check_error_at_ms");
+    if (!raw) return null;
+    let num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+  saveUpdateCheckErrorAtMs(tsMs) {
+    if (tsMs === null || !Number.isFinite(tsMs) || tsMs <= 0) {
+      this.deleteAppMeta("update_check_error_at_ms");
+      return;
+    }
+    this.setAppMeta("update_check_error_at_ms", String(Math.trunc(tsMs)));
+  }
+  getDismissedUpdateVersion() {
+    let raw = this.getAppMeta("dismissed_update_version");
+    if (!raw) return null;
+    let trimmed = raw.trim();
+    return trimmed || null;
+  }
+  saveDismissedUpdateVersion(version) {
+    let trimmed = typeof version == "string" ? version.trim() : "";
+    if (!trimmed) {
+      this.deleteAppMeta("dismissed_update_version");
+      return;
+    }
+    this.setAppMeta("dismissed_update_version", trimmed);
+  }
+  getAutoUpdateCheckEnabled() {
+    let raw = this.getAppMeta("auto_update_check_enabled");
+    if (raw === null) return !1;
+    let normalized = raw.trim().toLowerCase();
+    return normalized === "1" || normalized === "true";
+  }
+  saveAutoUpdateCheckEnabled(enabled) {
+    this.setAppMeta("auto_update_check_enabled", enabled ? "1" : "0");
+  }
   getBillingPlan() {
     let val = this.getAppMeta("billing_plan_id");
     return normalizeBillingPlanId(val);
@@ -8941,11 +9146,12 @@ var TrackerDatabase = class {
     this.db.prepare("UPDATE conversations SET run_status = ? WHERE conversation_id = ?").run(runStatus, conversationId);
   }
   upsertConversation(input) {
+    let hostId = input.hostId?.trim() || LOCAL_HOST_ID, remoteProjectName = typeof input.remoteProjectName == "string" && input.remoteProjectName.trim() ? input.remoteProjectName.trim() : null;
     this.db.exec("BEGIN");
     try {
       if (this.db.prepare(`
           INSERT INTO conversations (
-            conversation_id, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
+            conversation_id, host_id, project_name, title, title_source, first_prompt_preview, surface, transcript_path, project_path, project_source,
             parent_conversation_id, subagent_role, subagent_type,
             swarm_role, swarm_title, swarm_tasks_json,
             started_at_ms, ended_at_ms, termination_reason,
@@ -8955,8 +9161,10 @@ var TrackerDatabase = class {
             thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
+            host_id = excluded.host_id,
+            project_name = COALESCE(excluded.project_name, conversations.project_name),
             title = excluded.title,
             title_source = excluded.title_source,
             first_prompt_preview = COALESCE(excluded.first_prompt_preview, conversations.first_prompt_preview),
@@ -9004,6 +9212,8 @@ var TrackerDatabase = class {
             indexed_at_ms = excluded.indexed_at_ms
         `).run(
         input.conversationId,
+        hostId,
+        remoteProjectName,
         input.title,
         input.titleSource ?? "prompt",
         input.firstPromptPreview ?? null,
@@ -9188,30 +9398,24 @@ var TrackerDatabase = class {
   getAllConversationRecords() {
     return this.db.prepare("SELECT * FROM conversations ORDER BY ended_at_ms DESC").all().map(mapStoredConversationRow);
   }
-  getStepTokenActivity(sinceMs) {
-    return (typeof sinceMs == "number" && Number.isFinite(sinceMs) && sinceMs > 0 ? this.db.prepare(`
-              SELECT
-                ps.conversation_id,
-                ps.created_at_ms,
-                ps.input_tokens,
-                ps.cache_read_tokens,
-                ps.output_tokens
-              FROM planner_steps ps
-              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
-              WHERE ps.created_at_ms >= ?
-                 OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?
-              ORDER BY ps.created_at_ms ASC
-            `).all(sinceMs, sinceMs) : this.db.prepare(`
-              SELECT
-                ps.conversation_id,
-                ps.created_at_ms,
-                ps.input_tokens,
-                ps.cache_read_tokens,
-                ps.output_tokens
-              FROM planner_steps ps
-              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
-              ORDER BY ps.created_at_ms ASC
-            `).all()).map((r) => ({
+  getStepTokenActivity(sinceMs, hostId) {
+    let hasSince = typeof sinceMs == "number" && Number.isFinite(sinceMs) && sinceMs > 0, hasHost = !!(hostId && hostId !== "all"), clauses = [], params = [];
+    hasSince && (clauses.push(
+      "(ps.created_at_ms >= ? OR (CASE WHEN c.ended_at_ms > 0 THEN c.ended_at_ms ELSE c.started_at_ms END) >= ?)"
+    ), params.push(sinceMs, sinceMs)), hasHost && (clauses.push("c.host_id = ?"), params.push(hostId));
+    let whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    return this.db.prepare(`
+        SELECT
+          ps.conversation_id,
+          ps.created_at_ms,
+          ps.input_tokens,
+          ps.cache_read_tokens,
+          ps.output_tokens
+        FROM planner_steps ps
+        INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+        ${whereSql}
+        ORDER BY ps.created_at_ms ASC
+      `).all(...params).map((r) => ({
       conversationId: String(r.conversation_id),
       createdAtMs: Number(r.created_at_ms ?? 0),
       inputTokens: Number(r.input_tokens ?? 0),
@@ -9309,11 +9513,15 @@ var TrackerDatabase = class {
   }
   getSubagentLinkMap() {
     let rows = this.db.prepare(`
-        SELECT conversation_id, child_conversation_id, child_conversation_ids_json, args_preview
-        FROM tool_calls
-        WHERE (child_conversation_id IS NOT NULL AND child_conversation_id != '')
-           OR (child_conversation_ids_json IS NOT NULL AND child_conversation_ids_json != '' AND child_conversation_ids_json != '[]')
-      `).all(), map = /* @__PURE__ */ new Map();
+        SELECT tc.conversation_id, tc.child_conversation_id, tc.child_conversation_ids_json, tc.args_preview
+        FROM tool_calls tc
+        INNER JOIN conversations c ON c.conversation_id = tc.conversation_id
+        WHERE c.host_id = ?
+          AND (
+            (tc.child_conversation_id IS NOT NULL AND tc.child_conversation_id != '')
+            OR (tc.child_conversation_ids_json IS NOT NULL AND tc.child_conversation_ids_json != '' AND tc.child_conversation_ids_json != '[]')
+          )
+      `).all(LOCAL_HOST_ID), map = /* @__PURE__ */ new Map();
     for (let row of rows) {
       let parentId = String(row.conversation_id), preview = String(row.args_preview ?? ""), roleMatch = preview.match(/Role:\s*([^|]+)/i), typeMatch = preview.match(/Type:\s*([^|]+)/i), fallbackRole = roleMatch ? roleMatch[1].trim() : null, fallbackType = typeMatch ? typeMatch[1].trim() : null, parsedLinks = safeJsonParse(
         row.child_conversation_ids_json,
@@ -9334,15 +9542,21 @@ var TrackerDatabase = class {
     }
     return map;
   }
-  getModelAvailabilitySignals() {
-    let signals = {}, latestGlobalActivityMs = 0, maxConvRow = this.db.prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations").get();
+  getModelAvailabilitySignals(hostId) {
+    let signals = {}, latestGlobalActivityMs = 0, hasHost = !!(hostId && hostId !== "all"), includeHooks = !hasHost || hostId === LOCAL_HOST_ID, maxConvRow = hasHost ? this.db.prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations WHERE host_id = ?").get(hostId) : this.db.prepare("SELECT MAX(ended_at_ms) AS max_ended FROM conversations").get();
     maxConvRow?.max_ended && Number.isFinite(Number(maxConvRow.max_ended)) && (latestGlobalActivityMs = Math.max(latestGlobalActivityMs, Number(maxConvRow.max_ended)));
-    let seenRows = this.db.prepare(`
-        SELECT LOWER(TRIM(model)) AS model, MAX(created_at_ms) AS last_seen_ms
-        FROM planner_steps
-        WHERE model IS NOT NULL AND TRIM(model) != ''
-        GROUP BY LOWER(TRIM(model))
-      `).all();
+    let seenRows = hasHost ? this.db.prepare(`
+              SELECT LOWER(TRIM(ps.model)) AS model, MAX(ps.created_at_ms) AS last_seen_ms
+              FROM planner_steps ps
+              INNER JOIN conversations c ON c.conversation_id = ps.conversation_id
+              WHERE c.host_id = ? AND ps.model IS NOT NULL AND TRIM(ps.model) != ''
+              GROUP BY LOWER(TRIM(ps.model))
+            `).all(hostId) : this.db.prepare(`
+              SELECT LOWER(TRIM(model)) AS model, MAX(created_at_ms) AS last_seen_ms
+              FROM planner_steps
+              WHERE model IS NOT NULL AND TRIM(model) != ''
+              GROUP BY LOWER(TRIM(model))
+            `).all();
     for (let r of seenRows) {
       let model = String(r.model || "").trim().toLowerCase();
       if (!model || model === "unknown" || model === "auto") continue;
@@ -9364,23 +9578,31 @@ var TrackerDatabase = class {
         lastUnavailableReason: null
       };
       (existing.lastUnavailableErrorAtMs === null || errTsMs >= existing.lastUnavailableErrorAtMs) && (existing.lastUnavailableErrorAtMs = errTsMs, existing.lastUnavailableReason = reason), signals[model] = existing;
-    }, errRows = this.db.prepare(
+    }, errRows = hasHost ? this.db.prepare(`
+              SELECT LOWER(TRIM(mes.model)) AS model, mes.error_ts_ms, mes.reason
+              FROM model_error_signals mes
+              INNER JOIN conversations c ON c.conversation_id = mes.conversation_id
+              WHERE c.host_id = ?
+              ORDER BY mes.error_ts_ms DESC
+            `).all(hostId) : this.db.prepare(
       "SELECT LOWER(TRIM(model)) AS model, error_ts_ms, reason FROM model_error_signals ORDER BY error_ts_ms DESC"
     ).all();
     for (let r of errRows)
       mergeError(String(r.model || ""), Number(r.error_ts_ms ?? 0), String(r.reason ?? ""));
-    let hookErrRows = this.db.prepare("SELECT ts_ms, error FROM hook_events WHERE error IS NOT NULL AND error != ''").all();
-    for (let r of hookErrRows) {
-      let extracted = extractUnavailableModelError(String(r.error || ""));
-      extracted && mergeError(extracted.model, Number(r.ts_ms ?? 0), extracted.reason);
+    if (includeHooks) {
+      let hookErrRows = this.db.prepare("SELECT ts_ms, error FROM hook_events WHERE error IS NOT NULL AND error != ''").all();
+      for (let r of hookErrRows) {
+        let extracted = extractUnavailableModelError(String(r.error || ""));
+        extracted && mergeError(extracted.model, Number(r.ts_ms ?? 0), extracted.reason);
+      }
     }
     return { signals, latestGlobalActivityMs };
   }
   syncSidebarTitles(titles) {
     if (titles.size === 0) return 0;
     let rows = this.db.prepare(
-      "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations"
-    ).all(), updateStmt = this.db.prepare(`
+      "SELECT conversation_id, title, title_source, first_prompt_preview, parent_conversation_id FROM conversations WHERE host_id = ?"
+    ).all(LOCAL_HOST_ID), updateStmt = this.db.prepare(`
       UPDATE conversations
       SET title = ?,
           title_source = 'sidebar',
@@ -9407,8 +9629,8 @@ var TrackerDatabase = class {
     let resolved = /* @__PURE__ */ new Map();
     if (sidebarMeta.size === 0) return resolved;
     let rows = this.db.prepare(
-      "SELECT conversation_id, project_path, project_source FROM conversations"
-    ).all(), votes = /* @__PURE__ */ new Map();
+      "SELECT conversation_id, project_path, project_source FROM conversations WHERE host_id = ?"
+    ).all(LOCAL_HOST_ID), votes = /* @__PURE__ */ new Map();
     for (let row of rows) {
       let convId = String(row.conversation_id ?? ""), projectPath = String(row.project_path ?? ""), projectSource = String(row.project_source ?? "");
       if (!convId || isVirtualProjectPath(projectPath)) continue;
@@ -9428,8 +9650,8 @@ var TrackerDatabase = class {
   syncSidebarProjects(sidebarMeta) {
     if (sidebarMeta.size === 0) return 0;
     let projectIdToPath = this.buildProjectIdPathMap(sidebarMeta), rows = this.db.prepare(
-      "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations"
-    ).all(), state = /* @__PURE__ */ new Map();
+      "SELECT conversation_id, project_path, project_source, parent_conversation_id FROM conversations WHERE host_id = ?"
+    ).all(LOCAL_HOST_ID), state = /* @__PURE__ */ new Map();
     for (let row of rows) {
       let convId = String(row.conversation_id ?? "");
       convId && state.set(convId, {
@@ -9483,10 +9705,98 @@ var TrackerDatabase = class {
     }
     return updates.size;
   }
+  getRemoteHosts() {
+    return this.db.prepare(
+      `
+        SELECT host_id, display_name, file_size, last_synced_at_ms, conversation_count, last_error
+        FROM remote_hosts
+        ORDER BY last_synced_at_ms DESC, host_id ASC
+      `
+    ).all().map((r) => ({
+      hostId: String(r.host_id),
+      displayName: String(r.display_name || r.host_id),
+      lastSyncedAtMs: Number(r.last_synced_at_ms ?? 0),
+      fileSize: Number(r.file_size ?? 0),
+      conversationCount: Number(r.conversation_count ?? 0),
+      lastError: r.last_error ? String(r.last_error) : null
+    }));
+  }
+  getRemoteHostMeta(hostId) {
+    let row = this.db.prepare("SELECT * FROM remote_hosts WHERE host_id = ?").get(hostId);
+    return row ? {
+      hostId: String(row.host_id),
+      displayName: String(row.display_name || row.host_id),
+      sourceFile: String(row.source_file || ""),
+      fileSize: Number(row.file_size ?? 0),
+      fileMtimeMs: Number(row.file_mtime_ms ?? 0),
+      lastSyncedAtMs: Number(row.last_synced_at_ms ?? 0),
+      conversationCount: Number(row.conversation_count ?? 0),
+      lastError: row.last_error ? String(row.last_error) : null
+    } : null;
+  }
+  upsertRemoteHost(meta) {
+    this.db.prepare(
+      `
+        INSERT INTO remote_hosts (
+          host_id, display_name, source_file, file_size, file_mtime_ms,
+          last_synced_at_ms, conversation_count, last_error
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(host_id) DO UPDATE SET
+          display_name = excluded.display_name,
+          source_file = excluded.source_file,
+          file_size = excluded.file_size,
+          file_mtime_ms = excluded.file_mtime_ms,
+          last_synced_at_ms = excluded.last_synced_at_ms,
+          conversation_count = excluded.conversation_count,
+          last_error = excluded.last_error
+      `
+    ).run(
+      meta.hostId,
+      meta.displayName,
+      meta.sourceFile,
+      meta.fileSize,
+      meta.fileMtimeMs,
+      meta.lastSyncedAtMs,
+      meta.conversationCount,
+      meta.lastError
+    );
+  }
+  deleteRemoteHost(hostId) {
+    if (!hostId || hostId === LOCAL_HOST_ID)
+      throw new Error("Refusing to delete local host conversations.");
+    this.db.exec("BEGIN");
+    try {
+      let res = this.db.prepare("DELETE FROM conversations WHERE host_id = ?").run(hostId);
+      return this.db.prepare("DELETE FROM remote_hosts WHERE host_id = ?").run(hostId), this.db.exec("COMMIT"), { deletedConversations: Number(res.changes ?? 0) };
+    } catch (err) {
+      throw this.db.exec("ROLLBACK"), err;
+    }
+  }
+  getConversationIdsForHost(hostId) {
+    return this.db.prepare("SELECT conversation_id FROM conversations WHERE host_id = ?").all(hostId).map((r) => String(r.conversation_id));
+  }
+  deleteConversationsByIds(ids) {
+    if (ids.length === 0) return 0;
+    let stmt = this.db.prepare(
+      "DELETE FROM conversations WHERE conversation_id = ?"
+    ), deleted = 0;
+    this.db.exec("BEGIN");
+    try {
+      for (let id of ids) {
+        let res = stmt.run(id);
+        deleted += Number(res.changes ?? 0);
+      }
+      return this.db.exec("COMMIT"), deleted;
+    } catch (err) {
+      throw this.db.exec("ROLLBACK"), err;
+    }
+  }
 };
 function mapStoredConversationRow(r) {
   return {
     conversationId: String(r.conversation_id),
+    hostId: typeof r.host_id == "string" && r.host_id.trim() ? r.host_id.trim() : LOCAL_HOST_ID,
+    remoteProjectName: typeof r.project_name == "string" && r.project_name.trim() ? r.project_name.trim() : null,
     title: String(r.title),
     titleSource: r.title_source === "sidebar" ? "sidebar" : "prompt",
     firstPromptPreview: r.first_prompt_preview ? String(r.first_prompt_preview) : null,
@@ -9542,6 +9852,11 @@ function safeJsonParse(value, fallback) {
     return fallback;
   }
 }
+
+// src/server/scanner.ts
+import fs7 from "node:fs";
+import os2 from "node:os";
+import path5 from "node:path";
 
 // src/server/hookIngestor.ts
 import crypto from "node:crypto";
@@ -9760,13 +10075,27 @@ function findProjectRootForPath(rawCandidatePath, options = {}) {
   }
   return null;
 }
-function inferProjectFromPaths(candidatePaths) {
-  let votes = /* @__PURE__ */ new Map();
+function detectRemoteHomeDir(candidatePaths, explicitHome) {
+  let trimmed = explicitHome?.trim();
+  if (trimmed) return trimmed.replace(/[\\/]+$/, "");
+  for (let p of candidatePaths) {
+    let norm = (p || "").replace(/\\/g, "/"), m = /^(\/(?:home|Users)\/[^/]+)(?:\/|$)/.exec(norm);
+    if (m) return m[1];
+  }
+  return "/home/user";
+}
+function inferProjectFromPaths(candidatePaths, options) {
+  let isRemoteMirror = !!options?.isRemoteMirror, remoteHome = isRemoteMirror ? detectRemoteHomeDir(candidatePaths, options?.remoteHomeDir) : void 0, votes = /* @__PURE__ */ new Map();
   for (let p of candidatePaths) {
     if (!p || isUnsafeRemotePath(p)) continue;
-    let root = findProjectRootForPath(p);
+    let root = isRemoteMirror ? findProjectRootForPath(p, {
+      existsFn: () => !1,
+      isFileFn: () => !1,
+      readFileFn: () => null,
+      homeDir: remoteHome
+    }) : findProjectRootForPath(p);
     if (!root || isUnsafeRemotePath(root)) continue;
-    let hasGit = fs7.existsSync(path5.join(root, ".git"));
+    let hasGit = isRemoteMirror ? !1 : fs7.existsSync(path5.join(root, ".git"));
     votes.set(root, (votes.get(root) ?? 0) + (hasGit ? 3 : 1));
   }
   if (votes.size === 0) return null;
@@ -9947,8 +10276,8 @@ function discoverTranscripts(roots, db) {
   }
   return Array.from(byConv.values());
 }
-function deriveAntigravityRoots(brainRoots) {
-  let roots = [], seenKeys = /* @__PURE__ */ new Set(), normalizeWorkspacePath = (p) => resolveWorktreeMainRoot(p);
+function deriveAntigravityRoots(brainRoots, options) {
+  let roots = [], seenKeys = /* @__PURE__ */ new Set(), normalizeWorkspacePath = options?.isRemoteMirror ? (p) => p : (p) => resolveWorktreeMainRoot(p);
   for (let root of brainRoots) {
     let cleanDir = root.dir.replace(/[\\/]+$/, "");
     if (path5.basename(cleanDir) !== "brain") continue;
@@ -9998,7 +10327,7 @@ function canSkipByCommonSignals(db, conversationId, existingConv, companionSig, 
   return !override || override.updatedAtMs <= existingConv.indexedAtMs;
 }
 function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord) {
-  return summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
+  return existingConv.hostId !== LOCAL_HOST_ID ? !1 : summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
 }
 function mergeSummarySubagentLinks(roots, subagentLinks) {
   for (let root of roots)
@@ -10060,8 +10389,8 @@ function buildEffectiveSyncTitles(sidebarTitles, roots, subagentLinks) {
     }
   return merged;
 }
-function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, sidebarTitles, projectIdToPath, summaryWorkspacePaths = []) {
-  let link = subagentLinks.get(conversationId) ?? null, parentConversationId = link?.parentConversationId ?? null, subagentRole = link?.role ?? null, subagentType = link?.typeName ?? null, manual = db.getProjectOverride(conversationId);
+function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, sidebarTitles, projectIdToPath, summaryWorkspacePaths = [], options) {
+  let isRemoteMirror = !!options?.isRemoteMirror, remoteHomeOverride = isRemoteMirror ? detectRemoteHomeDir(summaryWorkspacePaths, options?.remoteHomeDir) : void 0, normalizePath = (p) => isRemoteMirror ? p : resolveWorktreeMainRoot(p), isIgnored = (p) => isIgnoredSystemPath(p, remoteHomeOverride), link = subagentLinks.get(conversationId) ?? null, parentConversationId = link?.parentConversationId ?? null, subagentRole = link?.role ?? null, subagentType = link?.typeName ?? null, manual = db.getProjectOverride(conversationId);
   if (manual)
     return {
       projectPath: manual.projectPath,
@@ -10093,8 +10422,8 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
   for (let ev of hookEvents) {
     for (let wp of ev.workspacePaths)
       if (wp && !isUnsafeRemotePath(wp)) {
-        let normalizedWp = resolveWorktreeMainRoot(wp);
-        if (!isIgnoredSystemPath(normalizedWp))
+        let normalizedWp = normalizePath(wp);
+        if (!isIgnored(normalizedWp))
           return {
             projectPath: normalizedWp,
             projectSource: "hook",
@@ -10104,8 +10433,8 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
           };
       }
     if (ev.cwd && !isUnsafeRemotePath(ev.cwd)) {
-      let normalizedCwd = resolveWorktreeMainRoot(ev.cwd);
-      if (!isIgnoredSystemPath(normalizedCwd))
+      let normalizedCwd = normalizePath(ev.cwd);
+      if (!isIgnored(normalizedCwd))
         return {
           projectPath: normalizedCwd,
           projectSource: "hook",
@@ -10117,8 +10446,8 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
   }
   for (let wp of summaryWorkspacePaths)
     if (wp && !isUnsafeRemotePath(wp)) {
-      let normalizedWp = resolveWorktreeMainRoot(wp);
-      if (!isIgnoredSystemPath(normalizedWp))
+      let normalizedWp = normalizePath(wp);
+      if (!isIgnored(normalizedWp))
         return {
           projectPath: normalizedWp,
           projectSource: "summary_db",
@@ -10148,7 +10477,7 @@ function resolveProject(conversationId, parsed, hookEvents, db, subagentLinks, s
       };
   }
   if (parsed) {
-    let inferred = inferProjectFromPaths(parsed.candidatePaths);
+    let inferred = inferProjectFromPaths(parsed.candidatePaths, options);
     if (inferred)
       return {
         projectPath: inferred,
@@ -10182,9 +10511,9 @@ function runScan(options) {
   return inFlightScans.set(key, promise), promise;
 }
 async function runScanInternal(options) {
-  let { db, dataDir } = options, eventsPath = options.eventsPath ?? path5.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
+  let { db, dataDir } = options, isRemoteMirror = !!options.isRemoteMirror, eventsPath = options.eventsPath ?? path5.join(dataDir, "events.jsonl"), brainRoots = options.brainRoots ?? defaultBrainRoots(), sidebarTitles = await (options.fetchSidebarTitles ?? (isRemoteMirror || process.env.NODE_ENV === "test" ? async () => /* @__PURE__ */ new Map() : () => fetchSidebarConversationTitles()))().catch(
     () => /* @__PURE__ */ new Map()
-  ), antigravityRoots = deriveAntigravityRoots(brainRoots), needsEnrichmentBackfill = db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION, hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], companionSigByConvId = /* @__PURE__ */ new Map(), skipped = 0, runStatusUpdated = 0;
+  ), antigravityRoots = deriveAntigravityRoots(brainRoots, { isRemoteMirror }), needsEnrichmentBackfill = db.getAppMeta("enrichment_version") !== ENRICHMENT_SCHEMA_VERSION, hookResult = ingestHookEvents(db, eventsPath), touchedByHooks = new Set(hookResult.touchedConversationIds), discovered = discoverTranscripts(brainRoots, db), toProcess = [], companionSigByConvId = /* @__PURE__ */ new Map(), skipped = 0, runStatusUpdated = 0;
   for (let item of discovered) {
     let indexed = db.getIndexedFile(item.transcriptPath), existingConv = db.getConversationRecord(item.conversationId), companionSig = getCompanionDbSigForConversation(
       antigravityRoots,
@@ -10322,7 +10651,8 @@ async function runScanInternal(options) {
           subagentLinks,
           sidebarTitles,
           projectIdToPath,
-          summaryRecord?.workspacePaths ?? []
+          summaryRecord?.workspacePaths ?? [],
+          { isRemoteMirror, remoteHomeDir: options.remoteHomeDir }
         );
         updateProjectIdSiblingMap(
           projectIdToPath,
@@ -10354,7 +10684,10 @@ async function runScanInternal(options) {
           let subagentTitleOverride = titleChoice.customTitle ?? titleChoice.summaryTitle ?? titleChoice.subagentSummaryRole;
           subagentTitleOverride && (analyzed.title = subagentTitleOverride, (titleChoice.customTitle || titleChoice.summaryTitle) && (analyzed.titleSource = "sidebar"));
         }
-        db.upsertConversation(analyzed), db.upsertIndexedFile({
+        analyzed.hostId = LOCAL_HOST_ID, analyzed.remoteProjectName = isVirtualProjectPath(analyzed.projectPath) ? null : projectDisplayName(
+          analyzed.projectPath,
+          isRemoteMirror ? { isRemote: !0 } : void 0
+        ), db.upsertConversation(analyzed), db.upsertIndexedFile({
           path: item.transcriptPath,
           fileSize: item.size,
           mtimeMs: item.mtimeMs,
@@ -10386,7 +10719,8 @@ async function runScanInternal(options) {
         subagentLinks,
         sidebarTitles,
         projectIdToPath,
-        summaryWorkspaceCandidates
+        summaryWorkspaceCandidates,
+        { isRemoteMirror, remoteHomeDir: options.remoteHomeDir }
       );
       updateProjectIdSiblingMap(
         projectIdToPath,
@@ -10422,7 +10756,10 @@ async function runScanInternal(options) {
         genMetadata,
         autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
       });
-      db.upsertConversation(analyzed), indexedCount += 1;
+      analyzed.hostId = LOCAL_HOST_ID, analyzed.remoteProjectName = isVirtualProjectPath(analyzed.projectPath) ? null : projectDisplayName(
+        analyzed.projectPath,
+        isRemoteMirror ? { isRemote: !0 } : void 0
+      ), db.upsertConversation(analyzed), indexedCount += 1;
     } catch (err) {
       process.stderr.write(
         `[flight-recorder] skip db-only conversation ${item.conversationId}: ${err instanceof Error ? err.message : String(err)}
@@ -10431,7 +10768,8 @@ async function runScanInternal(options) {
     }
   for (let [childId, link] of subagentLinks.entries()) {
     let childRow = db.getConversationRecord(childId), parentRow = db.getConversationRecord(link.parentConversationId);
-    if (!childRow || !parentRow) continue;
+    if (!childRow || !parentRow || childRow.hostId !== LOCAL_HOST_ID || parentRow.hostId !== LOCAL_HOST_ID)
+      continue;
     let needsLinkUpdate = childRow.parentConversationId !== link.parentConversationId || link.role !== null && childRow.subagentRole !== link.role || link.typeName !== null && childRow.subagentType !== link.typeName, needsProjectInherit = childRow.projectSource !== "manual" && parentRow.projectPath !== "Unassigned" && childRow.projectPath !== parentRow.projectPath, needsTitleUpdate = (childRow.title === childId.slice(0, 8) || !childRow.title) && !!(link.role || link.typeName), needsSwarmWorkerRole = link.typeName === "swarm" && childRow.swarmRole !== "worker";
     (needsLinkUpdate || needsProjectInherit || needsTitleUpdate || needsSwarmWorkerRole) && db.db.prepare(`
           UPDATE conversations
@@ -10462,20 +10800,639 @@ async function runScanInternal(options) {
     antigravityRoots,
     subagentLinks
   ), titlesUpdated = effectiveTitlesForSync.size > 0 ? db.syncSidebarTitles(effectiveTitlesForSync) : 0, projectsUpdated = sidebarTitles.size > 0 ? db.syncSidebarProjects(sidebarTitles) : 0;
-  return needsEnrichmentBackfill && db.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION), {
+  needsEnrichmentBackfill && db.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION);
+  let remoteStats = options.skipRemoteSnapshotIngest ? {
+    snapshotsDiscovered: 0,
+    snapshotsImported: 0,
+    conversationsImported: 0,
+    hostsRemoved: 0
+  } : ingestRemoteSnapshots(db, dataDir);
+  return {
     hookEventsIngested: hookResult.ingestedCount,
     transcriptsDiscovered: discovered.length + dbOnlyDiscoveredCount,
     transcriptsIndexed: indexedCount,
     transcriptsSkipped: skipped,
     titlesUpdated,
     projectsUpdated,
-    runStatusUpdated
+    runStatusUpdated,
+    remoteSnapshotsImported: remoteStats.snapshotsImported,
+    remoteConversationsImported: remoteStats.conversationsImported,
+    remoteHostsRemoved: remoteStats.hostsRemoved
   };
 }
 
+// src/server/remoteSnapshots.ts
+function loadDatabaseSync3() {
+  let req = createRequire3(import.meta.url), origEmit = process.emitWarning;
+  process.emitWarning = ((warning, ...args) => {
+    let msg = typeof warning == "string" ? warning : warning?.message ?? "";
+    if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
+      return origEmit.call(process, warning, ...args);
+  });
+  try {
+    return req("node:sqlite").DatabaseSync;
+  } finally {
+    process.emitWarning = origEmit;
+  }
+}
+var DatabaseSync3 = loadDatabaseSync3(), REMOTES_DIR_NAME = "remotes", SAVED_HOSTS_FILE_NAME = "remote-hosts.json", SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8"), MAX_SNAPSHOT_FILE_BYTES = 256 * 1024 * 1024, MAX_UPLOAD_DECODED_BYTES = 32 * 1024 * 1024, STALE_REMOTE_RUNNING_MS = 600 * 1e3, CONTROL_CHAR_RE3 = /[\u0000-\u001f\u007f]/, VALID_SYNC_MODES = /* @__PURE__ */ new Set(["auto", "raw", "sqlite"]), VALID_SYNC_TRANSPORTS = /* @__PURE__ */ new Set(["auto", "rsync", "tar"]), REQUIRED_TABLES = [
+  "conversations",
+  "turns",
+  "planner_steps",
+  "tool_calls"
+];
+function getRemotesDir(dataDir) {
+  return path6.join(dataDir, REMOTES_DIR_NAME);
+}
+function getSavedRemoteHostsPath(dataDir) {
+  return path6.join(dataDir, SAVED_HOSTS_FILE_NAME);
+}
+function writeSavedRemoteHostsAtomic(dataDir, hosts) {
+  fs8.mkdirSync(dataDir, { recursive: !0, mode: 448 });
+  let filePath = getSavedRemoteHostsPath(dataDir), tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    if (fs8.writeFileSync(tmpPath, `${JSON.stringify(hosts, null, 2)}
+`, {
+      mode: 384
+    }), fs8.renameSync(tmpPath, filePath), process.platform !== "win32")
+      try {
+        fs8.chmodSync(filePath, 384);
+      } catch {
+      }
+  } catch (err) {
+    try {
+      fs8.existsSync(tmpPath) && fs8.unlinkSync(tmpPath);
+    } catch {
+    }
+    throw err;
+  }
+}
+function loadSavedRemoteHostConfigs(dataDir) {
+  let filePath = getSavedRemoteHostsPath(dataDir);
+  try {
+    let stat = fs8.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return [];
+    let raw = fs8.readFileSync(filePath, "utf8"), parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    let seen = /* @__PURE__ */ new Set(), hosts = [];
+    for (let item of parsed) {
+      if (!item || typeof item != "object") continue;
+      let obj = item, hostId = normalizeHostId(String(obj.hostId ?? "")), sshTarget = typeof obj.sshTarget == "string" ? obj.sshTarget.trim() : "";
+      if (!hostId || seen.has(hostId) || !sshTarget || sshTarget.startsWith("-") || CONTROL_CHAR_RE3.test(sshTarget) || /\s/.test(sshTarget))
+        continue;
+      seen.add(hostId);
+      let mode = VALID_SYNC_MODES.has(obj.mode) ? obj.mode : "auto", transport = VALID_SYNC_TRANSPORTS.has(
+        obj.transport
+      ) ? obj.transport : "auto", remotePath = typeof obj.remotePath == "string" && obj.remotePath.trim() && !CONTROL_CHAR_RE3.test(obj.remotePath) ? obj.remotePath.trim() : null, remoteHome = typeof obj.remoteHome == "string" && obj.remoteHome.trim() && !CONTROL_CHAR_RE3.test(obj.remoteHome) ? obj.remoteHome.trim() : null;
+      hosts.push({
+        hostId,
+        sshTarget,
+        mode,
+        transport,
+        remotePath,
+        remoteHome
+      });
+    }
+    return hosts.sort((a, b) => a.hostId.localeCompare(b.hostId)), hosts;
+  } catch {
+    return [];
+  }
+}
+function saveRemoteHostConfig(dataDir, input) {
+  let rawSshTarget = String(input.sshTarget ?? "");
+  if (CONTROL_CHAR_RE3.test(rawSshTarget))
+    throw new Error("Invalid SSH target: control characters are not allowed.");
+  let sshTarget = rawSshTarget.trim();
+  if (!sshTarget)
+    throw new Error("SSH target is required (e.g. ubuntu@10.0.0.5 or devbox).");
+  if (sshTarget.startsWith("-") || /\s/.test(sshTarget))
+    throw new Error(
+      `Invalid SSH target "${sshTarget}". Enter a single host alias or user@host without spaces or leading "-".`
+    );
+  let rawHostId = typeof input.hostId == "string" ? input.hostId.trim() : "", hostId = rawHostId ? normalizeHostId(rawHostId) : deriveHostIdFromSshTarget(sshTarget);
+  if (!hostId)
+    throw new Error(
+      rawHostId ? `Invalid host label "${rawHostId}". Use letters, numbers, dots, underscores, or hyphens (not "local" or "all").` : `Could not derive a valid host label from "${sshTarget}". Enter a custom host label.`
+    );
+  let mode = VALID_SYNC_MODES.has(input.mode) ? input.mode : "raw", transport = VALID_SYNC_TRANSPORTS.has(
+    input.transport
+  ) ? input.transport : "auto", rawRemotePath = typeof input.remotePath == "string" ? input.remotePath : "";
+  if (CONTROL_CHAR_RE3.test(rawRemotePath))
+    throw new Error("Invalid remotePath value.");
+  let remotePath = rawRemotePath.trim() || null, rawRemoteHome = typeof input.remoteHome == "string" ? input.remoteHome : "";
+  if (CONTROL_CHAR_RE3.test(rawRemoteHome))
+    throw new Error("Invalid remoteHome value.");
+  let remoteHome = rawRemoteHome.trim() || null, saved = {
+    hostId,
+    sshTarget,
+    mode,
+    transport,
+    remotePath,
+    remoteHome
+  }, hosts = loadSavedRemoteHostConfigs(dataDir).filter(
+    (h) => h.hostId !== hostId
+  );
+  return hosts.push(saved), hosts.sort((a, b) => a.hostId.localeCompare(b.hostId)), writeSavedRemoteHostsAtomic(dataDir, hosts), { saved, hosts };
+}
+function deleteRemoteHostConfig(dataDir, rawHostId) {
+  let hostId = normalizeHostId(rawHostId);
+  if (!hostId)
+    throw new Error(`Invalid remote host ID "${rawHostId}".`);
+  let existing = loadSavedRemoteHostConfigs(dataDir), next = existing.filter((h) => h.hostId !== hostId), removed = next.length !== existing.length;
+  return removed && writeSavedRemoteHostsAtomic(dataDir, next), { removed, hosts: next };
+}
+function isValidSqliteHeader(buf) {
+  return buf.length < SQLITE_MAGIC.length ? !1 : Buffer.from(buf.subarray(0, SQLITE_MAGIC.length)).equals(SQLITE_MAGIC);
+}
+function hasValidSqliteFileHeader(filePath) {
+  let fd = null;
+  try {
+    fd = fs8.openSync(filePath, "r");
+    let header = Buffer.alloc(SQLITE_MAGIC.length);
+    return fs8.readSync(fd, header, 0, SQLITE_MAGIC.length, 0) === SQLITE_MAGIC.length && isValidSqliteHeader(header);
+  } catch {
+    return !1;
+  } finally {
+    if (fd !== null)
+      try {
+        fs8.closeSync(fd);
+      } catch {
+      }
+  }
+}
+function resolveSnapshotPath(remotesDir, hostId) {
+  let safeHostId = normalizeHostId(hostId);
+  if (!safeHostId)
+    throw new Error(`Invalid remote host ID: ${hostId}`);
+  let baseDir = path6.resolve(remotesDir), candidate = path6.resolve(baseDir, `${safeHostId}.sqlite`), rel = path6.relative(baseDir, candidate);
+  if (rel.startsWith("..") || path6.isAbsolute(rel) || path6.dirname(rel) !== ".")
+    throw new Error(`Invalid snapshot path for host: ${hostId}`);
+  return candidate;
+}
+function writeRemoteSnapshotFile(dataDir, hostId, bytes, maxBytes = MAX_UPLOAD_DECODED_BYTES) {
+  let safeHostId = normalizeHostId(hostId);
+  if (!safeHostId)
+    throw new Error(
+      `Invalid host ID "${hostId}". Use letters, numbers, dots, underscores, or hyphens (not "local" or "all").`
+    );
+  if (!bytes || bytes.length === 0)
+    throw new Error("Snapshot file is empty.");
+  if (bytes.length > maxBytes)
+    throw new Error(
+      `Snapshot exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit. Use scripts/sync-remote.mjs or scp instead.`
+    );
+  if (!isValidSqliteHeader(bytes))
+    throw new Error("File is not a valid SQLite database (missing SQLite format 3 header).");
+  let remotesDir = getRemotesDir(dataDir);
+  fs8.mkdirSync(remotesDir, { recursive: !0, mode: 448 });
+  let filePath = resolveSnapshotPath(remotesDir, safeHostId), tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    if (fs8.writeFileSync(tmpPath, bytes, { mode: 384 }), fs8.renameSync(tmpPath, filePath), process.platform !== "win32")
+      try {
+        fs8.chmodSync(remotesDir, 448), fs8.chmodSync(filePath, 384);
+      } catch {
+      }
+    for (let suffix of ["-wal", "-shm"])
+      try {
+        fs8.existsSync(`${filePath}${suffix}`) && fs8.unlinkSync(`${filePath}${suffix}`);
+      } catch {
+      }
+    let stat = fs8.statSync(filePath);
+    return {
+      hostId: safeHostId,
+      filePath,
+      fileSize: stat.size,
+      mtimeMs: stat.mtimeMs
+    };
+  } catch (err) {
+    try {
+      fs8.existsSync(tmpPath) && fs8.unlinkSync(tmpPath);
+    } catch {
+    }
+    throw err;
+  }
+}
+function removeRemoteSnapshotFile(dataDir, hostId) {
+  let safeHostId = normalizeHostId(hostId);
+  if (!safeHostId)
+    throw new Error(`Invalid remote host ID: ${hostId}`);
+  let remotesDir = getRemotesDir(dataDir), filePath = resolveSnapshotPath(remotesDir, safeHostId), removed = !1;
+  for (let suffix of ["", "-wal", "-shm"]) {
+    let target = `${filePath}${suffix}`;
+    try {
+      fs8.existsSync(target) && (fs8.unlinkSync(target), suffix === "" && (removed = !0));
+    } catch {
+    }
+  }
+  return removed;
+}
+function safeJsonParse2(raw, fallback) {
+  if (typeof raw != "string" || !raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+function parseErrorTriageSafe(raw) {
+  let parsed = safeJsonParse2(raw, null);
+  if (!parsed || typeof parsed != "object" || Array.isArray(parsed))
+    return null;
+  let obj = parsed;
+  return obj.verdict !== "error" && obj.verdict !== "expected" || typeof obj.headline != "string" ? null : parsed;
+}
+function getTableNames(db) {
+  let rows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(), names = /* @__PURE__ */ new Set();
+  for (let r of rows)
+    typeof r.name == "string" && r.name && names.add(r.name);
+  return names;
+}
+function getTableColumns2(db, tableName) {
+  let rows = db.prepare(`PRAGMA table_info(${tableName})`).all(), cols = /* @__PURE__ */ new Set();
+  for (let r of rows)
+    typeof r.name == "string" && r.name && cols.add(r.name);
+  return cols;
+}
+function parseSurface(val) {
+  return val === "antigravity" || val === "cli" || val === "ide" ? val : "unknown";
+}
+function parseProjectSource(val) {
+  switch (val) {
+    case "manual":
+    case "hook":
+    case "summary_db":
+    case "parent":
+    case "sidebar":
+    case "standalone":
+    case "inferred":
+    case "unassigned":
+      return val;
+    default:
+      return "unassigned";
+  }
+}
+function parseRunStatus(val, isStaleSnapshot) {
+  return val === "killed" ? "killed" : val === "running" ? isStaleSnapshot ? "idle" : "running" : "idle";
+}
+function parseSwarmRole(val) {
+  return val === "coordinator" || val === "worker" ? val : null;
+}
+function parseTelemetrySource(val) {
+  return val === "db_only" ? "db_only" : "transcript";
+}
+function parseTitleSource(val) {
+  return val === "sidebar" ? "sidebar" : "prompt";
+}
+function toFiniteNumber(val, fallback = 0) {
+  let n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+function toNullableNumber(val) {
+  if (val == null || val === "") return null;
+  let n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+function toNullableString(val) {
+  if (typeof val != "string") return null;
+  let trimmed = val.trim();
+  return trimmed || null;
+}
+function importSingleSnapshot(localDb, hostId, displayName, fileName, filePath, stat) {
+  if (!hasValidSqliteFileHeader(filePath))
+    throw new Error("Invalid SQLite header (expected SQLite format 3).");
+  let src = null;
+  try {
+    src = new DatabaseSync3(filePath, { readOnly: !0, timeout: 500 });
+    let tables = getTableNames(src), missingTables = REQUIRED_TABLES.filter((t) => !tables.has(t));
+    if (missingTables.length > 0)
+      throw new Error(
+        `Missing required Flight Recorder table(s): ${missingTables.join(", ")}`
+      );
+    let convCols = getTableColumns2(src, "conversations"), stepCols = getTableColumns2(src, "planner_steps"), hasModelErrTable = tables.has("model_error_signals");
+    if (!convCols.has("conversation_id") || !convCols.has("project_path"))
+      throw new Error("Invalid conversations table schema.");
+    let convQuery = convCols.has("host_id") ? "SELECT * FROM conversations WHERE host_id = 'local' OR host_id IS NULL OR host_id = ''" : "SELECT * FROM conversations", convRows = src.prepare(convQuery).all(), localOwnedIds = new Set(localDb.getConversationIdsForHost(LOCAL_HOST_ID)), existingHostIds = new Set(localDb.getConversationIdsForHost(hostId)), importedIds = /* @__PURE__ */ new Set(), isStaleSnapshot = Date.now() - stat.mtimeMs > STALE_REMOTE_RUNNING_MS, turnsStmt = src.prepare(
+      "SELECT * FROM turns WHERE conversation_id = ? ORDER BY turn_index ASC"
+    ), stepsOrderBy = stepCols.has("seq_index") ? "seq_index ASC" : "step_index ASC", stepsStmt = src.prepare(
+      `SELECT * FROM planner_steps WHERE conversation_id = ? ORDER BY ${stepsOrderBy}`
+    ), toolsStmt = src.prepare(
+      "SELECT * FROM tool_calls WHERE conversation_id = ? ORDER BY step_index ASC"
+    ), modelErrStmt = hasModelErrTable ? src.prepare(
+      "SELECT model, error_ts_ms, reason FROM model_error_signals WHERE conversation_id = ?"
+    ) : null;
+    for (let r of convRows) {
+      let convId = toNullableString(r.conversation_id);
+      if (!convId || localOwnedIds.has(convId)) continue;
+      let rawProjectPath = toNullableString(r.project_path) ?? UNASSIGNED_PROJECT_PATH, localOverride = localDb.getProjectOverride(convId), projectPath = localOverride?.projectPath ?? rawProjectPath, projectSource = localOverride ? "manual" : parseProjectSource(r.project_source), sourceProjectName = toNullableString(r.project_name), remoteProjectName = localOverride && isVirtualProjectPath(localOverride.projectPath) ? null : localOverride ? pathBaseName(localOverride.projectPath) || localOverride.projectPath : sourceProjectName ?? (isVirtualProjectPath(rawProjectPath) ? null : pathBaseName(rawProjectPath) || rawProjectPath), turns = turnsStmt.all(convId).map((t) => {
+        let inputTokens = toFiniteNumber(t.input_tokens), cacheReadTokens = toFiniteNumber(t.cache_read_tokens), denom = inputTokens + cacheReadTokens;
+        return {
+          turnIndex: toFiniteNumber(t.turn_index),
+          promptPreview: String(t.prompt_preview ?? ""),
+          slashCommand: toNullableString(t.slash_command),
+          startedAtMs: toFiniteNumber(t.started_at_ms),
+          endedAtMs: toFiniteNumber(t.ended_at_ms),
+          activeMs: toFiniteNumber(t.active_ms),
+          modelMs: toFiniteNumber(t.model_ms),
+          toolWallMs: toFiniteNumber(t.tool_wall_ms),
+          userIdleBeforeMs: toFiniteNumber(t.user_idle_before_ms),
+          inputTokens,
+          cacheReadTokens,
+          outputTokens: toFiniteNumber(t.output_tokens),
+          cacheHitRatio: denom > 0 ? cacheReadTokens / denom : 0
+        };
+      }), plannerSteps = stepsStmt.all(convId).map((s) => {
+        let inputTokens = toFiniteNumber(s.input_tokens), cacheReadTokens = toFiniteNumber(s.cache_read_tokens), denom = inputTokens + cacheReadTokens;
+        return {
+          stepIndex: toFiniteNumber(s.step_index),
+          turnIndex: toFiniteNumber(s.turn_index),
+          model: String(s.model ?? "unknown"),
+          createdAtMs: toFiniteNumber(s.created_at_ms),
+          completedAtMs: toNullableNumber(s.completed_at_ms),
+          modelDurationMs: toFiniteNumber(s.model_duration_ms),
+          inputTokens,
+          cacheReadTokens,
+          outputTokens: toFiniteNumber(s.output_tokens),
+          totalContextTokens: toFiniteNumber(s.total_context_tokens),
+          cacheHitRatio: denom > 0 ? cacheReadTokens / denom : 0,
+          isCacheMiss: Number(s.is_cache_miss ?? 0) === 1,
+          cacheMissCause: toNullableString(s.cache_miss_cause),
+          thinkingChars: toFiniteNumber(s.thinking_chars),
+          contentChars: toFiniteNumber(s.content_chars),
+          toolCallCount: toFiniteNumber(s.tool_call_count),
+          status: String(s.status ?? ""),
+          attributedSummary: String(s.attributed_summary ?? ""),
+          liveContextTokens: toNullableNumber(s.live_context_tokens),
+          contextLimitTokens: toNullableNumber(s.context_limit_tokens),
+          thinkingTokens: toNullableNumber(s.thinking_tokens),
+          responseTokens: toNullableNumber(s.response_tokens),
+          isCompaction: Number(s.is_compaction ?? 0) === 1,
+          compactedTokens: toFiniteNumber(s.compacted_tokens)
+        };
+      }), toolCalls = toolsStmt.all(convId).map((tc) => {
+        let childConversationId = toNullableString(tc.child_conversation_id), parsedLinks = safeJsonParse2(
+          tc.child_conversation_ids_json,
+          []
+        ).filter(
+          (l) => l && typeof l.conversationId == "string" && l.conversationId.length > 0
+        ), childLinks = parsedLinks.length > 0 ? parsedLinks : childConversationId ? [{ conversationId: childConversationId, role: null, typeName: null }] : [], childConversationIds = childLinks.map((l) => l.conversationId);
+        return {
+          stepIndex: toFiniteNumber(tc.step_index),
+          plannerStepIndex: toFiniteNumber(tc.planner_step_index),
+          turnIndex: toFiniteNumber(tc.turn_index),
+          toolCallId: toNullableString(tc.tool_call_id),
+          toolName: String(tc.tool_name ?? "unknown"),
+          category: String(tc.category ?? "other"),
+          mcpServer: toNullableString(tc.mcp_server),
+          skillName: toNullableString(tc.skill_name),
+          skillPlugin: toNullableString(tc.skill_plugin),
+          targetPath: toNullableString(tc.target_path),
+          childConversationId,
+          ...childConversationIds.length > 0 ? { childConversationIds } : {},
+          ...childLinks.length > 0 ? { childLinks } : {},
+          startedAtMs: toNullableNumber(tc.started_at_ms),
+          completedAtMs: toNullableNumber(tc.completed_at_ms),
+          durationMs: toFiniteNumber(tc.duration_ms),
+          argsPreview: String(tc.args_preview ?? ""),
+          resultBytes: toFiniteNumber(tc.result_bytes),
+          estResultTokens: toFiniteNumber(tc.est_result_tokens),
+          attributedInputTokens: toFiniteNumber(tc.attributed_input_tokens),
+          compoundedCacheTokens: toFiniteNumber(tc.compounded_cache_tokens),
+          isError: Number(tc.is_error ?? 0) === 1,
+          errorPreview: toNullableString(tc.error_preview),
+          exitCode: toNullableNumber(tc.exit_code),
+          errorTriage: parseErrorTriageSafe(tc.error_triage_json),
+          agentTake: toNullableString(tc.agent_take)
+        };
+      }), modelUnavailableErrors = modelErrStmt ? modelErrStmt.all(convId).map((e) => ({
+        model: String(e.model ?? "").trim(),
+        tsMs: toFiniteNumber(e.error_ts_ms),
+        reason: String(e.reason ?? "")
+      })).filter((e) => e.model.length > 0) : [], persistInput = {
+        conversationId: convId,
+        hostId,
+        remoteProjectName,
+        title: String(r.title ?? convId.slice(0, 8)),
+        titleSource: parseTitleSource(r.title_source),
+        firstPromptPreview: toNullableString(r.first_prompt_preview),
+        surface: parseSurface(r.surface),
+        transcriptPath: String(r.transcript_path ?? ""),
+        projectPath,
+        projectSource,
+        parentConversationId: toNullableString(r.parent_conversation_id),
+        subagentRole: toNullableString(r.subagent_role),
+        subagentType: toNullableString(r.subagent_type),
+        swarmRole: parseSwarmRole(r.swarm_role),
+        swarmTitle: toNullableString(r.swarm_title),
+        swarmTasks: safeJsonParse2(r.swarm_tasks_json, {}),
+        startedAtMs: toFiniteNumber(r.started_at_ms),
+        endedAtMs: toFiniteNumber(r.ended_at_ms),
+        terminationReason: toNullableString(r.termination_reason),
+        models: safeJsonParse2(r.models_json, []),
+        slashCommands: safeJsonParse2(r.slash_commands_json, []),
+        skillsUsed: safeJsonParse2(r.skills_used_json, []),
+        hasLiveHooks: Number(r.has_live_hooks ?? 0) === 1,
+        hasTokenTelemetry: r.has_token_telemetry === void 0 || r.has_token_telemetry === null ? !0 : Number(r.has_token_telemetry) === 1,
+        inputTokens: toFiniteNumber(r.input_tokens),
+        cacheReadTokens: toFiniteNumber(r.cache_read_tokens),
+        outputTokens: toFiniteNumber(r.output_tokens),
+        peakContextTokens: toFiniteNumber(r.peak_context_tokens),
+        telemetrySource: parseTelemetrySource(r.telemetry_source),
+        contextLimitTokens: toNullableNumber(r.context_limit_tokens),
+        peakLiveContextTokens: toFiniteNumber(r.peak_live_context_tokens),
+        peakFillRatio: toFiniteNumber(r.peak_fill_ratio),
+        thinkingTokens: toNullableNumber(r.thinking_tokens),
+        responseTokens: toNullableNumber(r.response_tokens),
+        compactionCount: toFiniteNumber(r.compaction_count),
+        runStatus: parseRunStatus(r.run_status, isStaleSnapshot),
+        dbMtimeMs: toFiniteNumber(r.db_mtime_ms),
+        dbWalSize: toFiniteNumber(r.db_wal_size),
+        activeMs: toFiniteNumber(r.active_ms),
+        modelMs: toFiniteNumber(r.model_ms),
+        toolWallMs: toFiniteNumber(r.tool_wall_ms),
+        toolSumMs: toFiniteNumber(r.tool_sum_ms),
+        userIdleMs: toFiniteNumber(r.user_idle_ms),
+        wallClockMs: toFiniteNumber(r.wall_clock_ms),
+        errorCount: toFiniteNumber(r.error_count),
+        turns,
+        plannerSteps,
+        toolCalls,
+        diagnostics: safeJsonParse2(r.diagnostics_json, []),
+        filesTouched: safeJsonParse2(r.files_touched_json, []),
+        modelUnavailableErrors,
+        indexedAtMs: toFiniteNumber(r.indexed_at_ms, Date.now())
+      };
+      localDb.upsertConversation(persistInput), importedIds.add(convId);
+    }
+    let toPrune = Array.from(existingHostIds).filter((id) => !importedIds.has(id));
+    return toPrune.length > 0 && localDb.deleteConversationsByIds(toPrune), localDb.upsertRemoteHost({
+      hostId,
+      displayName,
+      sourceFile: fileName,
+      fileSize: stat.size,
+      fileMtimeMs: stat.mtimeMs,
+      lastSyncedAtMs: Date.now(),
+      conversationCount: importedIds.size,
+      lastError: null
+    }), { importedConversations: importedIds.size };
+  } finally {
+    if (src)
+      try {
+        src.close();
+      } catch {
+      }
+  }
+}
+function ingestRemoteSnapshots(db, dataDir, options = {}) {
+  let stats = {
+    snapshotsDiscovered: 0,
+    snapshotsImported: 0,
+    conversationsImported: 0,
+    hostsRemoved: 0
+  }, remotesDir = getRemotesDir(dataDir), existingHosts = db.getRemoteHosts();
+  if (!fs8.existsSync(remotesDir)) {
+    for (let h of existingHosts)
+      db.deleteRemoteHost(h.hostId), stats.hostsRemoved += 1;
+    return stats;
+  }
+  let entries;
+  try {
+    entries = fs8.readdirSync(remotesDir, { withFileTypes: !0 });
+  } catch {
+    return stats;
+  }
+  let seenHostIds = /* @__PURE__ */ new Set();
+  for (let entry of entries) {
+    let fileName = entry.name;
+    if (fileName.startsWith(".") || !fileName.toLowerCase().endsWith(".sqlite")) continue;
+    let fullPath = path6.join(remotesDir, fileName), lstat;
+    try {
+      lstat = fs8.lstatSync(fullPath);
+    } catch {
+      continue;
+    }
+    if (lstat.isSymbolicLink() || !lstat.isFile())
+      continue;
+    let hostId = normalizeHostId(fileName);
+    if (!hostId) {
+      process.stderr.write(
+        `[flight-recorder] skipping remote snapshot with invalid filename: ${fileName}
+`
+      );
+      continue;
+    }
+    if (seenHostIds.has(hostId)) continue;
+    seenHostIds.add(hostId), stats.snapshotsDiscovered += 1;
+    let prevMeta = db.getRemoteHostMeta(hostId), displayName = options.displayNameOverrides?.get(hostId)?.trim() || prevMeta?.displayName || formatHostLabel(hostId);
+    if (lstat.size < SQLITE_MAGIC.length || lstat.size > MAX_SNAPSHOT_FILE_BYTES) {
+      let msg = lstat.size > MAX_SNAPSHOT_FILE_BYTES ? `Snapshot exceeds ${Math.round(MAX_SNAPSHOT_FILE_BYTES / 1048576)} MiB limit.` : "Snapshot file is too small to be a valid SQLite database.";
+      db.upsertRemoteHost({
+        hostId,
+        displayName,
+        sourceFile: fileName,
+        fileSize: lstat.size,
+        fileMtimeMs: lstat.mtimeMs,
+        lastSyncedAtMs: prevMeta?.lastSyncedAtMs ?? Date.now(),
+        conversationCount: prevMeta?.conversationCount ?? 0,
+        lastError: msg
+      });
+      continue;
+    }
+    if (!(prevMeta !== null && prevMeta.lastError === null && prevMeta.fileSize === lstat.size && Math.abs(prevMeta.fileMtimeMs - lstat.mtimeMs) < 1 && options.forceHostId !== hostId))
+      try {
+        let res = importSingleSnapshot(
+          db,
+          hostId,
+          displayName,
+          fileName,
+          fullPath,
+          lstat
+        );
+        stats.snapshotsImported += 1, stats.conversationsImported += res.importedConversations;
+      } catch (err) {
+        let errMsg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(
+          `[flight-recorder] failed to import remote snapshot ${fileName}: ${errMsg}
+`
+        ), db.upsertRemoteHost({
+          hostId,
+          displayName,
+          sourceFile: fileName,
+          fileSize: lstat.size,
+          fileMtimeMs: lstat.mtimeMs,
+          lastSyncedAtMs: prevMeta?.lastSyncedAtMs ?? Date.now(),
+          conversationCount: prevMeta?.conversationCount ?? 0,
+          lastError: errMsg
+        });
+      }
+  }
+  for (let h of existingHosts)
+    seenHostIds.has(h.hostId) || (db.deleteRemoteHost(h.hostId), stats.hostsRemoved += 1);
+  return stats;
+}
+async function indexRemoteMirrorToSnapshot(options) {
+  let safeHostId = normalizeHostId(options.hostId);
+  if (!safeHostId)
+    throw new Error(
+      `Invalid host ID "${options.hostId}". Use letters, numbers, dots, underscores, or hyphens (not "local" or "all").`
+    );
+  let mirrorGeminiDir = path6.resolve(options.mirrorGeminiDir), mirrorIndexDir = path6.resolve(options.mirrorIndexDir);
+  fs8.mkdirSync(mirrorIndexDir, { recursive: !0, mode: 448 });
+  let brainRoots = [
+    { surface: "antigravity", dir: path6.join(mirrorGeminiDir, "antigravity", "brain") },
+    { surface: "cli", dir: path6.join(mirrorGeminiDir, "antigravity-cli", "brain") },
+    { surface: "ide", dir: path6.join(mirrorGeminiDir, "antigravity-ide", "brain") }
+  ], mirrorDb = new TrackerDatabase(mirrorIndexDir), tmpSnapshotPath = path6.join(
+    mirrorIndexDir,
+    `.export-${safeHostId}-${process.pid}-${Date.now()}.sqlite`
+  );
+  try {
+    let scanStats = await runScan({
+      db: mirrorDb,
+      dataDir: mirrorIndexDir,
+      brainRoots,
+      eventsPath: path6.join(mirrorIndexDir, "__no_events__.jsonl"),
+      fetchSidebarTitles: async () => /* @__PURE__ */ new Map(),
+      isRemoteMirror: !0,
+      remoteHomeDir: options.remoteHomeDir ?? null,
+      skipRemoteSnapshotIngest: !0
+    }), escapedTmp = tmpSnapshotPath.replace(/'/g, "''");
+    if (mirrorDb.db.exec(`VACUUM INTO '${escapedTmp}'`), process.platform !== "win32")
+      try {
+        fs8.chmodSync(tmpSnapshotPath, 384);
+      } catch {
+      }
+    let bytes = fs8.readFileSync(tmpSnapshotPath);
+    if (!isValidSqliteHeader(bytes))
+      throw new Error("Exported mirror snapshot is missing SQLite format 3 header.");
+    let written = writeRemoteSnapshotFile(
+      options.dataDir,
+      safeHostId,
+      bytes,
+      MAX_SNAPSHOT_FILE_BYTES
+    ), countRow = mirrorDb.db.prepare("SELECT COUNT(*) AS cnt FROM conversations").get();
+    return {
+      hostId: safeHostId,
+      snapshotPath: written.filePath,
+      fileSize: written.fileSize,
+      conversationCount: Number(countRow?.cnt ?? 0),
+      transcriptsIndexed: scanStats.transcriptsIndexed,
+      transcriptsSkipped: scanStats.transcriptsSkipped
+    };
+  } finally {
+    try {
+      mirrorDb.close();
+    } catch {
+    }
+    try {
+      fs8.existsSync(tmpSnapshotPath) && fs8.unlinkSync(tmpSnapshotPath);
+    } catch {
+    }
+  }
+}
+
 // src/server/updateCheck.ts
-import fs8 from "node:fs";
-import path6 from "node:path";
+import fs9 from "node:fs";
+import path7 from "node:path";
 
 // src/shared/updateCheck.ts
 var SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i;
@@ -10514,13 +11471,13 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.12.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, checkCache = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.12.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
-    let manifestPath = path6.join(pluginRoot, "plugin.json");
-    if (!fs8.existsSync(manifestPath)) return FALLBACK_PLUGIN_VERSION;
-    let raw = JSON.parse(fs8.readFileSync(manifestPath, "utf8"));
+    let manifestPath = path7.join(pluginRoot, "plugin.json");
+    if (!fs9.existsSync(manifestPath)) return FALLBACK_PLUGIN_VERSION;
+    let raw = JSON.parse(fs9.readFileSync(manifestPath, "utf8"));
     if (typeof raw.version == "string" && parseSemver(raw.version))
       return raw.version.trim().replace(/^v/i, "");
   } catch {
@@ -10530,9 +11487,9 @@ function readInstalledVersion(pluginRoot) {
 function detectInstallMethod(pluginRoot) {
   if (!pluginRoot) return "zip";
   try {
-    if (fs8.existsSync(path6.join(pluginRoot, ".git")))
+    if (fs9.existsSync(path7.join(pluginRoot, ".git")))
       return "git";
-    let dirName = path6.basename(pluginRoot);
+    let dirName = path7.basename(pluginRoot);
     if (/^-?\d{10,}$/.test(dirName))
       return "marketplace";
     for (let marker of [
@@ -10540,11 +11497,11 @@ function detectInstallMethod(pluginRoot) {
       ".antigravity-marketplace",
       "install_metadata.json"
     ])
-      if (fs8.existsSync(path6.join(pluginRoot, marker)))
+      if (fs9.existsSync(path7.join(pluginRoot, marker)))
         return "marketplace";
-    let manifestPath = path6.join(pluginRoot, "plugin.json");
-    if (fs8.existsSync(manifestPath)) {
-      let raw = JSON.parse(fs8.readFileSync(manifestPath, "utf8"));
+    let manifestPath = path7.join(pluginRoot, "plugin.json");
+    if (fs9.existsSync(manifestPath)) {
+      let raw = JSON.parse(fs9.readFileSync(manifestPath, "utf8"));
       if (typeof raw.source == "string" && /(?:marketplace|antigravity-plugins-)/i.test(raw.source))
         return "marketplace";
     }
@@ -10619,57 +11576,114 @@ async function fetchLatestVersionInfo(fetchImpl, timeoutMs) {
   return { ok: !1, message: `GitHub returned HTTP ${relRes.status}.` };
 }
 async function checkForUpdate(opts = {}) {
-  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2, cacheTtlMs = opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS, nowMs = opts.nowMs ?? Date.now(), useCache = cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
-  if (useCache) {
-    let cached = checkCache.get(cacheKey);
-    if (cached && nowMs < cached.expiresAtMs)
-      return cached.result;
-  }
-  let currentVersion = readInstalledVersion(pluginRoot), installMethod = detectInstallMethod(pluginRoot), updateCommand = installMethod === "git" && pluginRoot ? buildGitPullCommand(pluginRoot, platform) : null, baseResult = {
+  let pluginRoot = opts.pluginRoot ?? null, platform = opts.platform ?? process.platform, fetchImpl = opts.fetchImpl ?? globalThis.fetch, timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS2, force = !!opts.force, store = opts.store, cacheTtlMs = opts.cacheTtlMs !== void 0 ? opts.cacheTtlMs : store ? DEFAULT_AUTO_CACHE_TTL_MS : DEFAULT_CACHE_TTL_MS, errorBackoffMs = opts.errorBackoffMs ?? DEFAULT_ERROR_BACKOFF_MS, nowMs = opts.nowMs ?? Date.now(), currentVersion = readInstalledVersion(pluginRoot), installMethod = detectInstallMethod(pluginRoot), updateCommand = installMethod === "git" && pluginRoot ? buildGitPullCommand(pluginRoot, platform) : null, dismissedVersion = store ? store.getDismissedVersion() : null, baseResult = {
     currentVersion,
     installMethod,
     pluginRoot,
     updateCommand,
     repoUrl: REPO_URL,
-    checkedAtMs: nowMs
+    checkedAtMs: nowMs,
+    dismissedVersion
   };
-  try {
-    let fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
-    if (!fetched.ok)
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: fetched.message
-      };
-    let cmp = compareSemver(currentVersion, fetched.latestVersion);
-    if (cmp === null)
-      return {
-        ...baseResult,
-        status: "error",
-        latestVersion: null,
-        message: "Unable to compare installed and remote versions."
-      };
-    let result = {
-      ...baseResult,
-      status: cmp < 0 ? "update_available" : "up_to_date",
-      latestVersion: fetched.latestVersion,
-      releaseUrl: fetched.releaseUrl,
-      source: fetched.source
-    };
-    return useCache && checkCache.set(cacheKey, {
-      expiresAtMs: nowMs + cacheTtlMs,
-      result
-    }), result;
-  } catch (err) {
-    let name = err instanceof Error ? err.name : "";
+  if (!force && store?.isAutoCheckEnabled && !store.isAutoCheckEnabled())
     return {
       ...baseResult,
-      status: "error",
+      status: "disabled",
       latestVersion: null,
-      message: name === "TimeoutError" || name === "AbortError" ? "Request timed out." : "Could not reach GitHub (offline or blocked)."
+      cached: !1
     };
+  if (!force && store) {
+    if (cacheTtlMs > 0) {
+      let cachedEntry = store.getCache();
+      if (cachedEntry && parseSemver(cachedEntry.latestVersion) && nowMs >= cachedEntry.checkedAtMs && nowMs - cachedEntry.checkedAtMs < cacheTtlMs) {
+        let cmp = compareSemver(currentVersion, cachedEntry.latestVersion);
+        if (cmp !== null)
+          return {
+            ...baseResult,
+            status: cmp < 0 ? "update_available" : "up_to_date",
+            latestVersion: cachedEntry.latestVersion,
+            releaseUrl: cachedEntry.releaseUrl,
+            source: cachedEntry.source,
+            checkedAtMs: cachedEntry.checkedAtMs,
+            cached: !0
+          };
+      }
+    }
+    if (errorBackoffMs > 0) {
+      let errAt = store.getErrorAtMs();
+      if (errAt !== null && nowMs >= errAt && nowMs - errAt < errorBackoffMs)
+        return {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          checkedAtMs: errAt,
+          cached: !0,
+          message: "Recent update check failed; retrying later."
+        };
+    }
   }
+  let useMemoryCache = !force && !store && cacheTtlMs > 0 && fetchImpl === globalThis.fetch, cacheKey = `${pluginRoot ?? ""}::${platform}`;
+  if (useMemoryCache) {
+    let cached = checkCache.get(cacheKey);
+    if (cached && nowMs < cached.expiresAtMs)
+      return cached.result;
+  }
+  let inFlightKey = `${pluginRoot ?? ""}::${platform}::${force ? "force" : "auto"}`, existingInFlight = inFlightChecks.get(inFlightKey);
+  if (existingInFlight)
+    return existingInFlight;
+  let promise = (async () => {
+    try {
+      let fetched = await fetchLatestVersionInfo(fetchImpl, timeoutMs);
+      if (!fetched.ok)
+        return store && store.saveErrorAtMs(nowMs), {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          message: fetched.message,
+          cached: !1
+        };
+      let cmp = compareSemver(currentVersion, fetched.latestVersion);
+      if (cmp === null)
+        return store && store.saveErrorAtMs(nowMs), {
+          ...baseResult,
+          status: "error",
+          latestVersion: null,
+          message: "Unable to compare installed and remote versions.",
+          cached: !1
+        };
+      store && (store.saveCache({
+        checkedAtMs: nowMs,
+        latestVersion: fetched.latestVersion,
+        releaseUrl: fetched.releaseUrl,
+        source: fetched.source
+      }), store.saveErrorAtMs(null));
+      let result = {
+        ...baseResult,
+        status: cmp < 0 ? "update_available" : "up_to_date",
+        latestVersion: fetched.latestVersion,
+        releaseUrl: fetched.releaseUrl,
+        source: fetched.source,
+        cached: !1
+      };
+      return useMemoryCache && checkCache.set(cacheKey, {
+        expiresAtMs: nowMs + cacheTtlMs,
+        result
+      }), result;
+    } catch (err) {
+      store && store.saveErrorAtMs(nowMs);
+      let name = err instanceof Error ? err.name : "";
+      return {
+        ...baseResult,
+        status: "error",
+        latestVersion: null,
+        message: name === "TimeoutError" || name === "AbortError" ? "Request timed out." : "Could not reach GitHub (offline or blocked).",
+        cached: !1
+      };
+    } finally {
+      inFlightChecks.delete(inFlightKey);
+    }
+  })();
+  return inFlightChecks.set(inFlightKey, promise), promise;
 }
 
 // src/server/appService.ts
@@ -10682,12 +11696,14 @@ var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"])
   outputPer1M: external_exports.number().finite().min(0).max(1e5),
   enabled: external_exports.boolean(),
   retired: external_exports.boolean().optional()
-}), dashboardQueryShape = {
+}), hostIdSchema = external_exports.string().max(64).optional(), dashboardQueryShape = {
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema,
-  skipScan: external_exports.boolean().optional()
+  skipScan: external_exports.boolean().optional(),
+  hostId: hostIdSchema
 }, DashboardQuerySchema = external_exports.object(dashboardQueryShape), projectDetailQueryShape = {
   projectPath: external_exports.string().min(1).max(2048),
+  hostId: hostIdSchema,
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
 }, ProjectDetailQuerySchema = external_exports.object(projectDetailQueryShape), chatDetailQueryShape = {
@@ -10695,18 +11711,66 @@ var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"])
 }, ChatDetailQuerySchema = external_exports.object(chatDetailQueryShape), rescanQueryShape = {
   timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema,
-  onlyIfChanged: external_exports.boolean().optional()
+  onlyIfChanged: external_exports.boolean().optional(),
+  hostId: hostIdSchema
 }, RescanQuerySchema = external_exports.object(rescanQueryShape), updatePricingShape = {
   rules: external_exports.array(pricingRuleSchema).max(100),
   billingPlan: billingPlanSchema,
   timeRange: timeRangeSchema,
-  sinceMs: sinceMsSchema
+  sinceMs: sinceMsSchema,
+  hostId: hostIdSchema
 }, UpdatePricingSchema = external_exports.object(updatePricingShape), assignProjectShape = {
   conversationId: external_exports.string().min(1).max(128),
   projectPath: external_exports.string().max(1024),
   timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema,
+  hostId: hostIdSchema
+}, AssignProjectSchema = external_exports.object(assignProjectShape), importRemoteSnapshotShape = {
+  hostId: external_exports.string().trim().min(1).max(80),
+  displayName: external_exports.string().trim().max(80).optional(),
+  sqliteBase64: external_exports.string().min(1).max(45e6),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
   sinceMs: sinceMsSchema
-}, AssignProjectSchema = external_exports.object(assignProjectShape), startConversationShape = {
+}, ImportRemoteSnapshotSchema = external_exports.object(importRemoteSnapshotShape), removeRemoteHostShape = {
+  hostId: external_exports.string().trim().min(1).max(80),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, RemoveRemoteHostSchema = external_exports.object(removeRemoteHostShape), saveRemoteHostConfigShape = {
+  sshTarget: external_exports.string().trim().min(1).max(256),
+  hostId: external_exports.string().trim().max(80).optional(),
+  mode: external_exports.enum(["auto", "raw", "sqlite"]).optional(),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, SaveRemoteHostConfigSchema = external_exports.object(saveRemoteHostConfigShape), deleteRemoteHostConfigShape = {
+  hostId: external_exports.string().trim().min(1).max(80),
+  hostFilter: hostIdSchema,
+  timeRange: timeRangeSchema,
+  sinceMs: sinceMsSchema
+}, DeleteRemoteHostConfigSchema = external_exports.object(deleteRemoteHostConfigShape), CheckUpdateSchema = external_exports.object({
+  force: external_exports.boolean().optional()
+}), DismissUpdateSchema = external_exports.object({
+  version: external_exports.string().trim().min(1).max(64)
+}), UpdatePreferencesSchema = external_exports.object({
+  autoUpdateCheckEnabled: external_exports.boolean()
+});
+function createDbUpdateCheckStore(db) {
+  return {
+    getCache: () => db.getUpdateCheckCache(),
+    saveCache: (entry) => db.saveUpdateCheckCache(entry),
+    getErrorAtMs: () => db.getUpdateCheckErrorAtMs(),
+    saveErrorAtMs: (tsMs) => db.saveUpdateCheckErrorAtMs(tsMs),
+    getDismissedVersion: () => db.getDismissedUpdateVersion(),
+    saveDismissedVersion: (version) => db.saveDismissedUpdateVersion(version),
+    isAutoCheckEnabled: () => db.getAutoUpdateCheckEnabled()
+  };
+}
+function resolveSyncScriptPath(pluginRoot) {
+  return pluginRoot && pluginRoot.trim() ? path8.join(path8.resolve(pluginRoot), "scripts", "sync-remote.mjs") : path8.resolve(import.meta.dirname, "..", "..", "scripts", "sync-remote.mjs");
+}
+var startConversationShape = {
   prompt: external_exports.string().trim().min(1).max(16e3),
   title: external_exports.string().trim().max(160).optional(),
   sourceConversationId: external_exports.string().trim().max(256).optional(),
@@ -10719,16 +11783,27 @@ var timeRangeSchema = external_exports.enum(["5h", "today", "7d", "30d", "all"])
 };
 function readUiHtml(uiHtmlPath) {
   let overridePath = process.env.FLIGHT_RECORDER_APP_HTML, target = overridePath && overridePath.trim() ? overridePath.trim() : uiHtmlPath;
-  if (fs9.existsSync(target)) {
-    let html = fs9.readFileSync(target, "utf8");
+  if (fs10.existsSync(target)) {
+    let html = fs10.readFileSync(target, "utf8");
     if (html.trim().length > 0) return html;
   }
   return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Flight Recorder</h3><p>UI bundle not found at ${target}. Run <code>npm run build</code>.</p></body></html>`;
 }
+var BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+function decodeStrictBase64(raw) {
+  let cleaned = raw.replace(/\s+/g, "");
+  if (!cleaned || cleaned.length % 4 !== 0 || !BASE64_BODY_RE.test(cleaned))
+    throw new AppServiceError("Invalid base64 snapshot payload.", 400);
+  return Buffer.from(cleaned, "base64");
+}
 function createTrackerAppService(ctx) {
   let isStartConversationAvailable = () => !!ctx.createConversation || canUseConversationService(), attachCapabilities = (dashboard) => ({
     ...dashboard,
-    canStartConversation: isStartConversationAvailable()
+    canStartConversation: isStartConversationAvailable(),
+    remotesDir: getRemotesDir(ctx.dataDir),
+    savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
+    syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
+    autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
   }), scanNow = async () => runScan({
     db: ctx.db,
     dataDir: ctx.dataDir,
@@ -10742,18 +11817,21 @@ function createTrackerAppService(ctx) {
       return input.skipScan || await scanNow(), attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
     },
     async getProjectDetail(input) {
       let detail = buildProjectDetail(ctx.db, input.projectPath, {
         preset: input.timeRange,
-        sinceMs: input.sinceMs
+        sinceMs: input.sinceMs,
+        hostId: input.hostId
       });
       if (detail || (await scanNow(), detail = buildProjectDetail(ctx.db, input.projectPath, {
         preset: input.timeRange,
-        sinceMs: input.sinceMs
+        sinceMs: input.sinceMs,
+        hostId: input.hostId
       })), !detail)
         throw new AppServiceError(`Project not found: ${input.projectPath}`, 404);
       return detail;
@@ -10768,7 +11846,7 @@ function createTrackerAppService(ctx) {
       return detail;
     },
     async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0;
+      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -10778,7 +11856,8 @@ function createTrackerAppService(ctx) {
       let dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       );
       return {
@@ -10792,7 +11871,8 @@ function createTrackerAppService(ctx) {
       return input.billingPlan && ctx.db.saveBillingPlan(input.billingPlan), ctx.db.savePricingRules(input.rules), { dashboard: attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       ) };
     },
@@ -10804,7 +11884,8 @@ function createTrackerAppService(ctx) {
       let dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
-          sinceMs: input.sinceMs
+          sinceMs: input.sinceMs,
+          hostId: input.hostId
         })
       ), chatDetail = buildConversationDetail(ctx.db, input.conversationId);
       return {
@@ -10812,8 +11893,18 @@ function createTrackerAppService(ctx) {
         chatDetail
       };
     },
-    async checkUpdate() {
-      return checkForUpdate({ pluginRoot: ctx.pluginRoot });
+    async checkUpdate(input) {
+      return checkForUpdate({
+        pluginRoot: ctx.pluginRoot,
+        force: !!input?.force,
+        store: createDbUpdateCheckStore(ctx.db)
+      });
+    },
+    async dismissUpdate(input) {
+      return ctx.db.saveDismissedUpdateVersion(input.version), { ok: !0, dismissedVersion: input.version };
+    },
+    async setUpdatePreferences(input) {
+      return ctx.db.saveAutoUpdateCheckEnabled(input.autoUpdateCheckEnabled), { ok: !0, autoUpdateCheckEnabled: input.autoUpdateCheckEnabled };
     },
     async startConversation(input) {
       if (!isStartConversationAvailable())
@@ -10821,16 +11912,21 @@ function createTrackerAppService(ctx) {
           "Starting a new conversation is unavailable outside Antigravity.",
           503
         );
-      let lookupConvId = input.sourceConversationId?.trim() || "";
-      if (!lookupConvId && input.projectPath && !isVirtualProjectPath(input.projectPath)) {
+      let lookupConvId = input.sourceConversationId?.trim() || "", isLookupRemote = !1;
+      if (lookupConvId) {
+        let rec = ctx.db.getConversationRecord(lookupConvId);
+        rec && isRemoteHost(rec.hostId) && (isLookupRemote = !0);
+      } else if (input.projectPath && !isVirtualProjectPath(input.projectPath)) {
         let targetPath = input.projectPath.trim();
-        lookupConvId = ctx.db.getAllConversationRecords().filter((r) => r.projectPath === targetPath).sort((a, b) => {
+        lookupConvId = ctx.db.getAllConversationRecords().filter(
+          (r) => r.projectPath === targetPath && (!r.hostId || r.hostId === LOCAL_HOST_ID)
+        ).sort((a, b) => {
           let aRoot = a.parentConversationId ? 0 : 1, bRoot = b.parentConversationId ? 0 : 1;
           return aRoot !== bRoot ? bRoot - aRoot : b.endedAtMs - a.endedAtMs;
         })[0]?.conversationId ?? "";
       }
       let projectMeta = null;
-      if (lookupConvId)
+      if (lookupConvId && !isLookupRemote)
         try {
           projectMeta = await (ctx.fetchConversationMeta ?? fetchConversationProjectMeta)(lookupConvId);
         } catch {
@@ -10855,18 +11951,145 @@ function createTrackerAppService(ctx) {
           502
         );
       }
+    },
+    async importRemoteSnapshot(input) {
+      let safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId)
+        throw new AppServiceError(
+          `Invalid host ID "${input.hostId}". Use letters, numbers, dots, underscores, or hyphens (not "local" or "all").`,
+          400
+        );
+      let bytes = decodeStrictBase64(input.sqliteBase64);
+      if (bytes.length > MAX_UPLOAD_DECODED_BYTES)
+        throw new AppServiceError(
+          `Snapshot exceeds the ${Math.round(MAX_UPLOAD_DECODED_BYTES / (1024 * 1024))} MiB upload limit. Use scripts/sync-remote.mjs or scp instead.`,
+          400
+        );
+      if (!isValidSqliteHeader(bytes))
+        throw new AppServiceError(
+          "File is not a valid SQLite database (missing SQLite format 3 header).",
+          400
+        );
+      try {
+        writeRemoteSnapshotFile(ctx.dataDir, safeHostId, bytes);
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+      let displayNameOverrides = /* @__PURE__ */ new Map();
+      displayNameOverrides.set(
+        safeHostId,
+        formatHostLabel(safeHostId, input.displayName)
+      );
+      let scanStats = ingestRemoteSnapshots(ctx.db, ctx.dataDir, {
+        forceHostId: safeHostId,
+        displayNameOverrides
+      }), hostInfo = ctx.db.getRemoteHosts().find((h) => h.hostId === safeHostId);
+      if (!hostInfo || hostInfo.lastError) {
+        let msg = hostInfo?.lastError ?? "Failed to import remote snapshot.";
+        removeRemoteSnapshotFile(ctx.dataDir, safeHostId);
+        try {
+          ctx.db.deleteRemoteHost(safeHostId);
+        } catch {
+        }
+        throw new AppServiceError(msg, 400);
+      }
+      let dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return {
+        host: hostInfo,
+        importedCount: scanStats.conversationsImported,
+        dashboard
+      };
+    },
+    async removeRemoteHost(input) {
+      let safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId)
+        throw new AppServiceError(
+          `Invalid remote host ID "${input.hostId}".`,
+          400
+        );
+      removeRemoteSnapshotFile(ctx.dataDir, safeHostId), ctx.db.deleteRemoteHost(safeHostId);
+      let nextHostFilter = input.hostFilter === safeHostId ? "all" : input.hostFilter, dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: nextHostFilter
+        })
+      );
+      return {
+        removedHostId: safeHostId,
+        dashboard
+      };
+    },
+    async saveRemoteHostConfig(input) {
+      let saved;
+      try {
+        saved = saveRemoteHostConfig(ctx.dataDir, {
+          sshTarget: input.sshTarget,
+          hostId: input.hostId,
+          mode: input.mode ?? "raw"
+        }).saved;
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+      let dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return { saved, dashboard };
+    },
+    async deleteRemoteHostConfig(input) {
+      let safeHostId = normalizeHostId(input.hostId);
+      if (!safeHostId)
+        throw new AppServiceError(
+          `Invalid remote host ID "${input.hostId}".`,
+          400
+        );
+      try {
+        deleteRemoteHostConfig(ctx.dataDir, safeHostId);
+      } catch (err) {
+        throw new AppServiceError(
+          err instanceof Error ? err.message : String(err),
+          400
+        );
+      }
+      let dashboard = attachCapabilities(
+        buildDashboardData(ctx.db, {
+          preset: input.timeRange,
+          sinceMs: input.sinceMs,
+          hostId: input.hostFilter
+        })
+      );
+      return {
+        removedHostId: safeHostId,
+        dashboard
+      };
     }
   };
 }
 
 // src/server/dataDir.ts
-import fs10 from "node:fs";
-import { createRequire as createRequire3 } from "node:module";
+import fs11 from "node:fs";
+import { createRequire as createRequire4 } from "node:module";
 import os3 from "node:os";
-import path7 from "node:path";
+import path9 from "node:path";
 var CANONICAL_DATA_DIR_NAME = "flight-recorder", UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/, DEFAULT_LOCK_STALE_MS = 3e4, DEFAULT_LOCK_WAIT_TIMEOUT_MS = 3e3, LOCK_POLL_INTERVAL_MS = 50;
-function loadDatabaseSync3() {
-  let req = createRequire3(import.meta.url), origEmit = process.emitWarning;
+function loadDatabaseSync4() {
+  let req = createRequire4(import.meta.url), origEmit = process.emitWarning;
   process.emitWarning = ((warning, ...args) => {
     let msg = typeof warning == "string" ? warning : warning?.message ?? "";
     if (!((typeof args[0] == "string" ? args[0] : args[0]?.type ?? warning?.name ?? "") === "ExperimentalWarning" && /sqlite/i.test(msg)))
@@ -10899,18 +12122,18 @@ function parseCliDataDir(argv) {
 function getOsUserDataDir(options = {}) {
   let platform = options.platform ?? process.platform, env = options.env ?? process.env, homeDir = options.homeDir ?? os3.homedir();
   if (platform === "darwin")
-    return path7.posix.join(
+    return path9.posix.join(
       homeDir,
       "Library",
       "Application Support",
       CANONICAL_DATA_DIR_NAME
     );
   if (platform === "win32") {
-    let baseDir2 = isValidExpandedPath(env.LOCALAPPDATA) ? env.LOCALAPPDATA.trim() : path7.win32.join(homeDir, "AppData", "Local");
-    return path7.win32.join(baseDir2, CANONICAL_DATA_DIR_NAME);
+    let baseDir2 = isValidExpandedPath(env.LOCALAPPDATA) ? env.LOCALAPPDATA.trim() : path9.win32.join(homeDir, "AppData", "Local");
+    return path9.win32.join(baseDir2, CANONICAL_DATA_DIR_NAME);
   }
-  let rawXdg = env.XDG_DATA_HOME, baseDir = isValidExpandedPath(rawXdg) && path7.posix.isAbsolute(rawXdg.trim()) ? rawXdg.trim() : path7.posix.join(homeDir, ".local", "share");
-  return path7.posix.join(baseDir, CANONICAL_DATA_DIR_NAME);
+  let rawXdg = env.XDG_DATA_HOME, baseDir = isValidExpandedPath(rawXdg) && path9.posix.isAbsolute(rawXdg.trim()) ? rawXdg.trim() : path9.posix.join(homeDir, ".local", "share");
+  return path9.posix.join(baseDir, CANONICAL_DATA_DIR_NAME);
 }
 function resolveDataDirWithMeta(options = {}) {
   let argv = options.argv ?? [], env = options.env ?? process.env, cliDir = parseCliDataDir(argv);
@@ -10927,7 +12150,7 @@ function resolveDataDirWithMeta(options = {}) {
   };
 }
 function normalizeComparisonPath(p) {
-  let resolved = path7.resolve(p);
+  let resolved = path9.resolve(p);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 function deriveAppDataRootFromSidecarDir(sidecarDataDir) {
@@ -10941,7 +12164,7 @@ function discoverLegacyDataDirs(options = {}) {
     "antigravity-plugin-tracker"
   ];
   if (options.pluginRoot) {
-    let base = path7.basename(options.pluginRoot).trim();
+    let base = path9.basename(options.pluginRoot).trim();
     base && !pluginNames.includes(base) && pluginNames.push(base);
   }
   let rawCandidates = [];
@@ -10951,15 +12174,15 @@ function discoverLegacyDataDirs(options = {}) {
     let appDataRoot = deriveAppDataRootFromSidecarDir(sidecarExecDir);
     if (appDataRoot)
       for (let name of pluginNames)
-        rawCandidates.push(path7.join(appDataRoot, "plugin_data", name));
+        rawCandidates.push(path9.join(appDataRoot, "plugin_data", name));
   }
   for (let name of pluginNames)
     rawCandidates.push(
-      path7.join(homeDir, ".gemini", "antigravity", "plugin_data", name)
+      path9.join(homeDir, ".gemini", "antigravity", "plugin_data", name)
     );
   for (let name of pluginNames)
     rawCandidates.push(
-      path7.join(
+      path9.join(
         homeDir,
         ".gemini",
         "antigravity",
@@ -10969,20 +12192,20 @@ function discoverLegacyDataDirs(options = {}) {
         "data"
       )
     );
-  if (rawCandidates.push(path7.join(homeDir, ".gemini", "flight-recorder-data")), options.extraDirs)
+  if (rawCandidates.push(path9.join(homeDir, ".gemini", "flight-recorder-data")), options.extraDirs)
     for (let extra of options.extraDirs)
       isValidExpandedPath(extra) && rawCandidates.push(extra.trim());
   let excludedNorm = options.excludeDir ? normalizeComparisonPath(options.excludeDir) : null, seen = /* @__PURE__ */ new Set(), result = [];
   for (let candidate of rawCandidates) {
-    let resolved = path7.resolve(candidate), key = normalizeComparisonPath(resolved);
+    let resolved = path9.resolve(candidate), key = normalizeComparisonPath(resolved);
     excludedNorm && key === excludedNorm || seen.has(key) || (seen.add(key), result.push(resolved));
   }
   return result;
 }
 function getFileMtimeMs(filePath) {
   try {
-    if (!fs10.existsSync(filePath)) return 0;
-    let st = fs10.statSync(filePath);
+    if (!fs11.existsSync(filePath)) return 0;
+    let st = fs11.statSync(filePath);
     return st.isFile() ? st.mtimeMs : 0;
   } catch {
     return 0;
@@ -10991,18 +12214,18 @@ function getFileMtimeMs(filePath) {
 function selectBestLegacySource(candidates) {
   let bestDbDir = null, bestDbMtime = 0, bestEventsDir = null, bestEventsMtime = 0;
   for (let dir of candidates) {
-    let dbPath = path7.join(dir, "tracker.sqlite"), walPath = `${dbPath}-wal`, dbMtime = getFileMtimeMs(dbPath);
+    let dbPath = path9.join(dir, "tracker.sqlite"), walPath = `${dbPath}-wal`, dbMtime = getFileMtimeMs(dbPath);
     if (dbMtime > 0) {
       let effectiveDbMtime = Math.max(dbMtime, getFileMtimeMs(walPath));
       effectiveDbMtime > bestDbMtime && (bestDbMtime = effectiveDbMtime, bestDbDir = dir);
     }
-    let eventsMtime = getFileMtimeMs(path7.join(dir, "events.jsonl"));
+    let eventsMtime = getFileMtimeMs(path9.join(dir, "events.jsonl"));
     eventsMtime > 0 && eventsMtime > bestEventsMtime && (bestEventsMtime = eventsMtime, bestEventsDir = dir);
   }
   return bestDbDir ? {
     dir: bestDbDir,
     hasDb: !0,
-    hasEvents: getFileMtimeMs(path7.join(bestDbDir, "events.jsonl")) > 0
+    hasEvents: getFileMtimeMs(path9.join(bestDbDir, "events.jsonl")) > 0
   } : bestEventsDir ? {
     dir: bestEventsDir,
     hasDb: !1,
@@ -11016,21 +12239,21 @@ function tryAcquireMigrationLock(lockPath, lockStaleMs, lockWaitTimeoutMs) {
   let deadline = Date.now() + lockWaitTimeoutMs;
   for (; ; )
     try {
-      let fd = fs10.openSync(lockPath, "wx", 384);
+      let fd = fs11.openSync(lockPath, "wx", 384);
       try {
-        fs10.writeFileSync(fd, `${process.pid}
+        fs11.writeFileSync(fd, `${process.pid}
 `, "utf8");
       } finally {
-        fs10.closeSync(fd);
+        fs11.closeSync(fd);
       }
       return !0;
     } catch (err) {
       if ((err && typeof err == "object" ? err.code : void 0) !== "EEXIST")
         throw err;
       try {
-        let st = fs10.statSync(lockPath);
+        let st = fs11.statSync(lockPath);
         if (Date.now() - st.mtimeMs > lockStaleMs) {
-          fs10.rmSync(lockPath, { force: !0 });
+          fs11.rmSync(lockPath, { force: !0 });
           continue;
         }
       } catch {
@@ -11044,25 +12267,25 @@ function tryAcquireMigrationLock(lockPath, lockStaleMs, lockWaitTimeoutMs) {
 function tightenPosixMode(targetPath, mode) {
   if (process.platform !== "win32")
     try {
-      fs10.existsSync(targetPath) && fs10.chmodSync(targetPath, mode);
+      fs11.existsSync(targetPath) && fs11.chmodSync(targetPath, mode);
     } catch {
     }
 }
 function atomicReplaceFile(srcPath, destPath) {
   try {
-    fs10.renameSync(srcPath, destPath);
+    fs11.renameSync(srcPath, destPath);
   } catch (err) {
     if ((err && typeof err == "object" ? err.code : void 0) === "EXDEV") {
-      fs10.copyFileSync(srcPath, destPath), fs10.rmSync(srcPath, { force: !0 });
+      fs11.copyFileSync(srcPath, destPath), fs11.rmSync(srcPath, { force: !0 });
       return;
     }
     throw err;
   }
 }
 function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
-  let resolvedTarget = path7.resolve(targetDataDir), targetDbPath = path7.join(resolvedTarget, "tracker.sqlite"), targetEventsPath = path7.join(resolvedTarget, "events.jsonl");
+  let resolvedTarget = path9.resolve(targetDataDir), targetDbPath = path9.join(resolvedTarget, "tracker.sqlite"), targetEventsPath = path9.join(resolvedTarget, "events.jsonl");
   try {
-    if (fs10.mkdirSync(resolvedTarget, { recursive: !0, mode: 448 }), tightenPosixMode(resolvedTarget, 448), fs10.existsSync(targetDbPath))
+    if (fs11.mkdirSync(resolvedTarget, { recursive: !0, mode: 448 }), tightenPosixMode(resolvedTarget, 448), fs11.existsSync(targetDbPath))
       return {
         migrated: !1,
         sourceDir: null,
@@ -11070,7 +12293,7 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
         copiedEvents: !1,
         reason: "already_exists"
       };
-    let lockPath = path7.join(resolvedTarget, ".migration.lock"), lockStaleMs = options.lockStaleMs ?? DEFAULT_LOCK_STALE_MS, lockWaitTimeoutMs = options.lockWaitTimeoutMs ?? DEFAULT_LOCK_WAIT_TIMEOUT_MS;
+    let lockPath = path9.join(resolvedTarget, ".migration.lock"), lockStaleMs = options.lockStaleMs ?? DEFAULT_LOCK_STALE_MS, lockWaitTimeoutMs = options.lockWaitTimeoutMs ?? DEFAULT_LOCK_WAIT_TIMEOUT_MS;
     if (!tryAcquireMigrationLock(lockPath, lockStaleMs, lockWaitTimeoutMs))
       return {
         migrated: !1,
@@ -11079,12 +12302,12 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
         copiedEvents: !1,
         reason: "lock_timeout"
       };
-    let stageDir = path7.join(
+    let stageDir = path9.join(
       resolvedTarget,
       `.migration-stage-${process.pid}-${Date.now()}`
     ), sourceDir = null;
     try {
-      if (fs10.existsSync(targetDbPath))
+      if (fs11.existsSync(targetDbPath))
         return {
           migrated: !1,
           sourceDir: null,
@@ -11094,7 +12317,7 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
         };
       let excludedNorm = normalizeComparisonPath(resolvedTarget), candidates = options.legacyCandidateDirs ? Array.from(
         new Set(
-          options.legacyCandidateDirs.filter((d) => isValidExpandedPath(d)).map((d) => path7.resolve(d.trim())).filter((d) => normalizeComparisonPath(d) !== excludedNorm)
+          options.legacyCandidateDirs.filter((d) => isValidExpandedPath(d)).map((d) => path9.resolve(d.trim())).filter((d) => normalizeComparisonPath(d) !== excludedNorm)
         )
       ) : discoverLegacyDataDirs({
         env: options.env,
@@ -11111,16 +12334,16 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
           reason: "no_legacy_data"
         };
       sourceDir = best.dir;
-      let legacyDbPath = path7.join(sourceDir, "tracker.sqlite"), legacyEventsPath = path7.join(sourceDir, "events.jsonl");
-      fs10.mkdirSync(stageDir, { recursive: !0, mode: 448 });
-      let stagedDbPath = path7.join(stageDir, "tracker.sqlite"), copiedDb = !1;
+      let legacyDbPath = path9.join(sourceDir, "tracker.sqlite"), legacyEventsPath = path9.join(sourceDir, "events.jsonl");
+      fs11.mkdirSync(stageDir, { recursive: !0, mode: 448 });
+      let stagedDbPath = path9.join(stageDir, "tracker.sqlite"), copiedDb = !1;
       if (best.hasDb) {
-        fs10.copyFileSync(legacyDbPath, stagedDbPath);
+        fs11.copyFileSync(legacyDbPath, stagedDbPath);
         for (let suffix of ["-wal", "-shm"]) {
           let sidecarSrc = `${legacyDbPath}${suffix}`;
-          fs10.existsSync(sidecarSrc) && fs10.copyFileSync(sidecarSrc, `${stagedDbPath}${suffix}`);
+          fs11.existsSync(sidecarSrc) && fs11.copyFileSync(sidecarSrc, `${stagedDbPath}${suffix}`);
         }
-        let DatabaseSync3 = loadDatabaseSync3(), stagedDb = new DatabaseSync3(stagedDbPath);
+        let DatabaseSync4 = loadDatabaseSync4(), stagedDb = new DatabaseSync4(stagedDbPath);
         try {
           stagedDb.exec("PRAGMA busy_timeout = 5000;");
           let qcRow = stagedDb.prepare("PRAGMA quick_check;").get(), qcVal = qcRow ? Object.values(qcRow)[0] : null;
@@ -11147,15 +12370,15 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
         }
         tightenPosixMode(stagedDbPath, 384), copiedDb = !0;
       }
-      let copiedEvents = !1, stagedEventsPath = path7.join(stageDir, "events.jsonl");
+      let copiedEvents = !1, stagedEventsPath = path9.join(stageDir, "events.jsonl");
       if (best.hasEvents) {
-        let legacyBuf = fs10.readFileSync(legacyEventsPath);
-        if (fs10.existsSync(targetEventsPath)) {
-          let existingTargetBuf = fs10.readFileSync(targetEventsPath), mergedBuf = legacyBuf.length > 0 && existingTargetBuf.length > 0 && legacyBuf[legacyBuf.length - 1] !== 10 ? Buffer.concat([legacyBuf, Buffer.from(`
+        let legacyBuf = fs11.readFileSync(legacyEventsPath);
+        if (fs11.existsSync(targetEventsPath)) {
+          let existingTargetBuf = fs11.readFileSync(targetEventsPath), mergedBuf = legacyBuf.length > 0 && existingTargetBuf.length > 0 && legacyBuf[legacyBuf.length - 1] !== 10 ? Buffer.concat([legacyBuf, Buffer.from(`
 `, "utf8"), existingTargetBuf]) : Buffer.concat([legacyBuf, existingTargetBuf]);
-          fs10.writeFileSync(stagedEventsPath, mergedBuf, { mode: 384 });
+          fs11.writeFileSync(stagedEventsPath, mergedBuf, { mode: 384 });
         } else
-          fs10.writeFileSync(stagedEventsPath, legacyBuf, { mode: 384 });
+          fs11.writeFileSync(stagedEventsPath, legacyBuf, { mode: 384 });
         tightenPosixMode(stagedEventsPath, 384), copiedEvents = !0;
       }
       return copiedDb && (atomicReplaceFile(stagedDbPath, targetDbPath), tightenPosixMode(targetDbPath, 384)), copiedEvents && (atomicReplaceFile(stagedEventsPath, targetEventsPath), tightenPosixMode(targetEventsPath, 384)), {
@@ -11176,11 +12399,11 @@ function migrateLegacyDataDirIfNeeded(targetDataDir, options = {}) {
       };
     } finally {
       try {
-        fs10.rmSync(stageDir, { recursive: !0, force: !0 });
+        fs11.rmSync(stageDir, { recursive: !0, force: !0 });
       } catch {
       }
       try {
-        fs10.rmSync(lockPath, { force: !0 });
+        fs11.rmSync(lockPath, { force: !0 });
       } catch {
       }
     }
@@ -11215,9 +12438,9 @@ function resolveAndPrepareDataDir(options = {}) {
 }
 
 // src/server/hostTheme.ts
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import os4 from "node:os";
-import path8 from "node:path";
+import path10 from "node:path";
 var BUILT_IN_THEMES = {
   light: {
     "Default Light": { background: "#F9F9F9", foreground: "#101010", primary: "#007acc" },
@@ -11248,7 +12471,7 @@ var BUILT_IN_THEMES = {
 };
 function defaultAppStoragePath(platform = process.platform, homeDir = os4.homedir(), env = process.env) {
   if (platform === "darwin")
-    return path8.join(
+    return path10.join(
       homeDir,
       "Library",
       "Application Support",
@@ -11256,16 +12479,16 @@ function defaultAppStoragePath(platform = process.platform, homeDir = os4.homedi
       "app_storage.json"
     );
   if (platform === "win32") {
-    let appData = env.APPDATA || path8.join(homeDir, "AppData", "Roaming");
-    return path8.join(appData, "Antigravity", "app_storage.json");
+    let appData = env.APPDATA || path10.join(homeDir, "AppData", "Roaming");
+    return path10.join(appData, "Antigravity", "app_storage.json");
   }
-  let xdg = env.XDG_CONFIG_HOME || path8.join(homeDir, ".config");
-  return path8.join(xdg, "Antigravity", "app_storage.json");
+  let xdg = env.XDG_CONFIG_HOME || path10.join(homeDir, ".config");
+  return path10.join(xdg, "Antigravity", "app_storage.json");
 }
 function readJsonFileSafe(filePath) {
   try {
-    if (!fs11.existsSync(filePath)) return null;
-    let raw = fs11.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""), parsed = JSON.parse(raw);
+    if (!fs12.existsSync(filePath)) return null;
+    let raw = fs12.readFileSync(filePath, "utf8").replace(/^\uFEFF/, ""), parsed = JSON.parse(raw);
     if (parsed && typeof parsed == "object" && !Array.isArray(parsed))
       return parsed;
   } catch {
@@ -11350,7 +12573,7 @@ function resolvePaletteForMode(mode, userSettings, storage, highContrast) {
   } : { presetName: presetName || null, cssVariables: {} };
 }
 function resolveHostTheme(options = {}) {
-  let homeDir = options.homeDir ?? os4.homedir(), configPath = options.configJsonPath ?? path8.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
+  let homeDir = options.homeDir ?? os4.homedir(), configPath = options.configJsonPath ?? path10.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
   rawMode === 1 || rawMode === "1" || rawMode === "THEME_MODE_LIGHT" || rawMode === "light" || rawMode === "hcLight" ? mode = "light" : (rawMode === 2 || rawMode === "2" || rawMode === "THEME_MODE_DARK" || rawMode === "dark" || rawMode === "hcDark") && (mode = "dark");
   let rawContrast = userSettings.contrast ?? storage?.["jetski.contrast"], highContrast = rawContrast === 2 || rawContrast === "2" || rawContrast === "CONTRAST_HIGH" || rawMode === "hcDark" || rawMode === "hcLight", darkPalette = resolvePaletteForMode("dark", userSettings, storage, highContrast), lightPalette = resolvePaletteForMode("light", userSettings, storage, highContrast);
   return mode === "dark" ? {
@@ -11459,7 +12682,7 @@ function verifySidecarToken(provided, expected2) {
   let a = Buffer.from(provided, "utf8"), b = Buffer.from(expected2, "utf8");
   return a.length !== b.length ? !1 : crypto2.timingSafeEqual(a, b);
 }
-function resolveInitialHostTheme(configJsonPath = path9.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
+function resolveInitialHostTheme(configJsonPath = path11.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
   return resolveHostTheme({ configJsonPath, appStoragePath }).mode;
 }
 function serializeCssVars(vars) {
@@ -11537,6 +12760,7 @@ function isResponseLike(val) {
 var StandaloneLoopbackSidecar = class {
   pages = /* @__PURE__ */ new Map();
   apis = /* @__PURE__ */ new Map();
+  apiBodyLimits = /* @__PURE__ */ new Map();
   server = null;
   port;
   host;
@@ -11552,6 +12776,9 @@ var StandaloneLoopbackSidecar = class {
   api(routePath, handler, method = "POST") {
     let methodMap = this.apis.get(routePath);
     return methodMap || (methodMap = /* @__PURE__ */ new Map(), this.apis.set(routePath, methodMap)), methodMap.set(method.toUpperCase(), handler), this;
+  }
+  setApiBodyLimit(routePath, maxBytes) {
+    return this.apiBodyLimits.set(routePath, maxBytes), this;
   }
   getHttpServer() {
     return this.server;
@@ -11640,7 +12867,7 @@ var StandaloneLoopbackSidecar = class {
         }
         let bodyObj = null;
         if (method !== "GET" && method !== "HEAD") {
-          let parsedBody = await readBoundedJsonBody(req, res, this.bodyLimitBytes);
+          let limitBytes = this.apiBodyLimits.get(pathname) ?? this.bodyLimitBytes, parsedBody = await readBoundedJsonBody(req, res, limitBytes);
           if ("aborted" in parsedBody) return;
           if (!parsedBody.ok) {
             res.writeHead(parsedBody.status, {
@@ -11829,13 +13056,65 @@ async function createTrackerSidecarServer(options) {
     "POST"
   ), app.api(
     "/api/check-update",
-    createApiHandler(null, () => appService.checkUpdate(), ResponseClass),
+    createApiHandler(
+      CheckUpdateSchema,
+      (input) => appService.checkUpdate(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app.api(
+    "/api/dismiss-update",
+    createApiHandler(
+      DismissUpdateSchema,
+      (input) => appService.dismissUpdate(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app.api(
+    "/api/update-preferences",
+    createApiHandler(
+      UpdatePreferencesSchema,
+      (input) => appService.setUpdatePreferences(input),
+      ResponseClass
+    ),
     "POST"
   ), app.api(
     "/api/start-conversation",
     createApiHandler(
       StartConversationSchema,
       (input) => appService.startConversation(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app instanceof StandaloneLoopbackSidecar && app.setApiBodyLimit("/api/import-remote-snapshot", 48 * 1024 * 1024), app.api(
+    "/api/import-remote-snapshot",
+    createApiHandler(
+      ImportRemoteSnapshotSchema,
+      (input) => appService.importRemoteSnapshot(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app.api(
+    "/api/remove-remote-host",
+    createApiHandler(
+      RemoveRemoteHostSchema,
+      (input) => appService.removeRemoteHost(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app.api(
+    "/api/save-remote-host-config",
+    createApiHandler(
+      SaveRemoteHostConfigSchema,
+      (input) => appService.saveRemoteHostConfig(input),
+      ResponseClass
+    ),
+    "POST"
+  ), app.api(
+    "/api/delete-remote-host-config",
+    createApiHandler(
+      DeleteRemoteHostConfigSchema,
+      (input) => appService.deleteRemoteHostConfig(input),
       ResponseClass
     ),
     "POST"
@@ -11900,7 +13179,7 @@ function watchLanguageServerLifecycle(onLost, options = {}) {
   return { active: !0, stop };
 }
 async function startSidecarMain(argv = process.argv.slice(2)) {
-  let uiHtmlPath = path9.resolve(import.meta.dirname, "..", "ui", "index.html"), pluginRoot = path9.resolve(import.meta.dirname, "..", ".."), dataDir = resolveAndPrepareDataDir({
+  let uiHtmlPath = path11.resolve(import.meta.dirname, "..", "ui", "index.html"), pluginRoot = path11.resolve(import.meta.dirname, "..", ".."), dataDir = resolveAndPrepareDataDir({
     argv,
     pluginRoot,
     logPrefix: "[flight-recorder-sidecar]"
@@ -11933,7 +13212,7 @@ async function startSidecarMain(argv = process.argv.slice(2)) {
   };
   return lsWatcher = watchLanguageServerLifecycle(shutdown), process.on("SIGINT", shutdown), process.on("SIGTERM", shutdown), handle;
 }
-var isDirectEntry = !!process.argv[1] && pathToFileURL(path9.resolve(process.argv[1])).href === import.meta.url;
+var isDirectEntry = !!process.argv[1] && pathToFileURL(path11.resolve(process.argv[1])).href === import.meta.url;
 isDirectEntry && process.env.NODE_ENV !== "test" && startSidecarMain().catch((err) => {
   process.stderr.write(
     `[flight-recorder-sidecar] fatal error: ${err instanceof Error ? err.stack ?? err.message : String(err)}
@@ -11944,6 +13223,7 @@ export {
   SidecarResponse,
   StandaloneLoopbackSidecar,
   createTrackerSidecarServer,
+  indexRemoteMirrorToSnapshot,
   injectSidecarBootstrap,
   isAllowedLoopbackOrigin,
   resolveInitialHostTheme,

@@ -2,6 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  ALL_HOSTS_FILTER,
+  formatHostLabel,
+  isRemoteHost,
+  LOCAL_HOST_ID,
+  makeProjectKey
+} from "../shared/hosts.js";
+import {
   aggregateCosts,
   estimateStepCost
 } from "../shared/pricing.js";
@@ -24,6 +31,7 @@ import type {
   ConversationTitleSource,
   DiagnosticFinding,
   FileTouchRecord,
+  HostFilterOption,
   ModelPricingRule,
   ModelSwitchEvent,
   ModelUsageMetric,
@@ -1755,12 +1763,21 @@ function resolveProjectDisplayName(projectPath: string): string {
   return pathBaseName(projectPath) || projectPath;
 }
 
-export function projectDisplayName(projectPath: string): string {
+export function projectDisplayName(
+  projectPath: string,
+  options?: { isRemote?: boolean; cachedName?: string | null }
+): string {
   if (!projectPath || projectPath === UNASSIGNED_PROJECT_PATH) {
     return UNASSIGNED_PROJECT_PATH;
   }
   if (projectPath === CONVERSATIONS_PROJECT_PATH) {
     return CONVERSATIONS_PROJECT_PATH;
+  }
+
+  if (options?.isRemote) {
+    const cachedName = options.cachedName?.trim();
+    if (cachedName) return cachedName;
+    return pathBaseName(projectPath) || projectPath;
   }
 
   const now = Date.now();
@@ -2098,12 +2115,16 @@ export function buildConversationSummary(
 
   return {
     conversationId: row.conversationId,
+    hostId: row.hostId,
     title: row.title,
     titleSource: row.titleSource ?? "prompt",
     firstPromptPreview: row.firstPromptPreview ?? null,
     surface: row.surface,
     projectPath: row.projectPath,
-    projectName: projectDisplayName(row.projectPath),
+    projectName: projectDisplayName(row.projectPath, {
+      isRemote: isRemoteHost(row.hostId),
+      cachedName: row.remoteProjectName
+    }),
     projectSource: row.projectSource,
     parentConversationId: row.parentConversationId,
     subagentRole: row.subagentRole,
@@ -2173,7 +2194,7 @@ export function buildConversationDetail(
   const allConvs = db.getAllConversationRecords();
   const childrenByParent = new Map<string, StoredConversationRow[]>();
   for (const c of allConvs) {
-    if (c.parentConversationId) {
+    if (c.parentConversationId && c.hostId === row.hostId) {
       const list = childrenByParent.get(c.parentConversationId) ?? [];
       list.push(c);
       childrenByParent.set(c.parentConversationId, list);
@@ -2284,7 +2305,7 @@ export function buildConversationDetail(
       ...subagentEffInputs
     ],
     pricingRules,
-    { projectPath: row.projectPath }
+    { projectPath: row.projectPath, isRemote: isRemoteHost(row.hostId) }
   );
 
   const topForRoot = chatEff.topPluginsByConv.get(row.conversationId);
@@ -2852,7 +2873,7 @@ function emptyTimeSummary(): TimeSummary {
 export function buildProjectDetail(
   db: TrackerDatabase,
   projectPath: string,
-  options?: TimeRangeQuery,
+  options?: TimeRangeQuery & { hostId?: string },
   internalOpts?: {
     includePeriodComparison?: boolean;
     allRows?: StoredConversationRow[];
@@ -2860,8 +2881,56 @@ export function buildProjectDetail(
 ): ProjectDetail | null {
   const bounds = resolveTimeRangeBounds(options);
   const allRows = internalOpts?.allRows ?? db.getAllConversationRecords();
-  const allProjectRows = allRows.filter((r) => r.projectPath === projectPath);
-  if (allProjectRows.length === 0) return null;
+  let matchingProjectRows = allRows.filter((r) => r.projectPath === projectPath);
+  if (matchingProjectRows.length === 0) return null;
+
+  const requestedHostId =
+    options?.hostId && options.hostId !== ALL_HOSTS_FILTER
+      ? options.hostId
+      : null;
+
+  let effectiveHostId: string;
+  if (requestedHostId) {
+    matchingProjectRows = matchingProjectRows.filter(
+      (r) => r.hostId === requestedHostId
+    );
+    if (matchingProjectRows.length === 0) return null;
+    effectiveHostId = requestedHostId;
+  } else {
+    const distinctHosts = Array.from(
+      new Set(matchingProjectRows.map((r) => r.hostId))
+    );
+    if (distinctHosts.length === 1) {
+      effectiveHostId = distinctHosts[0];
+    } else if (distinctHosts.includes(LOCAL_HOST_ID)) {
+      effectiveHostId = LOCAL_HOST_ID;
+      matchingProjectRows = matchingProjectRows.filter(
+        (r) => r.hostId === LOCAL_HOST_ID
+      );
+    } else {
+      let latestHost = distinctHosts[0];
+      let latestTs = -1;
+      for (const r of matchingProjectRows) {
+        const ts = rowActivityMs(r);
+        if (ts > latestTs) {
+          latestTs = ts;
+          latestHost = r.hostId;
+        }
+      }
+      effectiveHostId = latestHost;
+      matchingProjectRows = matchingProjectRows.filter(
+        (r) => r.hostId === latestHost
+      );
+    }
+  }
+
+  const allProjectRows = matchingProjectRows;
+  const cachedRemoteName =
+    allProjectRows.find((r) => r.remoteProjectName)?.remoteProjectName ?? null;
+  const resolvedProjectName = projectDisplayName(projectPath, {
+    isRemote: isRemoteHost(effectiveHostId),
+    cachedName: cachedRemoteName
+  });
 
   const projectRows = allProjectRows.filter((r) =>
     matchesTimeRange(r, bounds.sinceMs)
@@ -2880,7 +2949,7 @@ export function buildProjectDetail(
     );
     const priorMap = new Map<string, StoredConversationRow[]>();
     if (priorRows.length > 0) {
-      priorMap.set(projectPath, priorRows);
+      priorMap.set(makeProjectKey(projectPath, effectiveHostId), priorRows);
     }
     return buildPeriodComparison(bounds, current, priorMap, db, pricingRules);
   };
@@ -2891,7 +2960,8 @@ export function buildProjectDetail(
     return {
       summary: {
         projectPath,
-        projectName: projectDisplayName(projectPath),
+        hostId: effectiveHostId,
+        projectName: resolvedProjectName,
         chatCount: 0,
         subagentCount: 0,
         swarmCount: 0,
@@ -3000,7 +3070,8 @@ export function buildProjectDetail(
 
   const projEff = computeScopeSkillEfficiency(effInputs, pricingRules, {
     scopeActiveMsOverride: activeMs,
-    projectPath
+    projectPath,
+    isRemote: isRemoteHost(effectiveHostId)
   });
   const pluginSkillMetrics = projEff.pluginSkillMetrics;
 
@@ -3095,7 +3166,8 @@ export function buildProjectDetail(
 
   const summary: ProjectSummary = {
     projectPath,
-    projectName: projectDisplayName(projectPath),
+    hostId: effectiveHostId,
+    projectName: resolvedProjectName,
     chatCount: topLevel.length,
     subagentCount: subagents.length,
     swarmCount,
@@ -3146,26 +3218,93 @@ export function buildProjectDetail(
 
 export function buildDashboardData(
   db: TrackerDatabase,
-  options?: TimeRangeQuery
+  options?: TimeRangeQuery & { hostId?: string }
 ): DashboardData {
   const bounds = resolveTimeRangeBounds(options);
+  const hostFilter =
+    options?.hostId && options.hostId !== ALL_HOSTS_FILTER
+      ? options.hostId
+      : ALL_HOSTS_FILTER;
   const allDbRows = db.getAllConversationRecords();
-  const allRows = allDbRows.filter((r) => matchesTimeRange(r, bounds.sinceMs));
+  const remoteHosts = db.getRemoteHosts();
+
+  // Build available host filter options across all hosts in the active time range.
+  const allTimeFiltered = allDbRows.filter((r) =>
+    matchesTimeRange(r, bounds.sinceMs)
+  );
+  const allTimeIdsByHost = new Map<string, Set<string>>();
+  for (const r of allTimeFiltered) {
+    let set = allTimeIdsByHost.get(r.hostId);
+    if (!set) {
+      set = new Set<string>();
+      allTimeIdsByHost.set(r.hostId, set);
+    }
+    set.add(r.conversationId);
+  }
+  const topLevelCountByHost = new Map<string, number>();
+  for (const r of allTimeFiltered) {
+    const hostIds = allTimeIdsByHost.get(r.hostId);
+    if (r.parentConversationId && hostIds?.has(r.parentConversationId)) continue;
+    topLevelCountByHost.set(r.hostId, (topLevelCountByHost.get(r.hostId) ?? 0) + 1);
+  }
+
+  const availableHosts: HostFilterOption[] = [];
+  if (remoteHosts.length > 0) {
+    let totalChatsAllHosts = 0;
+    for (const c of topLevelCountByHost.values()) totalChatsAllHosts += c;
+    availableHosts.push({
+      hostId: ALL_HOSTS_FILTER,
+      label: "All Hosts",
+      chatCount: totalChatsAllHosts
+    });
+    availableHosts.push({
+      hostId: LOCAL_HOST_ID,
+      label: "Local",
+      chatCount: topLevelCountByHost.get(LOCAL_HOST_ID) ?? 0
+    });
+    for (const rh of remoteHosts) {
+      availableHosts.push({
+        hostId: rh.hostId,
+        label: formatHostLabel(rh.hostId, rh.displayName),
+        chatCount: topLevelCountByHost.get(rh.hostId) ?? 0,
+        lastSyncedAtMs: rh.lastSyncedAtMs,
+        lastError: rh.lastError
+      });
+    }
+  } else {
+    availableHosts.push({
+      hostId: LOCAL_HOST_ID,
+      label: "Local",
+      chatCount: topLevelCountByHost.get(LOCAL_HOST_ID) ?? 0
+    });
+  }
+
+  const scopedDbRows =
+    hostFilter === ALL_HOSTS_FILTER
+      ? allDbRows
+      : allDbRows.filter((r) => r.hostId === hostFilter);
+  const allRows = scopedDbRows.filter((r) => matchesTimeRange(r, bounds.sinceMs));
   const pricingRules = db.getPricingRules();
 
-  const byProject = new Map<string, StoredConversationRow[]>();
+  const byProject = new Map<string, { projectPath: string; hostId: string }>();
   for (const r of allRows) {
-    const arr = byProject.get(r.projectPath) ?? [];
-    arr.push(r);
-    byProject.set(r.projectPath, arr);
+    const key = makeProjectKey(r.projectPath, r.hostId);
+    if (!byProject.has(key)) {
+      byProject.set(key, { projectPath: r.projectPath, hostId: r.hostId });
+    }
   }
 
   const projectDetails: ProjectDetail[] = [];
-  for (const projectPath of byProject.keys()) {
-    const detail = buildProjectDetail(db, projectPath, bounds, {
-      includePeriodComparison: false,
-      allRows: allDbRows
-    });
+  for (const group of byProject.values()) {
+    const detail = buildProjectDetail(
+      db,
+      group.projectPath,
+      { ...bounds, hostId: group.hostId },
+      {
+        includePeriodComparison: false,
+        allRows: scopedDbRows
+      }
+    );
     if (detail && detail.chats.length > 0) projectDetails.push(detail);
   }
   const projects = projectDetails
@@ -3206,7 +3345,7 @@ export function buildDashboardData(
   let periodComparison: PeriodComparison | null = null;
   if (priorBounds) {
     const priorRowsByProject = new Map<string, StoredConversationRow[]>();
-    for (const r of allDbRows) {
+    for (const r of scopedDbRows) {
       if (
         matchesPriorTimeRange(
           r,
@@ -3214,9 +3353,10 @@ export function buildDashboardData(
           priorBounds.priorUntilMs
         )
       ) {
-        const arr = priorRowsByProject.get(r.projectPath) ?? [];
+        const key = makeProjectKey(r.projectPath, r.hostId);
+        const arr = priorRowsByProject.get(key) ?? [];
         arr.push(r);
-        priorRowsByProject.set(r.projectPath, arr);
+        priorRowsByProject.set(key, arr);
       }
     }
     periodComparison = buildPeriodComparison(
@@ -3244,7 +3384,7 @@ export function buildDashboardData(
 
   const pluginSkillMetrics = mergePluginSkillMetrics(
     projectDetails.map((d) => ({
-      projectPath: d.summary.projectPath,
+      projectPath: makeProjectKey(d.summary.projectPath, d.summary.hostId),
       metrics: d.pluginSkillMetrics
     })),
     {
@@ -3259,7 +3399,7 @@ export function buildDashboardData(
     const tools = db.getToolCallsForConversation(r.conversationId);
     const turns = db.getTurnsForConversation(r.conversationId);
     const children = allRows.filter(
-      (c) => c.parentConversationId === r.conversationId
+      (c) => c.parentConversationId === r.conversationId && c.hostId === r.hostId
     );
     return buildConversationSummary(
       r,
@@ -3274,10 +3414,10 @@ export function buildDashboardData(
   const totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0);
   const totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0);
   const { signals: modelSignals, latestGlobalActivityMs } =
-    db.getModelAvailabilitySignals();
+    db.getModelAvailabilitySignals(hostFilter);
 
   const allRowIds = new Set(allRows.map((r) => r.conversationId));
-  const stepActivity = db.getStepTokenActivity(bounds.sinceMs);
+  const stepActivity = db.getStepTokenActivity(bounds.sinceMs, hostFilter);
   const activitySeries = buildActivitySeries(
     stepActivity,
     allRows.map((r) => ({
@@ -3339,6 +3479,9 @@ export function buildDashboardData(
     billingPlan: db.getBillingPlan(),
     unpricedModels: totalsTokens.unpricedModels,
     modelSignals,
-    latestGlobalActivityMs
+    latestGlobalActivityMs,
+    hostFilter,
+    remoteHosts,
+    availableHosts
   };
 }

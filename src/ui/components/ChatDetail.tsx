@@ -6,6 +6,7 @@ import type {
   ModelPricingRule,
   TroubleshootPromptOptions
 } from "../../shared/types";
+import { isRemoteHost } from "../../shared/hosts";
 import {
   getBillingPlanOption,
   getCostKpiLabel,
@@ -78,6 +79,7 @@ export const ChatDetailView: React.FC<Props> = ({
   const [showSubagents, setShowSubagents] = useState(false);
 
   const s = detail.summary;
+  const isRemoteChat = isRemoteHost(s.hostId);
   const isSwarmCoordinator = s.swarmRole === "coordinator";
   const isSwarmWorker = s.swarmRole === "worker" || s.subagentType === "swarm";
   const hasSwarmChildren = detail.subagents.some(
@@ -194,6 +196,9 @@ export const ChatDetailView: React.FC<Props> = ({
         <div style={{ minWidth: 0, flex: "1 1 320px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>{s.title}</h2>
+            {isRemoteChat && (
+              <span className="badge badge-host">SSH · {s.hostId}</span>
+            )}
             <RunStatusBadge runStatus={s.runStatus} />
             {isSwarmCoordinator && (
               <span
@@ -336,7 +341,7 @@ export const ChatDetailView: React.FC<Props> = ({
             )}
           </div>
         </div>
-        {onOpenConversation && (
+        {onOpenConversation && !isRemoteChat && (
           <button
             type="button"
             className="btn btn-sm chat-open-btn"
