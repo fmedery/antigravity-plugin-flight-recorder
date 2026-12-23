@@ -1,4 +1,4 @@
-/* flight-recorder v0.13.0 */
+/* flight-recorder v0.13.1 */
 import { createRequire as __frCreateRequire } from "node:module"; const require = __frCreateRequire(import.meta.url);
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
@@ -10835,7 +10835,7 @@ function loadDatabaseSync3() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync3 = loadDatabaseSync3(), REMOTES_DIR_NAME = "remotes", SAVED_HOSTS_FILE_NAME = "remote-hosts.json", SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8"), MAX_SNAPSHOT_FILE_BYTES = 256 * 1024 * 1024, MAX_UPLOAD_DECODED_BYTES = 32 * 1024 * 1024, STALE_REMOTE_RUNNING_MS = 600 * 1e3, CONTROL_CHAR_RE3 = /[\u0000-\u001f\u007f]/, VALID_SYNC_MODES = /* @__PURE__ */ new Set(["auto", "raw", "sqlite"]), VALID_SYNC_TRANSPORTS = /* @__PURE__ */ new Set(["auto", "rsync", "tar"]), REQUIRED_TABLES = [
+var DatabaseSync3 = loadDatabaseSync3(), REMOTES_DIR_NAME = "remotes", SAVED_HOSTS_FILE_NAME = "remote-hosts.json", SYNC_STATUS_FILE_NAME = "remote-sync-status.json", SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8"), MAX_SNAPSHOT_FILE_BYTES = 256 * 1024 * 1024, MAX_UPLOAD_DECODED_BYTES = 32 * 1024 * 1024, STALE_REMOTE_RUNNING_MS = 600 * 1e3, CONTROL_CHAR_RE3 = /[\u0000-\u001f\u007f]/, VALID_SYNC_MODES = /* @__PURE__ */ new Set(["auto", "raw", "sqlite"]), VALID_SYNC_TRANSPORTS = /* @__PURE__ */ new Set(["auto", "rsync", "tar"]), REQUIRED_TABLES = [
   "conversations",
   "turns",
   "planner_steps",
@@ -10846,6 +10846,74 @@ function getRemotesDir(dataDir) {
 }
 function getSavedRemoteHostsPath(dataDir) {
   return path6.join(dataDir, SAVED_HOSTS_FILE_NAME);
+}
+function getRemoteSyncStatusPath(dataDir) {
+  return path6.join(dataDir, SYNC_STATUS_FILE_NAME);
+}
+var VALID_SYNC_STATUS_KINDS = /* @__PURE__ */ new Set([
+  "ok",
+  "unreachable",
+  "error"
+]);
+function getRemoteSyncStatusMtimeMs(dataDir) {
+  let filePath = getRemoteSyncStatusPath(dataDir);
+  try {
+    let stat = fs8.lstatSync(filePath);
+    return stat.isSymbolicLink() || !stat.isFile() ? 0 : stat.mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+function loadRemoteSyncStatuses(dataDir) {
+  let filePath = getRemoteSyncStatusPath(dataDir);
+  try {
+    let stat = fs8.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return {};
+    let parsed = JSON.parse(fs8.readFileSync(filePath, "utf8"));
+    if (!parsed || typeof parsed != "object" || !parsed.hosts || typeof parsed.hosts != "object")
+      return {};
+    let result = {};
+    for (let [rawId, rawEntry] of Object.entries(parsed.hosts)) {
+      let hostId = normalizeHostId(rawId);
+      if (!hostId || !rawEntry || typeof rawEntry != "object") continue;
+      let entry = rawEntry;
+      VALID_SYNC_STATUS_KINDS.has(entry.status) && (result[hostId] = {
+        status: entry.status,
+        code: typeof entry.code == "string" ? entry.code : null,
+        message: typeof entry.message == "string" ? entry.message : null,
+        checkedAtMs: typeof entry.checkedAtMs == "number" && Number.isFinite(entry.checkedAtMs) ? entry.checkedAtMs : 0,
+        lastSuccessAtMs: typeof entry.lastSuccessAtMs == "number" && Number.isFinite(entry.lastSuccessAtMs) ? entry.lastSuccessAtMs : null
+      });
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+function deleteRemoteSyncStatus(dataDir, rawHostId) {
+  let hostId = normalizeHostId(rawHostId);
+  if (!hostId) return !1;
+  let statuses = loadRemoteSyncStatuses(dataDir);
+  if (!(hostId in statuses)) return !1;
+  delete statuses[hostId], fs8.mkdirSync(dataDir, { recursive: !0, mode: 448 });
+  let filePath = getRemoteSyncStatusPath(dataDir), tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    if (fs8.writeFileSync(tmpPath, `${JSON.stringify({ hosts: statuses }, null, 2)}
+`, {
+      mode: 384
+    }), fs8.renameSync(tmpPath, filePath), process.platform !== "win32")
+      try {
+        fs8.chmodSync(filePath, 384);
+      } catch {
+      }
+  } catch (err) {
+    try {
+      fs8.existsSync(tmpPath) && fs8.unlinkSync(tmpPath);
+    } catch {
+    }
+    throw err;
+  }
+  return !0;
 }
 function writeSavedRemoteHostsAtomic(dataDir, hosts) {
   fs8.mkdirSync(dataDir, { recursive: !0, mode: 448 });
@@ -11471,7 +11539,7 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.13.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.13.1", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
@@ -11797,14 +11865,53 @@ function decodeStrictBase64(raw) {
   return Buffer.from(cleaned, "base64");
 }
 function createTrackerAppService(ctx) {
-  let isStartConversationAvailable = () => !!ctx.createConversation || canUseConversationService(), attachCapabilities = (dashboard) => ({
-    ...dashboard,
-    canStartConversation: isStartConversationAvailable(),
-    remotesDir: getRemotesDir(ctx.dataDir),
-    savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
-    syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
-    autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
-  }), scanNow = async () => runScan({
+  let isStartConversationAvailable = () => !!ctx.createConversation || canUseConversationService(), lastRemoteSyncStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir), attachCapabilities = (dashboard) => {
+    let syncStatuses = loadRemoteSyncStatuses(ctx.dataDir), remoteHosts = (dashboard.remoteHosts ?? []).map((rh) => {
+      let st = syncStatuses[rh.hostId];
+      return rh.lastError ? {
+        ...rh,
+        syncStatus: "error",
+        lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+      } : st && (st.status === "unreachable" || st.status === "error") ? {
+        ...rh,
+        syncStatus: st.status,
+        lastError: st.message ?? rh.lastError,
+        lastCheckedAtMs: st.checkedAtMs
+      } : {
+        ...rh,
+        syncStatus: "ok",
+        lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+      };
+    }), availableHosts = (dashboard.availableHosts ?? []).map((ah) => {
+      if (!isRemoteHost(ah.hostId)) return ah;
+      let st = syncStatuses[ah.hostId];
+      return ah.lastError ? {
+        ...ah,
+        syncStatus: "error",
+        lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+      } : st && (st.status === "unreachable" || st.status === "error") ? {
+        ...ah,
+        syncStatus: st.status,
+        lastError: st.message ?? ah.lastError ?? null,
+        lastCheckedAtMs: st.checkedAtMs
+      } : {
+        ...ah,
+        syncStatus: "ok",
+        lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+      };
+    });
+    return {
+      ...dashboard,
+      remoteHosts,
+      availableHosts,
+      canStartConversation: isStartConversationAvailable(),
+      remotesDir: getRemotesDir(ctx.dataDir),
+      savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
+      remoteSyncStatuses: syncStatuses,
+      syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
+      autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
+    };
+  }, scanNow = async () => runScan({
     db: ctx.db,
     dataDir: ctx.dataDir,
     brainRoots: ctx.brainRoots,
@@ -11846,7 +11953,9 @@ function createTrackerAppService(ctx) {
       return detail;
     },
     async rescanAll(input = {}) {
-      let stats = await scanNow(), scannedAtMs = Date.now(), changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0;
+      let stats = await scanNow(), scannedAtMs = Date.now(), currentStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir), statusChanged = currentStatusMtimeMs !== lastRemoteSyncStatusMtimeMs;
+      lastRemoteSyncStatusMtimeMs = currentStatusMtimeMs;
+      let changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0 || statusChanged;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -12016,7 +12125,9 @@ function createTrackerAppService(ctx) {
           `Invalid remote host ID "${input.hostId}".`,
           400
         );
-      removeRemoteSnapshotFile(ctx.dataDir, safeHostId), ctx.db.deleteRemoteHost(safeHostId);
+      removeRemoteSnapshotFile(ctx.dataDir, safeHostId), ctx.db.deleteRemoteHost(safeHostId), loadSavedRemoteHostConfigs(ctx.dataDir).some(
+        (h) => h.hostId === safeHostId
+      ) || deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
       let nextHostFilter = input.hostFilter === safeHostId ? "all" : input.hostFilter, dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,
@@ -12067,6 +12178,7 @@ function createTrackerAppService(ctx) {
           400
         );
       }
+      ctx.db.getRemoteHostMeta(safeHostId) || deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
       let dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,

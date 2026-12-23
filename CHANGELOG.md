@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-23
+
+### Fixed
+
+- **remotes:** Handled unreachable/offline SSH hosts gracefully in `scripts/sync-remote.mjs` (exits `0` instead of failing the automation when a host is down, classifying connection/timeout/DNS failures as `unreachable` while keeping auth/host-key errors as exit `1`).
+- **ui:** Persisted per-host reachability status in `remote-sync-status.json` (`0600`) and surfaced green/red status dots on remote host badges, `HostFilterBar` pills, the **Remotes** topbar button, and `RemoteHostsModal` (`Unreachable` badge + last-checked message), plus a warning banner when viewing offline/errored hosts and automatic refresh detection on status file changes.
+
 ## [0.13.0] - 2026-12-23
 
 ### Added
@@ -283,7 +290,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.1...v0.11.0
