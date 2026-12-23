@@ -1336,48 +1336,54 @@ test("scripts/sync-remote.mjs supports multi-host aliases, zero-install rsync fi
       destDir: dstGemini,
       deleteExtra: true
     });
-    const rsyncRes = spawnSync("rsync", rsyncArgs, { encoding: "utf8" });
-    assert.equal(rsyncRes.status, 0, rsyncRes.stderr || rsyncRes.stdout);
+    assert.ok(rsyncArgs.includes("--include=/antigravity/conversation_summaries.db"));
+    assert.ok(rsyncArgs.includes("--exclude=*"));
 
-    assert.ok(
-      fs.existsSync(path.join(dstGemini, "antigravity", "conversation_summaries.db"))
-    );
-    assert.ok(
-      fs.existsSync(path.join(dstGemini, "antigravity", "conversations", "c1.db"))
-    );
-    assert.ok(
-      fs.existsSync(
-        path.join(
-          dstGemini,
-          "antigravity",
-          "brain",
-          "c1",
-          ".system_generated",
-          "logs",
-          "transcript_full.jsonl"
+    const hasRsync = !spawnSync("rsync", ["--version"], { stdio: "ignore" }).error;
+    if (hasRsync) {
+      const rsyncRes = spawnSync("rsync", rsyncArgs, { encoding: "utf8" });
+      assert.equal(rsyncRes.status, 0, rsyncRes.stderr || rsyncRes.stdout);
+
+      assert.ok(
+        fs.existsSync(path.join(dstGemini, "antigravity", "conversation_summaries.db"))
+      );
+      assert.ok(
+        fs.existsSync(path.join(dstGemini, "antigravity", "conversations", "c1.db"))
+      );
+      assert.ok(
+        fs.existsSync(
+          path.join(
+            dstGemini,
+            "antigravity",
+            "brain",
+            "c1",
+            ".system_generated",
+            "logs",
+            "transcript_full.jsonl"
+          )
         )
-      )
-    );
-    assert.ok(
-      fs.existsSync(
-        path.join(
-          dstGemini,
-          "antigravity",
-          "brain",
-          "c1",
-          ".system_generated",
-          "swarm",
-          "plan.json"
+      );
+      assert.ok(
+        fs.existsSync(
+          path.join(
+            dstGemini,
+            "antigravity",
+            "brain",
+            "c1",
+            ".system_generated",
+            "swarm",
+            "plan.json"
+          )
         )
-      )
-    );
-    assert.equal(
-      fs.existsSync(
-        path.join(dstGemini, "antigravity", "brain", "c1", "browser_sandbox", "huge.png")
-      ),
-      false
-    );
-    assert.equal(fs.existsSync(path.join(dstGemini, "config", "oauth.json")), false);
+      );
+      assert.equal(
+        fs.existsSync(
+          path.join(dstGemini, "antigravity", "brain", "c1", "browser_sandbox", "huge.png")
+        ),
+        false
+      );
+      assert.equal(fs.existsSync(path.join(dstGemini, "config", "oauth.json")), false);
+    }
 
     // Saved hosts round-trip & 0600 permissions
     const savedDir = path.join(tmp, "saved");
@@ -1488,7 +1494,7 @@ test("scripts/sync-remote.mjs --install-automation builds and writes a disabled 
   assert.equal(prefixed.restart_policy, "always");
   assert.deepEqual(prefixed.args.slice(1), [
     "/usr/local/bin/node",
-    "/opt/fr/scripts/sync-remote.mjs",
+    path.resolve("/opt/fr/scripts/sync-remote.mjs"),
     "--all"
   ]);
   assert.deepEqual(prefixed.sandbox.read_write_paths, [path.resolve("/tmp/fr-data")]);
