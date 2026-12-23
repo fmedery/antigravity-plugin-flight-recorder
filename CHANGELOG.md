@@ -10,6 +10,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-23
+
+### Added
+
+- **remotes:** Unified local + remote Linux host monitoring with read-only `remotes/<host>.sqlite` ingestion, `HostFilterBar`, `SSH · <host>` badges, streamlined `RemoteHostsModal`, and `hostId` filtering across dashboard views and MCP tools.
+- **sync:** Zero-remote-install SSH sync script (`scripts/sync-remote.mjs`) supporting `--mode raw|sqlite|auto`, `--save`, `--all`, and `--install-automation` to create a disabled zero-LLM-token Antigravity scheduled automation.
+- **updates:** `UpdatesModal` with toggleable 24-hour automatic update checks (stored preference) and manual **Check Now**.
+
+### Fixed
+
+- **sync:** Resolved symlinked plugin entry paths via `fs.realpathSync` so `scripts/sync-remote.mjs` executes reliably when run via symlinked plugin directories, and added an upfront passwordless SSH preflight (`-o BatchMode=yes -o ConnectTimeout=15`, `stdin: "ignore"`) that never prompts for passwords and skips gracefully with clear setup instructions.
+
+### Documentation
+
+- Updated `README.md`, `SECURITY.md`, and `SKILL.md` to distinguish Remote Control / `agy` CLI remote machines from Connect over SSH, link official Antigravity docs, clarify passwordless `ssh-agent` prerequisites (not managed by the plugin), note that remote SSH sync is untested on Windows, and document that Automations displays "Last run: Never run" for zero-token script automations.
+
 ## [0.12.0] - 2026-12-20
 
 ### Added
@@ -267,7 +283,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.1...v0.11.0
 [0.10.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.10.0...v0.10.1
