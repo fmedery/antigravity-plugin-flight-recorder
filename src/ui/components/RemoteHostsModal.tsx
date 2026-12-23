@@ -6,6 +6,8 @@ import {
 import type {
   RemoteHostInfo,
   RemoteSyncMode,
+  RemoteSyncStatusKind,
+  RemoteSyncStatusRecord,
   SavedRemoteHostConfig
 } from "../../shared/types.js";
 import { fmtBytes, fmtRelativeAge } from "../format.js";
@@ -16,6 +18,7 @@ const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 export interface RemoteHostsModalProps {
   remoteHosts: RemoteHostInfo[];
   savedRemoteHosts?: SavedRemoteHostConfig[];
+  remoteSyncStatuses?: Record<string, RemoteSyncStatusRecord>;
   remotesDir?: string;
   syncScriptPath?: string;
   importing: boolean;
@@ -62,6 +65,7 @@ function quoteScriptPath(scriptPath: string): string {
 export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   remoteHosts,
   savedRemoteHosts = [],
+  remoteSyncStatuses = {},
   remotesDir,
   syncScriptPath,
   importing,
@@ -325,11 +329,37 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                   const canRemove = Boolean(
                     (entry.config && onDeleteHostConfig) || entry.snapshot
                   );
+                  const statusRec = remoteSyncStatuses[entry.hostId];
+                  let effectiveStatus: RemoteSyncStatusKind | null = null;
+                  if (
+                    entry.snapshot?.syncStatus === "error" ||
+                    (entry.snapshot?.lastError && !statusRec)
+                  ) {
+                    effectiveStatus = "error";
+                  } else if (statusRec) {
+                    effectiveStatus = statusRec.status;
+                  } else if (entry.snapshot?.syncStatus) {
+                    effectiveStatus = entry.snapshot.syncStatus;
+                  } else if (entry.snapshot) {
+                    effectiveStatus = "ok";
+                  }
+                  const isUnhealthy =
+                    effectiveStatus === "unreachable" || effectiveStatus === "error";
+                  const statusMessage =
+                    statusRec?.message ?? entry.snapshot?.lastError ?? null;
+                  const checkedAtMs =
+                    statusRec?.checkedAtMs ?? entry.snapshot?.lastCheckedAtMs ?? null;
                   return (
                     <div key={entry.hostId} className="remotes-host-row">
                       <div className="remotes-host-info">
                         <div className="remotes-host-name-row">
                           <span className="badge badge-host">
+                            {effectiveStatus !== null && (
+                              <span
+                                className={`host-status-dot ${isUnhealthy ? "is-error" : "is-ok"}`}
+                                aria-hidden="true"
+                              />
+                            )}
                             SSH · {entry.hostId}
                           </span>
                           {entry.config &&
@@ -338,7 +368,10 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                                 {entry.config.sshTarget}
                               </code>
                             )}
-                          {entry.snapshot?.lastError && (
+                          {effectiveStatus === "unreachable" && (
+                            <span className="badge badge-warning">Unreachable</span>
+                          )}
+                          {effectiveStatus === "error" && (
                             <span className="badge badge-danger">Sync Error</span>
                           )}
                         </div>
@@ -347,9 +380,12 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                             ? `${entry.snapshot.conversationCount} chat(s) · ${fmtBytes(entry.snapshot.fileSize)} · Synced ${fmtRelativeAge(entry.snapshot.lastSyncedAtMs, Date.now())}${!entry.config ? " · Manual snapshot" : ""}`
                             : "Saved for auto-sync · Not synced yet"}
                         </div>
-                        {entry.snapshot?.lastError && (
+                        {isUnhealthy && statusMessage && (
                           <div className="remotes-host-error">
-                            {entry.snapshot.lastError}
+                            {statusMessage}
+                            {checkedAtMs
+                              ? ` (checked ${fmtRelativeAge(checkedAtMs, Date.now())})`
+                              : ""}
                           </div>
                         )}
                       </div>

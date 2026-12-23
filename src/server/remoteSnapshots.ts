@@ -19,6 +19,8 @@ import type {
   PlannerStepRecord,
   ProjectSource,
   RemoteSyncMode,
+  RemoteSyncStatusKind,
+  RemoteSyncStatusRecord,
   RemoteSyncTransport,
   RunStatus,
   SavedRemoteHostConfig,
@@ -61,6 +63,7 @@ const DatabaseSync = loadDatabaseSync();
 
 export const REMOTES_DIR_NAME = "remotes";
 export const SAVED_HOSTS_FILE_NAME = "remote-hosts.json";
+export const SYNC_STATUS_FILE_NAME = "remote-sync-status.json";
 export const SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8");
 export const MAX_SNAPSHOT_FILE_BYTES = 256 * 1024 * 1024;
 export const MAX_UPLOAD_DECODED_BYTES = 32 * 1024 * 1024;
@@ -89,6 +92,101 @@ export function getRemotesDir(dataDir: string): string {
 
 export function getSavedRemoteHostsPath(dataDir: string): string {
   return path.join(dataDir, SAVED_HOSTS_FILE_NAME);
+}
+
+export function getRemoteSyncStatusPath(dataDir: string): string {
+  return path.join(dataDir, SYNC_STATUS_FILE_NAME);
+}
+
+const VALID_SYNC_STATUS_KINDS = new Set<RemoteSyncStatusKind>([
+  "ok",
+  "unreachable",
+  "error"
+]);
+
+export function getRemoteSyncStatusMtimeMs(dataDir: string): number {
+  const filePath = getRemoteSyncStatusPath(dataDir);
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return 0;
+    return stat.mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+export function loadRemoteSyncStatuses(
+  dataDir: string
+): Record<string, RemoteSyncStatusRecord> {
+  const filePath = getRemoteSyncStatusPath(dataDir);
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return {};
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+      hosts?: Record<string, unknown>;
+    } | null;
+    if (!parsed || typeof parsed !== "object" || !parsed.hosts || typeof parsed.hosts !== "object") {
+      return {};
+    }
+    const result: Record<string, RemoteSyncStatusRecord> = {};
+    for (const [rawId, rawEntry] of Object.entries(parsed.hosts)) {
+      const hostId = normalizeHostId(rawId);
+      if (!hostId || !rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as Record<string, unknown>;
+      if (!VALID_SYNC_STATUS_KINDS.has(entry.status as RemoteSyncStatusKind)) continue;
+      result[hostId] = {
+        status: entry.status as RemoteSyncStatusKind,
+        code: typeof entry.code === "string" ? entry.code : null,
+        message: typeof entry.message === "string" ? entry.message : null,
+        checkedAtMs:
+          typeof entry.checkedAtMs === "number" && Number.isFinite(entry.checkedAtMs)
+            ? entry.checkedAtMs
+            : 0,
+        lastSuccessAtMs:
+          typeof entry.lastSuccessAtMs === "number" && Number.isFinite(entry.lastSuccessAtMs)
+            ? entry.lastSuccessAtMs
+            : null
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function deleteRemoteSyncStatus(
+  dataDir: string,
+  rawHostId: string
+): boolean {
+  const hostId = normalizeHostId(rawHostId);
+  if (!hostId) return false;
+  const statuses = loadRemoteSyncStatuses(dataDir);
+  if (!(hostId in statuses)) return false;
+  delete statuses[hostId];
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const filePath = getRemoteSyncStatusPath(dataDir);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify({ hosts: statuses }, null, 2)}\n`, {
+      mode: 0o600
+    });
+    fs.renameSync(tmpPath, filePath);
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(filePath, 0o600);
+      } catch {
+        // Best-effort permission tightening
+      }
+    }
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw err;
+  }
+  return true;
 }
 
 function writeSavedRemoteHostsAtomic(

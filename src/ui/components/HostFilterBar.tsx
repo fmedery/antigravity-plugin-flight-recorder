@@ -1,4 +1,5 @@
 import React from "react";
+import { isRemoteHost } from "../../shared/hosts.js";
 import type { HostFilterOption } from "../../shared/types.js";
 import { fmtRelativeAge } from "../format.js";
 
@@ -29,14 +30,36 @@ export const HostFilterBar: React.FC<HostFilterBarProps> = ({
       <div role="group" aria-label="Host filter presets" className="host-filter-group">
         {hosts.map((host) => {
           const active = host.hostId === value;
+          const isRemote = isRemoteHost(host.hostId);
+          const isUnreachable = host.syncStatus === "unreachable";
+          const isError = host.syncStatus === "error" || Boolean(host.lastError);
+          const isUnhealthy = isRemote && (isUnreachable || isError);
+
           const tooltipParts = [`${host.label}: ${host.chatCount} chat(s)`];
+          if (isRemote) {
+            if (isUnreachable) {
+              tooltipParts.push(
+                host.lastCheckedAtMs
+                  ? `Unreachable (checked ${fmtRelativeAge(host.lastCheckedAtMs, Date.now())})`
+                  : "Unreachable"
+              );
+            } else if (isError) {
+              tooltipParts.push(
+                host.lastCheckedAtMs
+                  ? `Sync error (checked ${fmtRelativeAge(host.lastCheckedAtMs, Date.now())})`
+                  : "Sync error"
+              );
+            } else {
+              tooltipParts.push("Reachable");
+            }
+          }
           if (host.lastSyncedAtMs) {
             tooltipParts.push(
               `Synced ${fmtRelativeAge(host.lastSyncedAtMs, Date.now())} (${new Date(host.lastSyncedAtMs).toLocaleString()})`
             );
           }
           if (host.lastError) {
-            tooltipParts.push(`Error: ${host.lastError}`);
+            tooltipParts.push(host.lastError);
           }
           return (
             <button
@@ -51,8 +74,15 @@ export const HostFilterBar: React.FC<HostFilterBarProps> = ({
                 onChange(host.hostId);
               }}
             >
-              {host.lastError && (
-                <span className="host-error-dot" aria-hidden="true" />
+              {isRemote && (
+                <span
+                  className={
+                    isUnhealthy
+                      ? "host-status-dot is-error host-error-dot"
+                      : "host-status-dot is-ok"
+                  }
+                  aria-hidden="true"
+                />
               )}
               <span>{host.label}</span>
               <span className="host-filter-count tabular">{host.chatCount}</span>

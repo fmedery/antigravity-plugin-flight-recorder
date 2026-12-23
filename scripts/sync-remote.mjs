@@ -10,6 +10,7 @@ const CANONICAL_DATA_DIR_NAME = "flight-recorder";
 const REMOTES_DIR_NAME = "remotes";
 const REMOTE_MIRRORS_DIR_NAME = "remote-mirrors";
 const SAVED_HOSTS_FILE_NAME = "remote-hosts.json";
+const SYNC_STATUS_FILE_NAME = "remote-sync-status.json";
 const SQLITE_MAGIC = Buffer.from("SQLite format 3\0", "utf8");
 const VALID_HOST_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
@@ -451,6 +452,19 @@ export function testPasswordlessSsh(
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean);
+  const isUnreachable =
+    res.status === 255 ||
+    /timed out|timeout|no route to host|host is down|network is unreachable|connection refused|could not resolve hostname|name or service not known|temporary failure in name resolution|connection closed|connection reset|kex_exchange_identification/i.test(
+      stderrText
+    );
+  if (isUnreachable) {
+    return {
+      ok: false,
+      code: "unreachable",
+      stderr: stderrText,
+      error: `Host "${sshTarget}" is unreachable or offline${firstLine ? ` (${firstLine})` : ""}. Skipping sync for now.`
+    };
+  }
   return {
     ok: false,
     code: "connection_failed",
@@ -591,6 +605,95 @@ export function validateTarEntries(entries) {
 
 function getSavedHostsFilePath(dataDir) {
   return path.join(dataDir, SAVED_HOSTS_FILE_NAME);
+}
+
+function getSyncStatusFilePath(dataDir) {
+  return path.join(dataDir, SYNC_STATUS_FILE_NAME);
+}
+
+const VALID_SYNC_STATUS_KINDS = new Set(["ok", "unreachable", "error"]);
+
+export function loadRemoteSyncStatuses(dataDir) {
+  const filePath = getSyncStatusFilePath(dataDir);
+  try {
+    const stat = fs.lstatSync(filePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return {};
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const hostsRaw =
+      parsed && typeof parsed === "object" && parsed.hosts && typeof parsed.hosts === "object"
+        ? parsed.hosts
+        : null;
+    if (!hostsRaw) return {};
+    const result = {};
+    for (const [rawId, entry] of Object.entries(hostsRaw)) {
+      const hostId = normalizeHostId(rawId);
+      if (!hostId || !entry || typeof entry !== "object") continue;
+      if (!VALID_SYNC_STATUS_KINDS.has(entry.status)) continue;
+      result[hostId] = {
+        status: entry.status,
+        code: typeof entry.code === "string" ? entry.code : null,
+        message: typeof entry.message === "string" ? entry.message : null,
+        checkedAtMs:
+          typeof entry.checkedAtMs === "number" && Number.isFinite(entry.checkedAtMs)
+            ? entry.checkedAtMs
+            : 0,
+        lastSuccessAtMs:
+          typeof entry.lastSuccessAtMs === "number" && Number.isFinite(entry.lastSuccessAtMs)
+            ? entry.lastSuccessAtMs
+            : null
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function updateRemoteSyncStatus(dataDir, rawHostId, next) {
+  const hostId = normalizeHostId(rawHostId);
+  if (!hostId || !next || !VALID_SYNC_STATUS_KINDS.has(next.status)) return;
+  const statuses = loadRemoteSyncStatuses(dataDir);
+  const prev = statuses[hostId];
+  const checkedAtMs =
+    typeof next.checkedAtMs === "number" && Number.isFinite(next.checkedAtMs)
+      ? next.checkedAtMs
+      : Date.now();
+  statuses[hostId] = {
+    status: next.status,
+    code: typeof next.code === "string" ? next.code : null,
+    message: typeof next.message === "string" ? next.message : null,
+    checkedAtMs,
+    lastSuccessAtMs:
+      next.status === "ok"
+        ? checkedAtMs
+        : typeof prev?.lastSuccessAtMs === "number"
+          ? prev.lastSuccessAtMs
+          : null
+  };
+
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const filePath = getSyncStatusFilePath(dataDir);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, `${JSON.stringify({ hosts: statuses }, null, 2)}\n`, {
+      mode: 0o600
+    });
+    fs.renameSync(tmpPath, filePath);
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(filePath, 0o600);
+      } catch {
+        // Best-effort permission tightening
+      }
+    }
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup errors
+    }
+    throw err;
+  }
 }
 
 export function loadSavedSyncHosts(dataDir) {
@@ -1225,6 +1328,7 @@ export async function runSyncCli(argv = process.argv.slice(2)) {
   }
 
   let succeeded = 0;
+  let unreachable = 0;
   let failed = 0;
   for (const entry of entries) {
     process.stderr.write(
@@ -1233,10 +1337,29 @@ export async function runSyncCli(argv = process.argv.slice(2)) {
 
     const preflight = testPasswordlessSsh(entry.sshTarget, opts.sshBin);
     if (!preflight.ok) {
-      failed += 1;
-      process.stderr.write(
-        `[flight-recorder] Skipping "${entry.hostId}": ${preflight.error}\n`
-      );
+      if (preflight.code === "unreachable") {
+        unreachable += 1;
+        updateRemoteSyncStatus(dataDir, entry.hostId, {
+          status: "unreachable",
+          code: preflight.code,
+          message: preflight.error,
+          checkedAtMs: Date.now()
+        });
+        process.stderr.write(
+          `[flight-recorder] Host "${entry.hostId}" (${entry.sshTarget}) is unreachable/offline — skipping. ${preflight.error}\n`
+        );
+      } else {
+        failed += 1;
+        updateRemoteSyncStatus(dataDir, entry.hostId, {
+          status: "error",
+          code: preflight.code ?? "error",
+          message: preflight.error,
+          checkedAtMs: Date.now()
+        });
+        process.stderr.write(
+          `[flight-recorder] Skipping "${entry.hostId}": ${preflight.error}\n`
+        );
+      }
       continue;
     }
 
@@ -1257,13 +1380,26 @@ export async function runSyncCli(argv = process.argv.slice(2)) {
 
     if (res.ok) {
       succeeded += 1;
+      updateRemoteSyncStatus(dataDir, entry.hostId, {
+        status: "ok",
+        code: null,
+        message: null,
+        checkedAtMs: Date.now()
+      });
       if (opts.save && !opts.all) {
         saveSyncHost(dataDir, entry);
       }
     } else {
       failed += 1;
+      const errMsg = res.error || res.reason || "Unknown error";
+      updateRemoteSyncStatus(dataDir, entry.hostId, {
+        status: "error",
+        code: "sync_failed",
+        message: errMsg,
+        checkedAtMs: Date.now()
+      });
       process.stderr.write(
-        `[flight-recorder] Failed to sync "${entry.hostId}": ${res.error || res.reason || "Unknown error"}\n`
+        `[flight-recorder] Failed to sync "${entry.hostId}": ${errMsg}\n`
       );
     }
   }
@@ -1285,9 +1421,12 @@ export async function runSyncCli(argv = process.argv.slice(2)) {
     );
   }
 
-  if (succeeded > 0) {
+  if (succeeded > 0 || unreachable > 0) {
+    const parts = [`${succeeded} synced`];
+    if (unreachable > 0) parts.push(`${unreachable} offline/unreachable`);
+    if (failed > 0) parts.push(`${failed} failed`);
     process.stdout.write(
-      `Done (${succeeded} synced${failed > 0 ? `, ${failed} failed` : ""}). Click Rescan in Flight Recorder (or wait up to 30s) to view consolidated data.\n`
+      `Done (${parts.join(", ")}). Click Rescan in Flight Recorder (or wait up to 30s) to view consolidated data.\n`
     );
   }
   return failed > 0 ? 1 : 0;

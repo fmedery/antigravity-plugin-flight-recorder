@@ -36,6 +36,7 @@ import {
   fmtDuration,
   fmtK,
   fmtPct,
+  fmtRelativeAge,
   fmtUsdCompact,
   groupProjectChats,
   type GroupedProjectChat
@@ -660,6 +661,7 @@ interface AllProjectsProps {
   onSelectChat: (conversationId: string, stepIndex?: number) => void;
   onOpenConversation?: (conversationId: string) => void;
   onOpenSettings: (focusModel?: string) => void;
+  onOpenRemotes?: () => void;
   onTroubleshootPrompt?: (prompt: string, options?: TroubleshootPromptOptions) => void;
   onOpenExternalUrl?: (url: string) => void;
   onCopyText?: (text: string, notice: string) => void;
@@ -683,6 +685,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   onSelectChat,
   onOpenConversation,
   onOpenSettings,
+  onOpenRemotes,
   onTroubleshootPrompt,
   onOpenExternalUrl,
   onCopyText
@@ -793,6 +796,79 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
     { key: "chats", label: `Recent Chats (${dashboard.recentChats.length})` }
   ];
 
+  const activeHostFilter = hostFilter ?? dashboard.hostFilter ?? ALL_HOSTS_FILTER;
+
+  const hostHealthById = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const rh of dashboard.remoteHosts ?? []) {
+      const unhealthy =
+        rh.syncStatus === "unreachable" ||
+        rh.syncStatus === "error" ||
+        Boolean(rh.lastError);
+      map.set(rh.hostId, !unhealthy);
+    }
+    for (const [hostId, st] of Object.entries(dashboard.remoteSyncStatuses ?? {})) {
+      if (st.status === "unreachable" || st.status === "error") {
+        map.set(hostId, false);
+      } else if (!map.has(hostId)) {
+        map.set(hostId, true);
+      }
+    }
+    return map;
+  }, [dashboard.remoteHosts, dashboard.remoteSyncStatuses]);
+
+  const unhealthyRemoteHosts = useMemo(() => {
+    const byId = new Map<
+      string,
+      {
+        hostId: string;
+        status: "unreachable" | "error";
+        checkedAtMs: number | null;
+        message: string | null;
+      }
+    >();
+    for (const ah of dashboard.availableHosts ?? []) {
+      if (!isRemoteHost(ah.hostId)) continue;
+      if (ah.syncStatus === "unreachable" || ah.syncStatus === "error" || ah.lastError) {
+        byId.set(ah.hostId, {
+          hostId: ah.hostId,
+          status: ah.syncStatus === "unreachable" ? "unreachable" : "error",
+          checkedAtMs: ah.lastCheckedAtMs ?? null,
+          message: ah.lastError ?? null
+        });
+      }
+    }
+    for (const [hostId, st] of Object.entries(dashboard.remoteSyncStatuses ?? {})) {
+      if (st.status === "unreachable" || st.status === "error") {
+        if (!byId.has(hostId)) {
+          byId.set(hostId, {
+            hostId,
+            status: st.status,
+            checkedAtMs: st.checkedAtMs || null,
+            message: st.message ?? null
+          });
+        }
+      }
+    }
+    return Array.from(byId.values())
+      .filter(
+        (h) => activeHostFilter === ALL_HOSTS_FILTER || h.hostId === activeHostFilter
+      )
+      .sort((a, b) => a.hostId.localeCompare(b.hostId));
+  }, [dashboard.availableHosts, dashboard.remoteSyncStatuses, activeHostFilter]);
+
+  const renderHostDot = (hostId?: string | null) => {
+    if (!hostId || !isRemoteHost(hostId)) return null;
+    const healthy = hostHealthById.get(hostId);
+    if (healthy === undefined) return null;
+    return (
+      <span
+        className={`host-status-dot ${healthy ? "is-ok" : "is-error"}`}
+        aria-hidden="true"
+      />
+    );
+  };
+
   const renderProjectRow = (p: ProjectSummary) => {
     const pTokens =
       p.tokens.inputTokens +
@@ -818,7 +894,10 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
           >
             <span>{p.projectName}</span>
             {isRemoteHost(p.hostId) && (
-              <span className="badge badge-host">SSH · {p.hostId}</span>
+              <span className="badge badge-host">
+                {renderHostDot(p.hostId)}
+                SSH · {p.hostId}
+              </span>
             )}
             {isStandaloneConversationsProject(p.projectPath) && (
               <span className="badge badge-info">Standalone</span>
@@ -904,11 +983,43 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
       />
 
       <HostFilterBar
-        value={hostFilter ?? dashboard.hostFilter ?? ALL_HOSTS_FILTER}
+        value={activeHostFilter}
         hosts={dashboard.availableHosts ?? []}
         loading={updatingRange}
         onChange={(next) => onHostFilterChange?.(next)}
       />
+
+      {unhealthyRemoteHosts.length > 0 && (
+        <div
+          className={`host-warning-banner${unhealthyRemoteHosts.some((h) => h.status === "error") ? " is-error" : ""}`}
+          role="status"
+        >
+          <span className="host-warning-text">
+            <span className="host-status-dot is-error" aria-hidden="true" />
+            <span>
+              {unhealthyRemoteHosts.every((h) => h.status === "unreachable")
+                ? `Remote ${unhealthyRemoteHosts.length === 1 ? "host unreachable" : "hosts unreachable"}: `
+                : `Remote sync warning: `}
+              <strong>
+                {unhealthyRemoteHosts.map((h) => h.hostId).join(", ")}
+              </strong>
+              {unhealthyRemoteHosts.length === 1 && unhealthyRemoteHosts[0].checkedAtMs
+                ? ` (checked ${fmtRelativeAge(unhealthyRemoteHosts[0].checkedAtMs, Date.now())})`
+                : ""}
+              {" — showing last synced data."}
+            </span>
+          </span>
+          {onOpenRemotes && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={onOpenRemotes}
+            >
+              Remotes
+            </button>
+          )}
+        </div>
+      )}
 
       <div
         className={updatingRange ? "is-range-updating" : undefined}
@@ -1459,6 +1570,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                                     className="badge badge-host"
                                     style={{ marginRight: 6 }}
                                   >
+                                    {renderHostDot(c.hostId)}
                                     SSH · {c.hostId}
                                   </span>
                                 )}

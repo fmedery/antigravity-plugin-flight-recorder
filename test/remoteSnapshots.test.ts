@@ -19,10 +19,12 @@ import { TrackerDatabase, type PersistConversationInput } from "../src/server/db
 import {
   deleteRemoteHostConfig,
   getRemotesDir,
+  getRemoteSyncStatusPath,
   getSavedRemoteHostsPath,
   indexRemoteMirrorToSnapshot,
   ingestRemoteSnapshots,
   isValidSqliteHeader,
+  loadRemoteSyncStatuses,
   loadSavedRemoteHostConfigs,
   removeRemoteSnapshotFile,
   saveRemoteHostConfig,
@@ -1805,4 +1807,204 @@ test("scripts/sync-remote.mjs resolves symlinked entry paths and enforces passwo
   const eIdx = rsyncArgs.indexOf("-e");
   assert.ok(eIdx >= 0);
   assert.equal(rsyncArgs[eIdx + 1], "ssh -o BatchMode=yes -o ConnectTimeout=15");
+});
+
+test("unreachable SSH hosts exit 0 gracefully, persist remote-sync-status.json, trigger auto-refresh, and render green/red UI indicators", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const scriptUrl = pathToFileURL(
+    path.join(repoRoot, "scripts", "sync-remote.mjs")
+  ).href;
+  const syncMod = (await import(scriptUrl)) as {
+    testPasswordlessSsh: (
+      sshTarget: string,
+      sshBin?: string,
+      sshArgs?: string[]
+    ) => { ok: boolean; code?: string; error?: string };
+    runSyncCli: (argv?: string[]) => Promise<number>;
+    loadRemoteSyncStatuses: (dataDir: string) => Record<
+      string,
+      {
+        status: string;
+        code: string | null;
+        message: string | null;
+        checkedAtMs: number;
+        lastSuccessAtMs: number | null;
+      }
+    >;
+  };
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-unreachable-"));
+  const dataDir = path.join(tmp, "data");
+  const db = new TrackerDatabase(dataDir);
+  try {
+    if (process.platform !== "win32") {
+      const unreachableSsh = path.join(tmp, "ssh-timeout");
+      fs.writeFileSync(
+        unreachableSsh,
+        '#!/bin/sh\necho "ssh: connect to host 192.168.7.173 port 22: Connection timed out" >&2\nexit 255\n',
+        { mode: 0o755 }
+      );
+
+      const preflight = syncMod.testPasswordlessSsh("user@192.168.7.173", unreachableSsh);
+      assert.equal(preflight.ok, false);
+      assert.equal(preflight.code, "unreachable");
+      assert.ok(preflight.error?.toLowerCase().includes("unreachable"));
+
+      const exitCode = await syncMod.runSyncCli([
+        "element-os=user@192.168.7.173",
+        "--data-dir",
+        dataDir,
+        "--ssh-bin",
+        unreachableSsh
+      ]);
+      assert.equal(exitCode, 0, "Unreachable SSH host should exit 0 gracefully");
+
+      const statusFile = getRemoteSyncStatusPath(dataDir);
+      assert.ok(fs.existsSync(statusFile));
+      const mode = fs.statSync(statusFile).mode & 0o777;
+      assert.equal(mode, 0o600);
+
+      const cliStatuses = syncMod.loadRemoteSyncStatuses(dataDir);
+      assert.equal(cliStatuses["element-os"]?.status, "unreachable");
+      assert.equal(cliStatuses["element-os"]?.code, "unreachable");
+    }
+
+    // Seed real snapshot files for element-os and san so ingestRemoteSnapshots keeps them
+    const now = Date.now();
+    const seedDir = path.join(tmp, "seed");
+    const seedDb = new TrackerDatabase(seedDir);
+    try {
+      const snapBytes = exportDbBuffer(seedDir, seedDb);
+      writeRemoteSnapshotFile(dataDir, "san", snapBytes);
+      writeRemoteSnapshotFile(dataDir, "element-os", snapBytes);
+    } finally {
+      seedDb.close();
+    }
+    ingestRemoteSnapshots(db, dataDir);
+
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [],
+      eventsPath: path.join(tmp, "events.jsonl"),
+      fetchSidebarTitles: async () => new Map()
+    });
+
+    const initialStatuses = loadRemoteSyncStatuses(dataDir);
+    if (process.platform !== "win32") {
+      assert.equal(initialStatuses["element-os"]?.status, "unreachable");
+    }
+
+    // Write/overwrite status with newer mtime and verify rescanAll({ onlyIfChanged: true }) detects it
+    const statusPath = getRemoteSyncStatusPath(dataDir);
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(
+      statusPath,
+      `${JSON.stringify(
+        {
+          hosts: {
+            "element-os": {
+              status: "unreachable",
+              code: "unreachable",
+              message: 'Host "user@192.168.7.173" is unreachable or offline.',
+              checkedAtMs: now + 5000,
+              lastSuccessAtMs: now
+            },
+            san: {
+              status: "ok",
+              code: null,
+              message: null,
+              checkedAtMs: now + 5000,
+              lastSuccessAtMs: now + 5000
+            }
+          }
+        },
+        null,
+        2
+      )}\n`
+    );
+    const bumpedTime = new Date(now + 10_000);
+    fs.utimesSync(statusPath, bumpedTime, bumpedTime);
+
+    const rescanRes = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanRes.changed, true);
+    const dash = rescanRes.dashboard!;
+    const elRemote = dash.remoteHosts?.find((h) => h.hostId === "element-os");
+    const sanRemote = dash.remoteHosts?.find((h) => h.hostId === "san");
+    assert.equal(elRemote?.syncStatus, "unreachable");
+    assert.ok(elRemote?.lastError?.includes("unreachable"));
+    assert.equal(sanRemote?.syncStatus, "ok");
+
+    const elFilter = dash.availableHosts?.find((h) => h.hostId === "element-os");
+    assert.equal(elFilter?.syncStatus, "unreachable");
+
+    // SSR check for HostFilterBar & RemoteHostsModal green/red dots + Unreachable badge
+    const rootReq = createRequire(path.join(repoRoot, "package.json"));
+    let esbuild: typeof import("esbuild");
+    try {
+      esbuild = rootReq("esbuild");
+    } catch {
+      const vitePkgPath = rootReq.resolve("vite/package.json");
+      const viteReq = createRequire(vitePkgPath);
+      esbuild = viteReq("esbuild");
+    }
+    const ssrBase = path.join(repoRoot, "dist-test");
+    fs.mkdirSync(ssrBase, { recursive: true });
+    const ssrDir = fs.mkdtempSync(path.join(ssrBase, "fr-unreachable-ssr-"));
+    try {
+      const outFile = path.join(ssrDir, "ui.mjs");
+      await esbuild.build({
+        stdin: {
+          contents: [
+            'export { HostFilterBar } from "./src/ui/components/HostFilterBar.tsx";',
+            'export { RemoteHostsModal } from "./src/ui/components/RemoteHostsModal.tsx";'
+          ].join("\n"),
+          resolveDir: repoRoot,
+          loader: "tsx"
+        },
+        outfile: outFile,
+        bundle: true,
+        platform: "node",
+        format: "esm",
+        external: ["react", "react-dom", "react-dom/*"]
+      });
+      const ui = (await import(pathToFileURL(outFile).href)) as {
+        HostFilterBar: React.ComponentType<Record<string, unknown>>;
+        RemoteHostsModal: React.ComponentType<Record<string, unknown>>;
+      };
+      const React = (await import("react")).default;
+      const { renderToStaticMarkup } = await import("react-dom/server");
+
+      const filterHtml = renderToStaticMarkup(
+        React.createElement(ui.HostFilterBar, {
+          value: "all",
+          hosts: dash.availableHosts ?? [],
+          onChange: () => {}
+        })
+      );
+      assert.ok(filterHtml.includes("host-status-dot is-ok"));
+      assert.ok(filterHtml.includes("host-status-dot is-error"));
+
+      const modalHtml = renderToStaticMarkup(
+        React.createElement(ui.RemoteHostsModal, {
+          remoteHosts: dash.remoteHosts ?? [],
+          remoteSyncStatuses: dash.remoteSyncStatuses ?? {},
+          importing: false,
+          removingHostId: null,
+          onClose: () => {},
+          onImportSnapshot: async () => {},
+          onRemoveHost: async () => {},
+          onCopyText: () => {}
+        })
+      );
+      assert.ok(modalHtml.includes("host-status-dot is-ok"));
+      assert.ok(modalHtml.includes("host-status-dot is-error"));
+      assert.ok(modalHtml.includes("Unreachable"));
+    } finally {
+      fs.rmSync(ssrDir, { recursive: true, force: true });
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -1050,11 +1050,43 @@ export const AppRoot: React.FC = () => {
           </button>
           <button
             type="button"
-            className="btn"
-            title="Manage and import remote SSH host snapshots"
+            className="btn topbar-remotes-btn"
+            title={(() => {
+              const bad = Array.from(
+                new Set([
+                  ...(dashboard?.remoteHosts ?? [])
+                    .filter(
+                      (h) =>
+                        h.syncStatus === "unreachable" ||
+                        h.syncStatus === "error" ||
+                        Boolean(h.lastError)
+                    )
+                    .map((h) => h.hostId),
+                  ...Object.entries(dashboard?.remoteSyncStatuses ?? {})
+                    .filter(
+                      ([, st]) => st.status === "unreachable" || st.status === "error"
+                    )
+                    .map(([id]) => id)
+                ])
+              );
+              return bad.length > 0
+                ? `Remote host warning (${bad.join(", ")}) — click to inspect`
+                : "Manage and import remote SSH host snapshots";
+            })()}
             onClick={() => setShowRemotesModal(true)}
             disabled={!dashboard}
           >
+            {((dashboard?.remoteHosts ?? []).some(
+              (h) =>
+                h.syncStatus === "unreachable" ||
+                h.syncStatus === "error" ||
+                Boolean(h.lastError)
+            ) ||
+              Object.values(dashboard?.remoteSyncStatuses ?? {}).some(
+                (st) => st.status === "unreachable" || st.status === "error"
+              )) && (
+              <span className="host-status-dot is-error" aria-hidden="true" />
+            )}
             {(dashboard?.remoteHosts?.length ?? 0) > 0
               ? `Remotes (${dashboard!.remoteHosts!.length})`
               : "Remotes"}
@@ -1229,6 +1261,7 @@ export const AppRoot: React.FC = () => {
                   : undefined
               }
               onOpenSettings={openSettings}
+              onOpenRemotes={() => setShowRemotesModal(true)}
               onTroubleshootPrompt={handleTroubleshootPrompt}
               onOpenExternalUrl={(url) => void handleOpenRepoLink(url)}
               onCopyText={(text, notice) => void handleCopyText(text, notice)}
@@ -1317,6 +1350,7 @@ export const AppRoot: React.FC = () => {
         <RemoteHostsModal
           remoteHosts={dashboard.remoteHosts ?? []}
           savedRemoteHosts={dashboard.savedRemoteHosts ?? []}
+          remoteSyncStatuses={dashboard.remoteSyncStatuses}
           remotesDir={dashboard.remotesDir}
           syncScriptPath={dashboard.syncScriptPath}
           importing={importingRemote}

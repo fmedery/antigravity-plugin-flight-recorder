@@ -485,6 +485,15 @@ export interface ActivitySeries {
 
 export type RemoteSyncMode = "auto" | "raw" | "sqlite";
 export type RemoteSyncTransport = "auto" | "rsync" | "tar";
+export type RemoteSyncStatusKind = "ok" | "unreachable" | "error";
+
+export interface RemoteSyncStatusRecord {
+  status: RemoteSyncStatusKind;
+  code: string | null;
+  message: string | null;
+  checkedAtMs: number;
+  lastSuccessAtMs: number | null;
+}
 
 export interface SavedRemoteHostConfig {
   hostId: string;
@@ -502,6 +511,8 @@ export interface RemoteHostInfo {
   fileSize: number;
   conversationCount: number;
   lastError: string | null;
+  syncStatus?: RemoteSyncStatusKind | null;
+  lastCheckedAtMs?: number | null;
 }
 
 export interface HostFilterOption {
@@ -510,6 +521,8 @@ export interface HostFilterOption {
   chatCount: number;
   lastSyncedAtMs?: number | null;
   lastError?: string | null;
+  syncStatus?: RemoteSyncStatusKind | null;
+  lastCheckedAtMs?: number | null;
 }
 
 export interface RemoteImportResult {
@@ -548,6 +561,7 @@ export interface DashboardData {
   availableHosts?: HostFilterOption[];
   remotesDir?: string;
   savedRemoteHosts?: SavedRemoteHostConfig[];
+  remoteSyncStatuses?: Record<string, RemoteSyncStatusRecord>;
   syncScriptPath?: string;
   autoUpdateCheckEnabled?: boolean;
 }

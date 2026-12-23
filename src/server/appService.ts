@@ -37,9 +37,12 @@ import {
 import type { TrackerDatabase } from "./db.js";
 import {
   deleteRemoteHostConfig,
+  deleteRemoteSyncStatus,
   getRemotesDir,
+  getRemoteSyncStatusMtimeMs,
   ingestRemoteSnapshots,
   isValidSqliteHeader,
+  loadRemoteSyncStatuses,
   loadSavedRemoteHostConfigs,
   MAX_UPLOAD_DECODED_BYTES,
   removeRemoteSnapshotFile,
@@ -326,14 +329,69 @@ export function createTrackerAppService(
   const isStartConversationAvailable = (): boolean =>
     Boolean(ctx.createConversation) || canUseConversationService();
 
-  const attachCapabilities = (dashboard: DashboardData): DashboardData => ({
-    ...dashboard,
-    canStartConversation: isStartConversationAvailable(),
-    remotesDir: getRemotesDir(ctx.dataDir),
-    savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
-    syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
-    autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
-  });
+  let lastRemoteSyncStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir);
+
+  const attachCapabilities = (dashboard: DashboardData): DashboardData => {
+    const syncStatuses = loadRemoteSyncStatuses(ctx.dataDir);
+    const remoteHosts = (dashboard.remoteHosts ?? []).map((rh) => {
+      const st = syncStatuses[rh.hostId];
+      if (rh.lastError) {
+        return {
+          ...rh,
+          syncStatus: "error" as const,
+          lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+        };
+      }
+      if (st && (st.status === "unreachable" || st.status === "error")) {
+        return {
+          ...rh,
+          syncStatus: st.status,
+          lastError: st.message ?? rh.lastError,
+          lastCheckedAtMs: st.checkedAtMs
+        };
+      }
+      return {
+        ...rh,
+        syncStatus: "ok" as const,
+        lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+      };
+    });
+    const availableHosts = (dashboard.availableHosts ?? []).map((ah) => {
+      if (!isRemoteHost(ah.hostId)) return ah;
+      const st = syncStatuses[ah.hostId];
+      if (ah.lastError) {
+        return {
+          ...ah,
+          syncStatus: "error" as const,
+          lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+        };
+      }
+      if (st && (st.status === "unreachable" || st.status === "error")) {
+        return {
+          ...ah,
+          syncStatus: st.status,
+          lastError: st.message ?? ah.lastError ?? null,
+          lastCheckedAtMs: st.checkedAtMs
+        };
+      }
+      return {
+        ...ah,
+        syncStatus: "ok" as const,
+        lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+      };
+    });
+    return {
+      ...dashboard,
+      remoteHosts,
+      availableHosts,
+      canStartConversation: isStartConversationAvailable(),
+      remotesDir: getRemotesDir(ctx.dataDir),
+      savedRemoteHosts: loadSavedRemoteHostConfigs(ctx.dataDir),
+      remoteSyncStatuses: syncStatuses,
+      syncScriptPath: resolveSyncScriptPath(ctx.pluginRoot),
+      autoUpdateCheckEnabled: ctx.db.getAutoUpdateCheckEnabled()
+    };
+  };
 
   const scanNow = async (): Promise<ScanStats> =>
     runScan({
@@ -398,6 +456,9 @@ export function createTrackerAppService(
     async rescanAll(input = {}) {
       const stats = await scanNow();
       const scannedAtMs = Date.now();
+      const currentStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir);
+      const statusChanged = currentStatusMtimeMs !== lastRemoteSyncStatusMtimeMs;
+      lastRemoteSyncStatusMtimeMs = currentStatusMtimeMs;
       const changed =
         stats.transcriptsIndexed > 0 ||
         stats.hookEventsIngested > 0 ||
@@ -405,7 +466,8 @@ export function createTrackerAppService(
         (stats.projectsUpdated ?? 0) > 0 ||
         (stats.runStatusUpdated ?? 0) > 0 ||
         (stats.remoteSnapshotsImported ?? 0) > 0 ||
-        (stats.remoteHostsRemoved ?? 0) > 0;
+        (stats.remoteHostsRemoved ?? 0) > 0 ||
+        statusChanged;
       if (input.onlyIfChanged && !changed) {
         return {
           stats,
@@ -632,6 +694,13 @@ export function createTrackerAppService(
 
       removeRemoteSnapshotFile(ctx.dataDir, safeHostId);
       ctx.db.deleteRemoteHost(safeHostId);
+      if (
+        !loadSavedRemoteHostConfigs(ctx.dataDir).some(
+          (h) => h.hostId === safeHostId
+        )
+      ) {
+        deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
+      }
 
       const nextHostFilter =
         input.hostFilter === safeHostId ? ALL_HOSTS_FILTER : input.hostFilter;
@@ -688,6 +757,9 @@ export function createTrackerAppService(
           err instanceof Error ? err.message : String(err),
           400
         );
+      }
+      if (!ctx.db.getRemoteHostMeta(safeHostId)) {
+        deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
       }
 
       const dashboard = attachCapabilities(

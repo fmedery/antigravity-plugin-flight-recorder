@@ -222,6 +222,37 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
   const subagentCount = totals.subagentCount ?? 0;
   const swarmCount = totals.swarmCount ?? 0;
 
+  const hostHealthById = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const rh of dashboard.remoteHosts ?? []) {
+      const unhealthy =
+        rh.syncStatus === "unreachable" ||
+        rh.syncStatus === "error" ||
+        Boolean(rh.lastError);
+      map.set(rh.hostId, !unhealthy);
+    }
+    for (const [hostId, st] of Object.entries(dashboard.remoteSyncStatuses ?? {})) {
+      if (st.status === "unreachable" || st.status === "error") {
+        map.set(hostId, false);
+      } else if (!map.has(hostId)) {
+        map.set(hostId, true);
+      }
+    }
+    return map;
+  }, [dashboard.remoteHosts, dashboard.remoteSyncStatuses]);
+
+  const renderHostDot = (hostId?: string | null) => {
+    if (!hostId || !isRemoteHost(hostId)) return null;
+    const healthy = hostHealthById.get(hostId);
+    if (healthy === undefined) return null;
+    return (
+      <span
+        className={`host-status-dot ${healthy ? "is-ok" : "is-error"}`}
+        aria-hidden="true"
+      />
+    );
+  };
+
   return (
     <div className="home-overview">
       {activitySeries && (
@@ -863,7 +894,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                             {c.title}
                           </span>
                           {isRemoteHost(c.hostId) && (
-                            <span className="badge badge-host">SSH · {c.hostId}</span>
+                            <span className="badge badge-host">
+                              {renderHostDot(c.hostId)}
+                              SSH · {c.hostId}
+                            </span>
                           )}
                           <RunStatusBadge runStatus={c.runStatus} />
                         </span>
@@ -963,7 +997,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                           {p.projectName}
                         </span>
                         {isRemoteHost(p.hostId) && (
-                          <span className="badge badge-host">SSH · {p.hostId}</span>
+                          <span className="badge badge-host">
+                            {renderHostDot(p.hostId)}
+                            SSH · {p.hostId}
+                          </span>
                         )}
                         {isStandaloneConversationsProject(p.projectPath) && (
                           <span className="badge badge-neutral">Standalone</span>
