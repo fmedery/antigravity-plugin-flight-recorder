@@ -1,4 +1,4 @@
-/* flight-recorder v0.13.1 */
+/* flight-recorder v0.13.2 */
 import { createRequire as __frCreateRequire } from "node:module"; const require = __frCreateRequire(import.meta.url);
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
@@ -11539,7 +11539,7 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.13.1", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.13.2", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
@@ -11877,10 +11877,14 @@ function createTrackerAppService(ctx) {
         syncStatus: st.status,
         lastError: st.message ?? rh.lastError,
         lastCheckedAtMs: st.checkedAtMs
-      } : {
+      } : st && st.status === "ok" ? {
         ...rh,
         syncStatus: "ok",
-        lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+        lastCheckedAtMs: st.checkedAtMs
+      } : {
+        ...rh,
+        syncStatus: null,
+        lastCheckedAtMs: null
       };
     }), availableHosts = (dashboard.availableHosts ?? []).map((ah) => {
       if (!isRemoteHost(ah.hostId)) return ah;
@@ -11894,10 +11898,14 @@ function createTrackerAppService(ctx) {
         syncStatus: st.status,
         lastError: st.message ?? ah.lastError ?? null,
         lastCheckedAtMs: st.checkedAtMs
-      } : {
+      } : st && st.status === "ok" ? {
         ...ah,
         syncStatus: "ok",
-        lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+        lastCheckedAtMs: st.checkedAtMs
+      } : {
+        ...ah,
+        syncStatus: null,
+        lastCheckedAtMs: null
       };
     });
     return {
@@ -12178,7 +12186,7 @@ function createTrackerAppService(ctx) {
           400
         );
       }
-      ctx.db.getRemoteHostMeta(safeHostId) || deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
+      deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
       let dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {
           preset: input.timeRange,

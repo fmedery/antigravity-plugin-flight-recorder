@@ -10,6 +10,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-23
+
+### Fixed
+
+- **remotes:** Removing a saved SSH host in the UI (`RemoteHostsModal`) now only removes its auto-sync config (`deleteRemoteHostConfig`) and preserves synced snapshot files and historical chat/token data; history-only hosts display `Auto-sync off (history kept)` with no **Remove** button or stale status dot.
+- **remotes:** Cleared `remote-sync-status.json` entries unconditionally when a host config is deleted, defaulted `syncStatus` to `null` when no status record or snapshot error exists, and updated `scripts/sync-remote.mjs --all` to exit `0` gracefully when no saved remote hosts are configured.
+- **docs:** Noted in `README.md` that removing a host in **Remotes** stops auto-sync while preserving historical data.
+
 ## [0.13.1] - 2026-12-23
 
 ### Fixed
@@ -290,7 +298,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...HEAD
+[0.13.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.11.0...v0.12.0
