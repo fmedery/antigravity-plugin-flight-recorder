@@ -2014,3 +2014,158 @@ test("unreachable SSH hosts exit 0 gracefully, persist remote-sync-status.json, 
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("removing a host from UI config preserves snapshot & history, clears sync status, omits Remove button on history-only hosts, and empty --all exits 0", async () => {
+  const repoRoot = path.resolve(import.meta.dirname, "../..");
+  const syncMod = (await import(
+    pathToFileURL(path.join(repoRoot, "scripts", "sync-remote.mjs")).href
+  )) as {
+    runSyncCli: (argv?: string[]) => Promise<number>;
+  };
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-keep-history-"));
+  const dataDir = path.join(tmp, "data");
+  const seedDir = path.join(tmp, "seed");
+  const db = new TrackerDatabase(dataDir);
+  try {
+    // Seed snapshot with a real conversation for devbox-old
+    const seedDb = new TrackerDatabase(seedDir);
+    try {
+      seedDb.upsertConversation(
+        makeConv({
+          conversationId: "old-chat-1",
+          hostId: LOCAL_HOST_ID,
+          projectPath: "/home/dev/app",
+          title: "Saved Remote Chat"
+        })
+      );
+      writeRemoteSnapshotFile(dataDir, "devbox-old", exportDbBuffer(seedDir, seedDb));
+    } finally {
+      seedDb.close();
+    }
+    ingestRemoteSnapshots(db, dataDir);
+    saveRemoteHostConfig(dataDir, {
+      sshTarget: "user@10.0.0.5",
+      hostId: "devbox-old",
+      mode: "raw"
+    });
+    const statusPath = getRemoteSyncStatusPath(dataDir);
+    fs.writeFileSync(
+      statusPath,
+      `${JSON.stringify(
+        {
+          hosts: {
+            "devbox-old": {
+              status: "unreachable",
+              code: "unreachable",
+              message: "Host is offline",
+              checkedAtMs: Date.now(),
+              lastSuccessAtMs: Date.now() - 60_000
+            }
+          }
+        },
+        null,
+        2
+      )}\n`
+    );
+
+    const service = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [],
+      eventsPath: path.join(tmp, "events.jsonl"),
+      fetchSidebarTitles: async () => new Map()
+    });
+
+    const delRes = await service.deleteRemoteHostConfig({ hostId: "devbox-old" });
+    assert.equal(delRes.removedHostId, "devbox-old");
+    assert.equal(delRes.dashboard.savedRemoteHosts?.length ?? 0, 0);
+    assert.equal(loadRemoteSyncStatuses(dataDir)["devbox-old"], undefined);
+
+    // Snapshot file & DB conversations remain preserved
+    const snapshotPath = path.join(getRemotesDir(dataDir), "devbox-old.sqlite");
+    assert.ok(fs.existsSync(snapshotPath), "Snapshot file must be preserved");
+    assert.equal(db.getConversationIdsForHost("devbox-old").length, 1);
+
+    // Sync status clears cleanly to null (no stale red or misleading green dot)
+    const oldRemote = delRes.dashboard.remoteHosts?.find((h) => h.hostId === "devbox-old");
+    assert.equal(oldRemote?.syncStatus, null);
+    assert.equal(oldRemote?.lastError, null);
+    const oldFilter = delRes.dashboard.availableHosts?.find((h) => h.hostId === "devbox-old");
+    assert.equal(oldFilter?.syncStatus, null);
+
+    // Empty --all exits 0 cleanly (automation won't error after removing last host)
+    const emptyExit = await syncMod.runSyncCli(["--all", "--data-dir", dataDir]);
+    assert.equal(emptyExit, 0);
+
+    // SSR: history-only host shows "Auto-sync off (history kept)" and no Remove button or status dot
+    const rootReq = createRequire(path.join(repoRoot, "package.json"));
+    let esbuild: typeof import("esbuild");
+    try {
+      esbuild = rootReq("esbuild");
+    } catch {
+      const vitePkgPath = rootReq.resolve("vite/package.json");
+      const viteReq = createRequire(vitePkgPath);
+      esbuild = viteReq("esbuild");
+    }
+    const ssrBase = path.join(repoRoot, "dist-test");
+    fs.mkdirSync(ssrBase, { recursive: true });
+    const ssrDir = fs.mkdtempSync(path.join(ssrBase, "fr-history-only-ssr-"));
+    try {
+      const outFile = path.join(ssrDir, "ui.mjs");
+      await esbuild.build({
+        stdin: {
+          contents: [
+            'export { HostFilterBar } from "./src/ui/components/HostFilterBar.tsx";',
+            'export { RemoteHostsModal } from "./src/ui/components/RemoteHostsModal.tsx";'
+          ].join("\n"),
+          resolveDir: repoRoot,
+          loader: "tsx"
+        },
+        outfile: outFile,
+        bundle: true,
+        platform: "node",
+        format: "esm",
+        external: ["react", "react-dom", "react-dom/*"]
+      });
+      const ui = (await import(pathToFileURL(outFile).href)) as {
+        HostFilterBar: React.ComponentType<Record<string, unknown>>;
+        RemoteHostsModal: React.ComponentType<Record<string, unknown>>;
+      };
+      const React = (await import("react")).default;
+      const { renderToStaticMarkup } = await import("react-dom/server");
+
+      const modalHtml = renderToStaticMarkup(
+        React.createElement(ui.RemoteHostsModal, {
+          remoteHosts: delRes.dashboard.remoteHosts ?? [],
+          savedRemoteHosts: [],
+          remoteSyncStatuses: {},
+          importing: false,
+          removingHostId: null,
+          onClose: () => {},
+          onImportSnapshot: async () => {},
+          onDeleteHostConfig: async () => {},
+          onCopyText: () => {}
+        })
+      );
+      assert.ok(modalHtml.includes("Auto-sync off (history kept)"));
+      assert.equal(modalHtml.includes(">Remove<"), false);
+      assert.equal(modalHtml.includes("host-status-dot"), false);
+
+      const filterHtml = renderToStaticMarkup(
+        React.createElement(ui.HostFilterBar, {
+          value: "all",
+          hosts: delRes.dashboard.availableHosts ?? [],
+          onChange: () => {}
+        })
+      );
+      assert.ok(filterHtml.includes("Auto-sync off (history kept)"));
+      assert.equal(filterHtml.includes("host-status-dot"), false);
+    } finally {
+      fs.rmSync(ssrDir, { recursive: true, force: true });
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

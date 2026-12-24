@@ -229,7 +229,11 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
         rh.syncStatus === "unreachable" ||
         rh.syncStatus === "error" ||
         Boolean(rh.lastError);
-      map.set(rh.hostId, !unhealthy);
+      if (unhealthy) {
+        map.set(rh.hostId, false);
+      } else if (rh.syncStatus === "ok") {
+        map.set(rh.hostId, true);
+      }
     }
     for (const [hostId, st] of Object.entries(dashboard.remoteSyncStatuses ?? {})) {
       if (st.status === "unreachable" || st.status === "error") {

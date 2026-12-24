@@ -34,6 +34,7 @@ export const HostFilterBar: React.FC<HostFilterBarProps> = ({
           const isUnreachable = host.syncStatus === "unreachable";
           const isError = host.syncStatus === "error" || Boolean(host.lastError);
           const isUnhealthy = isRemote && (isUnreachable || isError);
+          const showDot = isRemote && (isUnhealthy || host.syncStatus === "ok");
 
           const tooltipParts = [`${host.label}: ${host.chatCount} chat(s)`];
           if (isRemote) {
@@ -49,8 +50,10 @@ export const HostFilterBar: React.FC<HostFilterBarProps> = ({
                   ? `Sync error (checked ${fmtRelativeAge(host.lastCheckedAtMs, Date.now())})`
                   : "Sync error"
               );
-            } else {
+            } else if (host.syncStatus === "ok") {
               tooltipParts.push("Reachable");
+            } else {
+              tooltipParts.push("Auto-sync off (history kept)");
             }
           }
           if (host.lastSyncedAtMs) {
@@ -74,7 +77,7 @@ export const HostFilterBar: React.FC<HostFilterBarProps> = ({
                 onChange(host.hostId);
               }}
             >
-              {isRemote && (
+              {showDot && (
                 <span
                   className={
                     isUnhealthy

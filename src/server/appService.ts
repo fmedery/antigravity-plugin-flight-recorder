@@ -350,10 +350,17 @@ export function createTrackerAppService(
           lastCheckedAtMs: st.checkedAtMs
         };
       }
+      if (st && st.status === "ok") {
+        return {
+          ...rh,
+          syncStatus: "ok" as const,
+          lastCheckedAtMs: st.checkedAtMs
+        };
+      }
       return {
         ...rh,
-        syncStatus: "ok" as const,
-        lastCheckedAtMs: st?.checkedAtMs ?? rh.lastSyncedAtMs
+        syncStatus: null,
+        lastCheckedAtMs: null
       };
     });
     const availableHosts = (dashboard.availableHosts ?? []).map((ah) => {
@@ -374,10 +381,17 @@ export function createTrackerAppService(
           lastCheckedAtMs: st.checkedAtMs
         };
       }
+      if (st && st.status === "ok") {
+        return {
+          ...ah,
+          syncStatus: "ok" as const,
+          lastCheckedAtMs: st.checkedAtMs
+        };
+      }
       return {
         ...ah,
-        syncStatus: "ok" as const,
-        lastCheckedAtMs: st?.checkedAtMs ?? ah.lastSyncedAtMs ?? null
+        syncStatus: null,
+        lastCheckedAtMs: null
       };
     });
     return {
@@ -758,9 +772,7 @@ export function createTrackerAppService(
           400
         );
       }
-      if (!ctx.db.getRemoteHostMeta(safeHostId)) {
-        deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
-      }
+      deleteRemoteSyncStatus(ctx.dataDir, safeHostId);
 
       const dashboard = attachCapabilities(
         buildDashboardData(ctx.db, {

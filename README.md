@@ -190,7 +190,7 @@ Keep everything inside Antigravity — no OS `cron` and no terminal commands nee
 **3. Filter & inspect inside Flight Recorder:**
 
 - Use the **Host** filter bar beside the time-range selector to switch between `All Hosts`, `Local`, and any synced remote host.
-- Click **Remotes** in the top-right anytime to add/remove saved hosts, check sync status, or import a `.sqlite` snapshot manually.
+- Click **Remotes** in the top-right anytime to add/remove saved hosts (removing a host stops auto-sync while preserving its historical chat and token data), check sync status, or import a `.sqlite` snapshot manually.
 
 <details>
 <summary>Manual CLI setup, custom schedules &amp; optional remote plugin install</summary>

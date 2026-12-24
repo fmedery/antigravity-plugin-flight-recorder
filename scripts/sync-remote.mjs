@@ -1291,11 +1291,10 @@ export async function runSyncCli(argv = process.argv.slice(2)) {
       }));
 
   if (opts.all && entries.length === 0) {
-    process.stderr.write(
-      `No saved remote hosts found in ${getSavedHostsFilePath(dataDir)}.\n` +
-        "Run with --save first, e.g.: node scripts/sync-remote.mjs devbox --save\n"
+    process.stdout.write(
+      "[flight-recorder] No saved remote hosts configured — nothing to sync.\n"
     );
-    return 1;
+    return 0;
   }
 
   if (opts.dryRun) {

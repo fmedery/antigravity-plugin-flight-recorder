@@ -31,7 +31,7 @@ export interface RemoteHostsModalProps {
     displayName: string;
     sqliteBase64: string;
   }) => Promise<void>;
-  onRemoveHost: (hostId: string) => Promise<void>;
+  onRemoveHost?: (hostId: string) => Promise<void>;
   onSaveHostConfig?: (input: {
     sshTarget: string;
     hostId?: string;
@@ -74,7 +74,6 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   deletingConfigHostId = null,
   onClose,
   onImportSnapshot,
-  onRemoveHost,
   onSaveHostConfig,
   onDeleteHostConfig,
   onSetupAutomationInChat,
@@ -174,9 +173,6 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   const handleRemoveEntry = async (entry: UnifiedRemoteHost) => {
     if (entry.config && onDeleteHostConfig) {
       await onDeleteHostConfig(entry.hostId);
-    }
-    if (entry.snapshot) {
-      await onRemoveHost(entry.hostId);
     }
   };
 
@@ -326,9 +322,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                   const isRemoving =
                     removingHostId === entry.hostId ||
                     deletingConfigHostId === entry.hostId;
-                  const canRemove = Boolean(
-                    (entry.config && onDeleteHostConfig) || entry.snapshot
-                  );
+                  const canRemove = Boolean(entry.config && onDeleteHostConfig);
                   const statusRec = remoteSyncStatuses[entry.hostId];
                   let effectiveStatus: RemoteSyncStatusKind | null = null;
                   if (
@@ -340,8 +334,6 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                     effectiveStatus = statusRec.status;
                   } else if (entry.snapshot?.syncStatus) {
                     effectiveStatus = entry.snapshot.syncStatus;
-                  } else if (entry.snapshot) {
-                    effectiveStatus = "ok";
                   }
                   const isUnhealthy =
                     effectiveStatus === "unreachable" || effectiveStatus === "error";
@@ -377,7 +369,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                         </div>
                         <div className="remotes-host-meta tabular">
                           {entry.snapshot
-                            ? `${entry.snapshot.conversationCount} chat(s) · ${fmtBytes(entry.snapshot.fileSize)} · Synced ${fmtRelativeAge(entry.snapshot.lastSyncedAtMs, Date.now())}${!entry.config ? " · Manual snapshot" : ""}`
+                            ? `${entry.snapshot.conversationCount} chat(s) · ${fmtBytes(entry.snapshot.fileSize)} · Synced ${fmtRelativeAge(entry.snapshot.lastSyncedAtMs, Date.now())}${!entry.config ? " · Auto-sync off (history kept)" : ""}`
                             : "Saved for auto-sync · Not synced yet"}
                         </div>
                         {isUnhealthy && statusMessage && (
@@ -393,6 +385,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                         <button
                           type="button"
                           className="btn btn-sm"
+                          title="Stop auto-syncing this host (synced chat history is preserved)"
                           disabled={isRemoving}
                           onClick={() => void handleRemoveEntry(entry)}
                         >

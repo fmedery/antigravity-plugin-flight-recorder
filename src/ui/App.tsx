@@ -698,7 +698,7 @@ export const AppRoot: React.FC = () => {
       });
       if (res.dashboard) setDashboard(res.dashboard);
       setStatusNotice(
-        `Removed saved SSH host "${res.removedHostId}" from auto-sync list.`
+        `Stopped syncing "${res.removedHostId}". Historical data is preserved.`
       );
       setTimeout(() => setStatusNotice(null), 4000);
     } catch (err) {
