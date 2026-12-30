@@ -5727,3 +5727,261 @@ test("buildDashboardData populates activitySeries from SQLite planner_steps", ()
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("buildActivitySeries aggregates per-host breakdown including db-only fallback and zero-activity hosts", () => {
+  const untilMs = new Date(2026, 11, 29, 18, 0, 0, 0).getTime();
+  const dec23 = new Date(2026, 11, 23, 12, 0, 0, 0).getTime();
+  const dec25 = new Date(2026, 11, 25, 14, 0, 0, 0).getTime();
+  const sinceMs = new Date(2026, 11, 23, 0, 0, 0, 0).getTime();
+
+  const series = buildActivitySeries(
+    [
+      {
+        conversationId: "local-1",
+        hostId: "local",
+        createdAtMs: dec23,
+        inputTokens: 10_000,
+        cacheReadTokens: 40_000,
+        outputTokens: 5_000
+      },
+      {
+        conversationId: "san-1",
+        hostId: "san",
+        createdAtMs: dec23,
+        inputTokens: 8_000,
+        cacheReadTokens: 20_000,
+        outputTokens: 2_000
+      },
+      {
+        conversationId: "san-1",
+        hostId: "san",
+        createdAtMs: dec25,
+        inputTokens: 5_000,
+        cacheReadTokens: 10_000,
+        outputTokens: 1_000
+      }
+    ],
+    [
+      {
+        conversationId: "local-1",
+        hostId: "local",
+        title: "Local work",
+        startedAtMs: dec23,
+        endedAtMs: dec23 + 10_000,
+        activeMs: 10_000,
+        hasTokenTelemetry: true,
+        inputTokens: 10_000,
+        cacheReadTokens: 40_000,
+        outputTokens: 5_000
+      },
+      {
+        conversationId: "san-1",
+        hostId: "san",
+        title: "Remote work",
+        startedAtMs: dec23,
+        endedAtMs: dec25 + 10_000,
+        activeMs: 20_000,
+        hasTokenTelemetry: true,
+        inputTokens: 13_000,
+        cacheReadTokens: 30_000,
+        outputTokens: 3_000
+      },
+      {
+        conversationId: "local-db-only",
+        hostId: "local",
+        title: "DB only local",
+        startedAtMs: dec25,
+        endedAtMs: dec25 + 5_000,
+        activeMs: 5_000,
+        hasTokenTelemetry: true,
+        inputTokens: 2_000,
+        cacheReadTokens: 6_000,
+        outputTokens: 1_000
+      }
+    ],
+    { preset: "7d", sinceMs, untilMs },
+    {
+      includeHostBreakdown: true,
+      knownHosts: [
+        { hostId: "san", label: "san" },
+        { hostId: "local", label: "Local" },
+        { hostId: "element-os", label: "element-os" }
+      ]
+    }
+  );
+
+  assert.ok(series.hosts);
+  assert.deepEqual(
+    series.hosts.map((h) => h.hostId),
+    ["local", "san", "element-os"]
+  );
+  assert.equal(series.hosts[0].label, "Local");
+  assert.equal(series.hosts[0].totalTokens, 55_000 + 9_000);
+  assert.equal(series.hosts[0].freshOutputTokens, 15_000 + 3_000);
+  assert.equal(series.hosts[0].chatCount, 2);
+  assert.equal(series.hosts[1].totalTokens, 30_000 + 16_000);
+  assert.equal(series.hosts[1].chatCount, 1);
+  assert.equal(series.hosts[2].totalTokens, 0);
+  assert.equal(series.hosts[2].chatCount, 0);
+
+  for (const b of series.buckets) {
+    const byHostSum = Object.values(b.byHost ?? {}).reduce(
+      (s, h) => s + h.totalTokens,
+      0
+    );
+    assert.equal(byHostSum, b.totalTokens);
+  }
+
+  const dec23Bucket = series.buckets.find((b) => b.label === "Dec 23");
+  assert.ok(dec23Bucket?.byHost);
+  assert.equal(dec23Bucket.byHost.local.totalTokens, 55_000);
+  assert.equal(dec23Bucket.byHost.san.totalTokens, 30_000);
+  assert.equal(dec23Bucket.byHost["element-os"], undefined);
+
+  const dec25Bucket = series.buckets.find((b) => b.label === "Dec 25");
+  assert.ok(dec25Bucket?.byHost);
+  assert.equal(dec25Bucket.byHost.local.totalTokens, 9_000);
+  assert.equal(dec25Bucket.byHost.san.totalTokens, 16_000);
+
+  // When includeHostBreakdown is omitted, byHost and hosts remain undefined
+  const plainSeries = buildActivitySeries([], [], { preset: "7d", sinceMs, untilMs });
+  assert.equal(plainSeries.hosts, undefined);
+  assert.equal(plainSeries.buckets[0].byHost, undefined);
+});
+
+test("buildDashboardData includes host breakdown only when viewing All Hosts with remotes", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-activity-hosts-"));
+  const db = new TrackerDatabase(path.join(tmpDir, "tracker.db"));
+  try {
+    const untilMs = new Date(2026, 11, 29, 18, 0, 0, 0).getTime();
+    const tDec23 = new Date(2026, 11, 23, 12, 0, 0, 0).getTime();
+    const tDec24 = new Date(2026, 11, 24, 15, 0, 0, 0).getTime();
+    const sinceMs = new Date(2026, 11, 23, 0, 0, 0, 0).getTime();
+
+    const makeParsed = (id: string, ts: number, input: number, cache: number, output: number): ParsedTranscript => ({
+      conversationId: id,
+      transcriptPath: `/tmp/${id}.jsonl`,
+      title: `Chat ${id}`,
+      startedAtMs: ts,
+      endedAtMs: ts + 5_000,
+      models: ["gemini-2.5-pro"],
+      slashCommands: [],
+      candidatePaths: ["/proj/app/index.ts"],
+      hasTokenTelemetry: true,
+      turns: [
+        {
+          turnIndex: 0,
+          stepIndex: 0,
+          createdAtMs: ts,
+          promptText: "hi",
+          promptPreview: "hi",
+          promptBytes: 2,
+          slashCommand: null
+        }
+      ],
+      plannerSteps: [
+        {
+          stepIndex: 1,
+          turnIndex: 0,
+          model: "gemini-2.5-pro",
+          createdAtMs: ts,
+          inputTokens: input,
+          cacheReadTokens: cache,
+          outputTokens: output,
+          totalContextTokens: input + cache,
+          thinkingChars: 0,
+          contentChars: 50,
+          toolCallCount: 0,
+          status: "DONE"
+        }
+      ],
+      toolCalls: []
+    });
+
+    db.upsertConversation({
+      ...analyzeConversation(makeParsed("conv-local", tDec23, 10_000, 30_000, 2_000), [], {
+        surface: "antigravity",
+        projectPath: "/proj/app",
+        projectSource: "hook",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null
+      }),
+      hostId: "local"
+    });
+    db.upsertConversation({
+      ...analyzeConversation(makeParsed("conv-san", tDec23, 5_000, 15_000, 1_000), [], {
+        surface: "antigravity",
+        projectPath: "/proj/app",
+        projectSource: "hook",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null
+      }),
+      hostId: "san"
+    });
+    db.upsertConversation({
+      ...analyzeConversation(makeParsed("conv-el", tDec24, 4_000, 8_000, 500), [], {
+        surface: "antigravity",
+        projectPath: "/proj/el",
+        projectSource: "hook",
+        parentConversationId: null,
+        subagentRole: null,
+        subagentType: null
+      }),
+      hostId: "element-os"
+    });
+
+    db.upsertRemoteHost({
+      hostId: "san",
+      displayName: "san",
+      sourceFile: "san.sqlite",
+      fileSize: 1024,
+      fileMtimeMs: untilMs,
+      lastSyncedAtMs: untilMs,
+      conversationCount: 1,
+      lastError: null
+    });
+    db.upsertRemoteHost({
+      hostId: "element-os",
+      displayName: "element-os",
+      sourceFile: "element-os.sqlite",
+      fileSize: 1024,
+      fileMtimeMs: untilMs - 10_000,
+      lastSyncedAtMs: untilMs - 10_000,
+      conversationCount: 1,
+      lastError: null
+    });
+
+    const allDash = buildDashboardData(db, {
+      preset: "7d",
+      sinceMs,
+      untilMs,
+      hostId: "all"
+    });
+    assert.ok(allDash.activitySeries?.hosts);
+    assert.deepEqual(
+      allDash.activitySeries.hosts.map((h) => h.hostId),
+      ["local", "san", "element-os"]
+    );
+    const dec23 = allDash.activitySeries.buckets.find((b) => b.label === "Dec 23");
+    assert.equal(dec23?.byHost?.local?.totalTokens, 42_000);
+    assert.equal(dec23?.byHost?.san?.totalTokens, 21_000);
+    const dec24 = allDash.activitySeries.buckets.find((b) => b.label === "Dec 24");
+    assert.equal(dec24?.byHost?.["element-os"]?.totalTokens, 12_500);
+
+    const singleDash = buildDashboardData(db, {
+      preset: "7d",
+      sinceMs,
+      untilMs,
+      hostId: "san"
+    });
+    assert.equal(singleDash.activitySeries?.hosts, undefined);
+    for (const b of singleDash.activitySeries?.buckets ?? []) {
+      assert.equal(b.byHost, undefined);
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -5,6 +5,7 @@ import type {
   ActivitySeries
 } from "../../shared/types";
 import { fmtK } from "../format";
+import { buildHostColorMap, getHostColor } from "../hostColors";
 
 export type ActivityChartMode = "daily" | "cumulative";
 
@@ -49,11 +50,20 @@ function formatGranularityModeTooltip(
   );
 }
 
+export interface ComputedActivitySegment {
+  hostId: string;
+  label: string;
+  color: string;
+  value: number;
+  sharePct: number;
+}
+
 export interface ComputedActivityBar {
   bucket: ActivityBucket;
   value: number;
   heightPct: number;
   readout: string;
+  segments: ComputedActivitySegment[];
 }
 
 function formatChatCount(count: number): string {
@@ -62,29 +72,76 @@ function formatChatCount(count: number): string {
 
 export function computeActivityRibbonBars(
   series: ActivitySeries,
-  mode: ActivityChartMode
+  mode: ActivityChartMode,
+  hostColorMap?: Map<string, string>
 ): ComputedActivityBar[] {
   const buckets = series.buckets ?? [];
   if (buckets.length === 0) return [];
 
+  const hosts = series.hosts ?? [];
+  const isMultiHost = hosts.length > 1;
+  const colorMap = isMultiHost
+    ? (hostColorMap ?? buildHostColorMap(hosts.map((h) => h.hostId)))
+    : undefined;
+  const runningByHost = new Map<string, number>();
+
   let running = 0;
-  const rawValues = buckets.map((bucket) => {
+  const rawTotals: number[] = [];
+  const rawHostValues: Array<Map<string, number>> = [];
+
+  for (const bucket of buckets) {
     const tokens = Math.max(0, Number(bucket.totalTokens) || 0);
     if (mode === "cumulative") {
       running += tokens;
-      return running;
+      rawTotals.push(running);
+    } else {
+      rawTotals.push(tokens);
     }
-    return tokens;
-  });
 
-  const maxVal = rawValues.reduce((m, v) => (v > m ? v : m), 0);
+    if (isMultiHost) {
+      const hostVals = new Map<string, number>();
+      for (const h of hosts) {
+        const bVal = Math.max(
+          0,
+          Number(bucket.byHost?.[h.hostId]?.totalTokens) || 0
+        );
+        if (mode === "cumulative") {
+          const next = (runningByHost.get(h.hostId) ?? 0) + bVal;
+          runningByHost.set(h.hostId, next);
+          hostVals.set(h.hostId, next);
+        } else {
+          hostVals.set(h.hostId, bVal);
+        }
+      }
+      rawHostValues.push(hostVals);
+    }
+  }
+
+  const maxVal = rawTotals.reduce((m, v) => (v > m ? v : m), 0);
 
   return buckets.map((bucket, idx) => {
-    const value = rawValues[idx];
+    const value = rawTotals[idx];
     const heightPct =
       maxVal <= 0 || value <= 0
         ? 0
         : Math.max(4, Math.min(100, Math.round((value / maxVal) * 1000) / 10));
+
+    const segments: ComputedActivitySegment[] = [];
+    if (isMultiHost && colorMap) {
+      const hostVals = rawHostValues[idx];
+      for (const h of hosts) {
+        const segValue = hostVals.get(h.hostId) ?? 0;
+        if (segValue <= 0) continue;
+        segments.push({
+          hostId: h.hostId,
+          label: h.label,
+          color: getHostColor(h.hostId, colorMap),
+          value: segValue,
+          sharePct:
+            value > 0 ? Math.round((segValue / value) * 1000) / 10 : 0
+        });
+      }
+    }
 
     let readout: string;
     if (mode === "cumulative") {
@@ -100,11 +157,16 @@ export function computeActivityRibbonBars(
       readout = `${bucket.label} · ${fmtK(value)} tokens (${fmtK(bucket.freshOutputTokens)} fresh+out) · ${formatChatCount(bucket.chatCount)}`;
     }
 
+    if (isMultiHost && segments.length > 0) {
+      readout += ` — ${segments.map((s) => `${s.label} ${fmtK(s.value)}`).join(", ")}`;
+    }
+
     return {
       bucket,
       value,
       heightPct,
-      readout
+      readout,
+      segments
     };
   });
 }
@@ -116,19 +178,45 @@ export const TokenActivityRibbon: React.FC<{
 }> = ({ series, rangeLabel, quotaMode = false }) => {
   const [mode, setMode] = useState<ActivityChartMode>("daily");
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [hoveredHostId, setHoveredHostId] = useState<string | null>(null);
+  const [pinnedHostId, setPinnedHostId] = useState<string | null>(null);
+
+  const hosts = series.hosts ?? [];
+  const isMultiHost = hosts.length > 1;
+  const hostIdsKey = hosts.map((h) => h.hostId).join("|");
 
   useEffect(() => {
     setActiveIdx(null);
   }, [rangeLabel, series.granularity, series.buckets.length]);
 
+  useEffect(() => {
+    setHoveredHostId(null);
+    setPinnedHostId((prev) =>
+      prev && hosts.some((h) => h.hostId === prev) ? prev : null
+    );
+  }, [hostIdsKey]);
+
+  const hostColorMap = useMemo(
+    () => (isMultiHost ? buildHostColorMap(hosts.map((h) => h.hostId)) : undefined),
+    [isMultiHost, hostIdsKey]
+  );
+
   const bars = useMemo(
-    () => computeActivityRibbonBars(series, mode),
-    [series, mode]
+    () => computeActivityRibbonBars(series, mode, hostColorMap),
+    [series, mode, hostColorMap]
   );
 
   const hasAnyTokens = useMemo(
     () => bars.some((b) => b.value > 0),
     [bars]
+  );
+
+  const windowTotalTokens = useMemo(
+    () =>
+      isMultiHost
+        ? hosts.reduce((sum, h) => sum + Math.max(0, Number(h.totalTokens) || 0), 0)
+        : 0,
+    [isMultiHost, hosts]
   );
 
   const peakValue = useMemo(
@@ -143,6 +231,14 @@ export const TokenActivityRibbon: React.FC<{
     activeIdx !== null && activeIdx >= 0 && activeIdx < bars.length
       ? bars[activeIdx]
       : null;
+
+  const focusedHostId = isMultiHost ? (hoveredHostId ?? pinnedHostId) : null;
+  const focusedHost = focusedHostId
+    ? hosts.find((h) => h.hostId === focusedHostId) ?? null
+    : null;
+  const pinnedHost = pinnedHostId
+    ? hosts.find((h) => h.hostId === pinnedHostId) ?? null
+    : null;
 
   const idleReadout = hasAnyTokens
     ? series.peakBucketTokens > 0 && series.peakBucketDate
@@ -163,6 +259,70 @@ export const TokenActivityRibbon: React.FC<{
     [bars.length]
   );
 
+  const renderReadout = () => {
+    if (activeBar && isMultiHost && activeBar.segments.length > 0) {
+      const sortedSegs = [...activeBar.segments].sort((a, b) => b.value - a.value);
+      const visibleSegs = sortedSegs.slice(0, 4);
+      const hiddenCount = sortedSegs.length - visibleSegs.length;
+      const summaryText =
+        mode === "cumulative"
+          ? `Through ${activeBar.bucket.label} · ${fmtK(activeBar.value)} cumulative`
+          : `${activeBar.bucket.label} · ${fmtK(activeBar.value)} · ${formatChatCount(activeBar.bucket.chatCount)}`;
+
+      return (
+        <>
+          <span className="activity-readout-summary">{summaryText}</span>
+          <span className="activity-readout-hosts">
+            {visibleSegs.map((seg) => (
+              <span
+                key={seg.hostId}
+                className={`activity-readout-host${focusedHostId && seg.hostId !== focusedHostId ? " is-dimmed" : ""}`}
+              >
+                <span
+                  className="activity-host-swatch"
+                  style={{ backgroundColor: seg.color }}
+                  aria-hidden="true"
+                />
+                <span>
+                  {seg.label} {fmtK(seg.value)}
+                </span>
+              </span>
+            ))}
+            {hiddenCount > 0 && (
+              <span className="activity-readout-host">+{hiddenCount} more</span>
+            )}
+          </span>
+        </>
+      );
+    }
+
+    if (activeBar) {
+      return activeBar.readout;
+    }
+
+    if (isMultiHost && focusedHost) {
+      const shareText =
+        windowTotalTokens > 0
+          ? ` (${Math.round((focusedHost.totalTokens / windowTotalTokens) * 100)}%)`
+          : "";
+      return (
+        <span className="activity-readout-host activity-readout-summary">
+          <span
+            className="activity-host-swatch"
+            style={{ backgroundColor: getHostColor(focusedHost.hostId, hostColorMap) }}
+            aria-hidden="true"
+          />
+          <span>
+            {focusedHost.label} · {fmtK(focusedHost.totalTokens)}
+            {shareText} · {formatChatCount(focusedHost.chatCount)}
+          </span>
+        </span>
+      );
+    }
+
+    return idleReadout;
+  };
+
   return (
     <section
       className="activity-ribbon"
@@ -175,7 +335,7 @@ export const TokenActivityRibbon: React.FC<{
             <span className="activity-ribbon-range">({rangeLabel})</span>
           </h2>
           <span className="activity-ribbon-readout" aria-live="polite">
-            {activeBar ? activeBar.readout : idleReadout}
+            {renderReadout()}
           </span>
         </div>
         <div
@@ -239,11 +399,39 @@ export const TokenActivityRibbon: React.FC<{
                 setActiveIdx((prev) => (prev === idx ? null : prev))
               }
             >
-              <span
-                className="activity-bar-fill"
-                style={{ height: `${bar.heightPct}%` }}
-                aria-hidden="true"
-              />
+              {isMultiHost && bar.segments.length > 0 ? (
+                <span
+                  className={`activity-bar-fill activity-bar-stack${
+                    bar.heightPct >= 10 && bar.segments.length > 1
+                      ? " has-min-seg"
+                      : ""
+                  }`}
+                  style={{ height: `${bar.heightPct}%` }}
+                  aria-hidden="true"
+                >
+                  {bar.segments.map((seg) => (
+                    <span
+                      key={seg.hostId}
+                      className={`activity-bar-segment${
+                        focusedHostId && seg.hostId !== focusedHostId
+                          ? " is-dimmed"
+                          : ""
+                      }`}
+                      style={{
+                        flexGrow: seg.value,
+                        backgroundColor: seg.color
+                      }}
+                      data-host-id={seg.hostId}
+                    />
+                  ))}
+                </span>
+              ) : (
+                <span
+                  className="activity-bar-fill"
+                  style={{ height: `${bar.heightPct}%` }}
+                  aria-hidden="true"
+                />
+              )}
             </button>
           );
         })}
@@ -259,6 +447,87 @@ export const TokenActivityRibbon: React.FC<{
           </span>
         ))}
       </div>
+
+      {isMultiHost && (
+        <div className="activity-host-legend">
+          <div
+            className="activity-host-legend-items"
+            role="group"
+            aria-label="Highlight server in chart"
+          >
+            {hosts.map((host) => {
+              const total = Math.max(0, Number(host.totalTokens) || 0);
+              const isZero = total <= 0;
+              const isPinned = pinnedHostId === host.hostId;
+              const isDimmed = Boolean(
+                focusedHostId && focusedHostId !== host.hostId
+              );
+              const sharePct =
+                windowTotalTokens > 0
+                  ? Math.round((total / windowTotalTokens) * 100)
+                  : 0;
+              const cls = [
+                "activity-host-legend-item",
+                isPinned ? "is-pinned" : "",
+                isDimmed ? "is-dimmed" : "",
+                isZero ? "is-zero" : ""
+              ]
+                .filter(Boolean)
+                .join(" ");
+
+              return (
+                <button
+                  key={host.hostId}
+                  type="button"
+                  className={cls}
+                  aria-pressed={isPinned}
+                  title={
+                    isPinned
+                      ? `Pinned ${host.label} (${fmtK(total)}, ${sharePct}%) — click to clear`
+                      : isZero
+                        ? `${host.label}: 0 tokens in this window`
+                        : `Hover to highlight ${host.label} · Click to pin`
+                  }
+                  onMouseEnter={() => setHoveredHostId(host.hostId)}
+                  onMouseLeave={() =>
+                    setHoveredHostId((prev) =>
+                      prev === host.hostId ? null : prev
+                    )
+                  }
+                  onFocus={() => setHoveredHostId(host.hostId)}
+                  onBlur={() =>
+                    setHoveredHostId((prev) =>
+                      prev === host.hostId ? null : prev
+                    )
+                  }
+                  onClick={() =>
+                    setPinnedHostId((prev) =>
+                      prev === host.hostId ? null : host.hostId
+                    )
+                  }
+                >
+                  <span
+                    className="activity-host-swatch"
+                    style={{
+                      backgroundColor: getHostColor(host.hostId, hostColorMap)
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span className="activity-host-legend-label">{host.label}</span>
+                  <span className="activity-host-legend-meta tabular">
+                    {isZero ? "0" : `${fmtK(total)} · ${sharePct}%`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="activity-host-legend-hint">
+            {pinnedHost
+              ? `Pinned: ${pinnedHost.label} (click to clear)`
+              : "Hover to highlight · Click to pin"}
+          </span>
+        </div>
+      )}
     </section>
   );
 };

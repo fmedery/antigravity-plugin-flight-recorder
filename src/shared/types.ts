@@ -458,6 +458,24 @@ export interface ProjectDetail {
 
 export type ActivityGranularity = "30m" | "hour" | "day" | "week" | "month";
 
+export interface ActivityBucketHostBreakdown {
+  hostId: string;
+  totalTokens: number;
+  freshOutputTokens: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  chatCount: number;
+}
+
+export interface ActivityHostSummary {
+  hostId: string;
+  label: string;
+  totalTokens: number;
+  freshOutputTokens: number;
+  chatCount: number;
+}
+
 export interface ActivityBucket {
   startMs: number;
   endMs: number;
@@ -469,6 +487,7 @@ export interface ActivityBucket {
   cacheReadTokens: number;
   outputTokens: number;
   chatCount: number;
+  byHost?: Record<string, ActivityBucketHostBreakdown>;
 }
 
 export interface ActivitySeries {
@@ -481,6 +500,7 @@ export interface ActivitySeries {
   longestChatId: string | null;
   activeDays: number;
   buckets: ActivityBucket[];
+  hosts?: ActivityHostSummary[];
 }
 
 export type RemoteSyncMode = "auto" | "raw" | "sqlite";

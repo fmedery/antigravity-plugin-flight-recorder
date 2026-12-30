@@ -3418,10 +3418,13 @@ export function buildDashboardData(
 
   const allRowIds = new Set(allRows.map((r) => r.conversationId));
   const stepActivity = db.getStepTokenActivity(bounds.sinceMs, hostFilter);
+  const includeHostBreakdown =
+    hostFilter === ALL_HOSTS_FILTER && remoteHosts.length > 0;
   const activitySeries = buildActivitySeries(
     stepActivity,
     allRows.map((r) => ({
       conversationId: r.conversationId,
+      hostId: r.hostId,
       title: r.title,
       startedAtMs: r.startedAtMs,
       endedAtMs: r.endedAtMs,
@@ -3434,7 +3437,15 @@ export function buildDashboardData(
         r.parentConversationId && allRowIds.has(r.parentConversationId)
       )
     })),
-    bounds
+    bounds,
+    includeHostBreakdown
+      ? {
+          includeHostBreakdown: true,
+          knownHosts: availableHosts
+            .filter((h) => h.hostId !== ALL_HOSTS_FILTER)
+            .map((h) => ({ hostId: h.hostId, label: h.label }))
+        }
+      : undefined
   );
 
   return {

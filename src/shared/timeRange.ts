@@ -1,6 +1,9 @@
+import { formatHostLabel, LOCAL_HOST_ID } from "./hosts.js";
 import type {
   ActivityBucket,
+  ActivityBucketHostBreakdown,
   ActivityGranularity,
+  ActivityHostSummary,
   ActivitySeries,
   TimeRangePreset
 } from "./types.js";
@@ -148,6 +151,7 @@ export function computePriorTimeRangeBounds(bounds: {
 
 export interface StepTokenActivitySample {
   conversationId: string;
+  hostId?: string;
   createdAtMs: number;
   inputTokens: number;
   cacheReadTokens: number;
@@ -156,6 +160,7 @@ export interface StepTokenActivitySample {
 
 export interface ConversationActivitySample {
   conversationId: string;
+  hostId?: string;
   title: string;
   startedAtMs: number;
   endedAtMs: number;
@@ -165,6 +170,11 @@ export interface ConversationActivitySample {
   cacheReadTokens: number;
   outputTokens: number;
   isSubagent?: boolean;
+}
+
+export interface BuildActivitySeriesOptions {
+  includeHostBreakdown?: boolean;
+  knownHosts?: Array<{ hostId: string; label: string }>;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -441,14 +451,88 @@ function findBucketIndex(buckets: ActivityBucket[], ts: number): number {
 export function buildActivitySeries(
   steps: StepTokenActivitySample[],
   conversations: ConversationActivitySample[],
-  bounds: { preset: TimeRangePreset; sinceMs: number | null; untilMs: number }
+  bounds: { preset: TimeRangePreset; sinceMs: number | null; untilMs: number },
+  options?: BuildActivitySeriesOptions
 ): ActivitySeries {
   const { granularity, peakBucketLabel, buckets } = buildBucketShells(
     steps,
     conversations,
     bounds
   );
+  const includeHostBreakdown = Boolean(options?.includeHostBreakdown);
+  const normalizeHost = (id?: string): string =>
+    (typeof id === "string" && id.trim()) || LOCAL_HOST_ID;
+
   const bucketChatSets = buckets.map(() => new Set<string>());
+  const bucketHostMaps: Array<Map<string, ActivityBucketHostBreakdown>> =
+    includeHostBreakdown ? buckets.map(() => new Map()) : [];
+  const bucketHostChatSets: Array<Map<string, Set<string>>> =
+    includeHostBreakdown ? buckets.map(() => new Map()) : [];
+  const windowHostTotals = new Map<
+    string,
+    { totalTokens: number; freshOutputTokens: number }
+  >();
+  const windowHostChatSets = new Map<string, Set<string>>();
+
+  const recordHostTokens = (
+    idx: number,
+    hostId: string,
+    input: number,
+    cacheRead: number,
+    output: number
+  ) => {
+    if (!includeHostBreakdown) return;
+    const total = input + cacheRead + output;
+    const freshOut = input + output;
+    let entry = bucketHostMaps[idx].get(hostId);
+    if (!entry) {
+      entry = {
+        hostId,
+        totalTokens: 0,
+        freshOutputTokens: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        chatCount: 0
+      };
+      bucketHostMaps[idx].set(hostId, entry);
+    }
+    entry.inputTokens += input;
+    entry.cacheReadTokens += cacheRead;
+    entry.outputTokens += output;
+    entry.freshOutputTokens += freshOut;
+    entry.totalTokens += total;
+
+    let win = windowHostTotals.get(hostId);
+    if (!win) {
+      win = { totalTokens: 0, freshOutputTokens: 0 };
+      windowHostTotals.set(hostId, win);
+    }
+    win.totalTokens += total;
+    win.freshOutputTokens += freshOut;
+  };
+
+  const recordHostChat = (
+    idx: number,
+    hostId: string,
+    conversationId: string
+  ) => {
+    if (!includeHostBreakdown || !conversationId) return;
+    let bucketChats = bucketHostChatSets[idx].get(hostId);
+    if (!bucketChats) {
+      bucketChats = new Set<string>();
+      bucketHostChatSets[idx].set(hostId, bucketChats);
+    }
+    bucketChats.add(conversationId);
+
+    let winChats = windowHostChatSets.get(hostId);
+    if (!winChats) {
+      winChats = new Set<string>();
+      windowHostChatSets.set(hostId, winChats);
+    }
+    winChats.add(conversationId);
+  };
+
   const activeDayKeys = new Set<string>();
   const convIdsWithAnyStep = new Set<string>();
   const convIdsWithWindowStep = new Set<string>();
@@ -469,9 +553,13 @@ export function buildActivitySeries(
     bucket.outputTokens += output;
     bucket.freshOutputTokens += input + output;
     bucket.totalTokens += input + cacheRead + output;
+
+    const hostId = includeHostBreakdown ? normalizeHost(s.hostId) : LOCAL_HOST_ID;
+    recordHostTokens(idx, hostId, input, cacheRead, output);
     if (s.conversationId) {
       bucketChatSets[idx].add(s.conversationId);
       convIdsWithWindowStep.add(s.conversationId);
+      recordHostChat(idx, hostId, s.conversationId);
     }
     activeDayKeys.add(localDayKey(s.createdAtMs));
   }
@@ -481,7 +569,9 @@ export function buildActivitySeries(
     const ts = conv.endedAtMs > 0 ? conv.endedAtMs : conv.startedAtMs;
     const idx = findBucketIndex(buckets, ts);
     if (idx < 0) continue;
+    const hostId = includeHostBreakdown ? normalizeHost(conv.hostId) : LOCAL_HOST_ID;
     bucketChatSets[idx].add(conv.conversationId);
+    recordHostChat(idx, hostId, conv.conversationId);
     activeDayKeys.add(localDayKey(ts));
 
     // Only fall back to conversation totals if the conversation has zero timestamped steps
@@ -496,6 +586,7 @@ export function buildActivitySeries(
       bucket.outputTokens += output;
       bucket.freshOutputTokens += input + output;
       bucket.totalTokens += input + cacheRead + output;
+      recordHostTokens(idx, hostId, input, cacheRead, output);
     }
   }
 
@@ -503,10 +594,79 @@ export function buildActivitySeries(
   let peakBucketDate: string | null = null;
   for (let i = 0; i < buckets.length; i++) {
     buckets[i].chatCount = bucketChatSets[i].size;
+    if (includeHostBreakdown) {
+      const hostMap = bucketHostMaps[i];
+      const chatMap = bucketHostChatSets[i];
+      const hostIds = new Set<string>([...hostMap.keys(), ...chatMap.keys()]);
+      if (hostIds.size > 0) {
+        const byHost: Record<string, ActivityBucketHostBreakdown> = {};
+        for (const hid of hostIds) {
+          const stats = hostMap.get(hid) ?? {
+            hostId: hid,
+            totalTokens: 0,
+            freshOutputTokens: 0,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            chatCount: 0
+          };
+          const chatCount = chatMap.get(hid)?.size ?? 0;
+          if (stats.totalTokens > 0 || chatCount > 0) {
+            byHost[hid] = { ...stats, chatCount };
+          }
+        }
+        if (Object.keys(byHost).length > 0) {
+          buckets[i].byHost = byHost;
+        }
+      }
+    }
     if (buckets[i].totalTokens > peakBucketTokens) {
       peakBucketTokens = buckets[i].totalTokens;
       peakBucketDate = buckets[i].label;
     }
+  }
+
+  let hosts: ActivityHostSummary[] | undefined;
+  if (includeHostBreakdown) {
+    const labelById = new Map<string, string>();
+    const knownOrdered: string[] = [];
+    const seen = new Set<string>();
+
+    for (const kh of options?.knownHosts ?? []) {
+      const id = normalizeHost(kh.hostId);
+      if (!labelById.has(id)) {
+        labelById.set(id, kh.label?.trim() || formatHostLabel(id));
+      }
+      if (!seen.has(id)) {
+        seen.add(id);
+        knownOrdered.push(id);
+      }
+    }
+
+    const observedIds = new Set<string>([
+      ...windowHostTotals.keys(),
+      ...windowHostChatSets.keys()
+    ]);
+    const extraObserved = Array.from(observedIds)
+      .filter((id) => !seen.has(id))
+      .sort((a, b) => a.localeCompare(b));
+
+    const allOrdered = [...knownOrdered, ...extraObserved];
+    const hasLocal = allOrdered.includes(LOCAL_HOST_ID);
+    const finalOrder = hasLocal
+      ? [LOCAL_HOST_ID, ...allOrdered.filter((id) => id !== LOCAL_HOST_ID)]
+      : allOrdered;
+
+    hosts = finalOrder.map((hostId) => {
+      const totals = windowHostTotals.get(hostId);
+      return {
+        hostId,
+        label: labelById.get(hostId) ?? formatHostLabel(hostId),
+        totalTokens: totals?.totalTokens ?? 0,
+        freshOutputTokens: totals?.freshOutputTokens ?? 0,
+        chatCount: windowHostChatSets.get(hostId)?.size ?? 0
+      };
+    });
   }
 
   const rootCandidates = conversations.filter((c) => !c.isSubagent);
@@ -532,6 +692,7 @@ export function buildActivitySeries(
     longestChatTitle,
     longestChatId,
     activeDays: activeDayKeys.size,
-    buckets
+    buckets,
+    ...(hosts ? { hosts } : {})
   };
 }

@@ -1378,6 +1378,7 @@ export class TrackerDatabase {
       .prepare(`
         SELECT
           ps.conversation_id,
+          c.host_id,
           ps.created_at_ms,
           ps.input_tokens,
           ps.cache_read_tokens,
@@ -1391,6 +1392,7 @@ export class TrackerDatabase {
 
     return rows.map((r) => ({
       conversationId: String(r.conversation_id),
+      hostId: String(r.host_id || LOCAL_HOST_ID),
       createdAtMs: Number(r.created_at_ms ?? 0),
       inputTokens: Number(r.input_tokens ?? 0),
       cacheReadTokens: Number(r.cache_read_tokens ?? 0),

@@ -767,6 +767,9 @@ test("styles.css defines glance-first home strip, ribbon, overview split, health
   assert.match(css, /\.app-shell\s*\{[^}]*container-name:\s*app/s);
   assert.match(css, /\.home-stat-strip\s*\{/);
   assert.match(css, /\.activity-ribbon\s*\{/);
+  assert.match(css, /\.activity-bar-stack\s*\{/);
+  assert.match(css, /\.activity-bar-segment\s*\{/);
+  assert.match(css, /\.activity-host-legend\s*\{/);
   assert.match(css, /\.home-overview-split\s*\{/);
   assert.match(css, /\.home-glance-card\s*\{/);
   assert.match(css, /\.health-ring-success\s*\{/);
@@ -1354,6 +1357,234 @@ test("HomeOverview and PluginSkillLeaderboard render Built-in, Project, and Glob
     assert.doesNotMatch(leaderboardHtml, /class="badge[^"]*"[^>]*>Global</);
     assert.equal(leaderboardHtml.includes("aria-describedby"), false);
     assert.equal(/\p{Extended_Pictographic}/u.test(leaderboardHtml), false);
+  } finally {
+    cleanup();
+  }
+});
+
+function makeMultiHostSeries(): ActivitySeries {
+  const baseMs = new Date(2026, 11, 23, 0, 0, 0, 0).getTime();
+  const dayMs = 24 * 60 * 60 * 1000;
+  return {
+    granularity: "day",
+    peakBucketLabel: "Peak day",
+    peakBucketTokens: 150_000,
+    peakBucketDate: "Dec 23",
+    longestChatActiveMs: 1_800_000,
+    longestChatTitle: "Multi-host review",
+    longestChatId: "chat-mh",
+    activeDays: 2,
+    hosts: [
+      {
+        hostId: "local",
+        label: "Local",
+        totalTokens: 100_000,
+        freshOutputTokens: 25_000,
+        chatCount: 2
+      },
+      {
+        hostId: "san",
+        label: "san",
+        totalTokens: 80_000,
+        freshOutputTokens: 20_000,
+        chatCount: 1
+      },
+      {
+        hostId: "element-os",
+        label: "element-os",
+        totalTokens: 0,
+        freshOutputTokens: 0,
+        chatCount: 0
+      }
+    ],
+    buckets: [
+      {
+        startMs: baseMs,
+        endMs: baseMs + dayMs,
+        label: "Dec 23",
+        axisLabel: "Dec 23",
+        totalTokens: 150_000,
+        freshOutputTokens: 35_000,
+        inputTokens: 28_000,
+        cacheReadTokens: 115_000,
+        outputTokens: 7_000,
+        chatCount: 2,
+        byHost: {
+          local: {
+            hostId: "local",
+            totalTokens: 90_000,
+            freshOutputTokens: 21_000,
+            inputTokens: 17_000,
+            cacheReadTokens: 69_000,
+            outputTokens: 4_000,
+            chatCount: 1
+          },
+          san: {
+            hostId: "san",
+            totalTokens: 60_000,
+            freshOutputTokens: 14_000,
+            inputTokens: 11_000,
+            cacheReadTokens: 46_000,
+            outputTokens: 3_000,
+            chatCount: 1
+          }
+        }
+      },
+      {
+        startMs: baseMs + dayMs,
+        endMs: baseMs + 2 * dayMs,
+        label: "Dec 24",
+        axisLabel: "Dec 24",
+        totalTokens: 30_000,
+        freshOutputTokens: 10_000,
+        inputTokens: 8_000,
+        cacheReadTokens: 20_000,
+        outputTokens: 2_000,
+        chatCount: 1,
+        byHost: {
+          local: {
+            hostId: "local",
+            totalTokens: 10_000,
+            freshOutputTokens: 4_000,
+            inputTokens: 3_000,
+            cacheReadTokens: 6_000,
+            outputTokens: 1_000,
+            chatCount: 1
+          },
+          san: {
+            hostId: "san",
+            totalTokens: 20_000,
+            freshOutputTokens: 6_000,
+            inputTokens: 5_000,
+            cacheReadTokens: 14_000,
+            outputTokens: 1_000,
+            chatCount: 1
+          }
+        }
+      }
+    ]
+  };
+}
+
+test("buildHostColorMap assigns stable order-independent colors and keeps local purple", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { buildHostColorMap, getHostColor, LOCAL_HOST_COLOR } from "./src/ui/hostColors.ts";'
+    ],
+    "fr-host-colors-"
+  );
+  try {
+    const buildHostColorMap = mod.buildHostColorMap as (ids: string[]) => Map<string, string>;
+    const getHostColor = mod.getHostColor as (id: string, m?: Map<string, string>) => string;
+    const LOCAL_HOST_COLOR = mod.LOCAL_HOST_COLOR as string;
+
+    const mapA = buildHostColorMap(["local", "san", "element-os", "alpha"]);
+    const mapB = buildHostColorMap(["san", "alpha", "local", "element-os"]);
+
+    assert.equal(mapA.get("local"), LOCAL_HOST_COLOR);
+    assert.equal(mapA.get("local"), "var(--chart-output)");
+    assert.equal(mapA.get("alpha"), mapB.get("alpha"));
+    assert.equal(mapA.get("element-os"), mapB.get("element-os"));
+    assert.equal(mapA.get("san"), mapB.get("san"));
+    assert.equal(getHostColor("san", mapA), mapA.get("san"));
+
+    const values = Array.from(mapA.values());
+    assert.equal(new Set(values).size, values.length, "Colors should be collision-free");
+  } finally {
+    cleanup();
+  }
+});
+
+test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host stacked bars, cumulative mode, and legend", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { computeActivityRibbonBars, TokenActivityRibbon } from "./src/ui/components/TokenActivityRibbon.tsx";',
+      'export { HomeOverview } from "./src/ui/components/HomeOverview.tsx";'
+    ],
+    "fr-multi-host-ribbon-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const computeActivityRibbonBars = mod.computeActivityRibbonBars as (
+      series: ActivitySeries,
+      mode: "daily" | "cumulative"
+    ) => Array<{
+      value: number;
+      heightPct: number;
+      readout: string;
+      segments: Array<{
+        hostId: string;
+        label: string;
+        color: string;
+        value: number;
+        sharePct: number;
+      }>;
+    }>;
+    const TokenActivityRibbon = mod.TokenActivityRibbon as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const HomeOverview = mod.HomeOverview as React.ComponentType<
+      Record<string, unknown>
+    >;
+
+    const series = makeMultiHostSeries();
+    const daily = computeActivityRibbonBars(series, "daily");
+    assert.equal(daily[0].segments.length, 2);
+    assert.equal(daily[0].segments[0].hostId, "local");
+    assert.equal(daily[0].segments[0].sharePct, 60);
+    assert.equal(daily[0].segments[1].hostId, "san");
+    assert.equal(daily[0].segments[1].sharePct, 40);
+    assert.match(daily[0].readout, /Local 90\.0k, san 60\.0k/);
+
+    const cumulative = computeActivityRibbonBars(series, "cumulative");
+    assert.equal(cumulative[1].value, 180_000);
+    assert.equal(cumulative[1].segments[0].value, 100_000);
+    assert.equal(cumulative[1].segments[1].value, 80_000);
+    assert.match(cumulative[1].readout, /Local 100\.0k, san 80\.0k/);
+
+    const multiHtml = renderToStaticMarkup(
+      React.createElement(TokenActivityRibbon, {
+        series,
+        rangeLabel: "Last 7 days",
+        quotaMode: true
+      })
+    );
+    assert.match(multiHtml, /activity-bar-stack/);
+    assert.match(multiHtml, /activity-bar-segment/);
+    assert.match(multiHtml, /activity-host-legend/);
+    assert.match(multiHtml, /data-host-id="local"/);
+    assert.match(multiHtml, /data-host-id="san"/);
+    assert.match(multiHtml, /element-os/);
+    assert.match(multiHtml, /is-zero/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(multiHtml), false);
+
+    // HomeOverview passes multi-host series through cleanly
+    const overviewMultiHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: makeHomeFixtureDashboard({ activitySeries: series }),
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        rangeLabel: "Last 7 days",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenTab: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(overviewMultiHtml, /activity-host-legend/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(overviewMultiHtml), false);
+
+    // Single-host series omits stack and legend
+    const singleHtml = renderToStaticMarkup(
+      React.createElement(TokenActivityRibbon, {
+        series: makeSampleSeries(),
+        rangeLabel: "Last 7 days",
+        quotaMode: true
+      })
+    );
+    assert.doesNotMatch(singleHtml, /activity-bar-stack/);
+    assert.doesNotMatch(singleHtml, /activity-host-legend/);
   } finally {
     cleanup();
   }
