@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-30
+
+### Fixed
+
+- **remotes:** Clarified in `RemoteHostsModal` (unsynced host rows, inline save confirmation notice, and Antigravity Automation copy), the save toast, and `README.md` that clicking **Save Host** does not run SSH immediately — the first sync runs on the next 5-minute Automation tick (or via **Automations → Run Now** / manual CLI sync) and loads within 30 seconds or on **Refresh** / **Rescan**.
+- **ui:** Kept the 30-second auto-refresh active while the **Remotes** modal is open (pausing only during in-flight remote mutations), wired live `nowTickMs` relative timestamps into the modal, and added an in-modal **Refresh** button so newly synced remote hosts update without closing the modal.
+
 ## [0.14.0] - 2026-12-29
 
 ### Added
@@ -305,7 +312,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...v0.13.1
