@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-29
+
+### Added
+
+- **ui:** Added per-server stacked vertical bars, deterministic order-independent host colors (`src/ui/hostColors.ts`), inline color-coded hover/focus readouts, and an interactive server legend (hover to highlight, click to pin/unpin, muted `0` for zero-activity hosts) to the **Token activity** ribbon (`TokenActivityRibbon`) across interval and **Cumulative** modes when viewing **All Hosts** with remote hosts configured.
+- **analytics:** Extended `ActivityBucket` (`byHost`), `ActivitySeries` (`hosts`), `TrackerDatabase.getStepTokenActivity`, and `buildActivitySeries` to aggregate per-host token and chat counts (including stepless DB-only fallback) when viewing **All Hosts**, while keeping single-host views unchanged.
+
 ## [0.13.2] - 2026-12-23
 
 ### Fixed
@@ -298,7 +305,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...v0.13.2
 [0.13.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.12.0...v0.13.0

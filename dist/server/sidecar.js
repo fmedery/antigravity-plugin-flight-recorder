@@ -1,4 +1,4 @@
-/* flight-recorder v0.13.2 */
+/* flight-recorder v0.14.0 */
 import { createRequire as __frCreateRequire } from "node:module"; const require = __frCreateRequire(import.meta.url);
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
@@ -3582,9 +3582,10 @@ function pathTailSegments(p, count = 2) {
 }
 
 // src/shared/timeRange.ts
+var FIVE_HOURS_MS = 300 * 60 * 1e3;
 function computeLocalPresetSinceMs(preset, nowMs = Date.now()) {
   if (preset === "all") return null;
-  if (preset === "5h") return nowMs - 18e6;
+  if (preset === "5h") return nowMs - FIVE_HOURS_MS;
   let d = new Date(nowMs);
   if (preset === "today")
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -3603,7 +3604,7 @@ function computePriorTimeRangeBounds(bounds) {
     return null;
   if (bounds.preset === "5h")
     return {
-      priorSinceMs: bounds.sinceMs - 18e6,
+      priorSinceMs: bounds.sinceMs - FIVE_HOURS_MS,
       priorUntilMs: bounds.sinceMs,
       label: "vs prior 5h"
     };
@@ -3685,7 +3686,7 @@ function applySparseAxisLabels(buckets, tickFormatter, strideOverride) {
 function buildBucketShells(steps, conversations, bounds) {
   let untilMs = Number.isFinite(bounds.untilMs) && bounds.untilMs > 0 ? bounds.untilMs : Date.now();
   if (bounds.preset === "5h") {
-    let rawStart = bounds.sinceMs ?? untilMs - 18e6, windowStart = rawStart < untilMs ? rawStart : untilMs - 18e6, span = Math.max(1, (untilMs - windowStart) / 10), buckets2 = [];
+    let rawStart = bounds.sinceMs ?? untilMs - FIVE_HOURS_MS, windowStart = rawStart < untilMs ? rawStart : untilMs - FIVE_HOURS_MS, span = Math.max(1, (untilMs - windowStart) / 10), buckets2 = [];
     for (let i = 0; i < 10; i++) {
       let startMs = Math.round(windowStart + i * span), endMs = i === 9 ? untilMs : Math.round(windowStart + (i + 1) * span), label = `${formatClockHm(startMs)}\u2013${formatClockHm(endMs)}`, axisLabel = i === 0 || i === 3 || i === 6 || i === 9 ? formatClockHm(startMs) : "";
       buckets2.push(makeEmptyBucket(startMs, endMs, label, axisLabel));
@@ -3777,31 +3778,97 @@ function findBucketIndex(buckets, ts) {
     if (ts >= buckets[i].startMs && ts < buckets[i].endMs) return i;
   return ts >= buckets[lastIdx].startMs && ts <= buckets[lastIdx].endMs ? lastIdx : -1;
 }
-function buildActivitySeries(steps, conversations, bounds) {
+function buildActivitySeries(steps, conversations, bounds, options) {
   let { granularity, peakBucketLabel, buckets } = buildBucketShells(
     steps,
     conversations,
     bounds
-  ), bucketChatSets = buckets.map(() => /* @__PURE__ */ new Set()), activeDayKeys = /* @__PURE__ */ new Set(), convIdsWithAnyStep = /* @__PURE__ */ new Set(), convIdsWithWindowStep = /* @__PURE__ */ new Set();
+  ), includeHostBreakdown = !!options?.includeHostBreakdown, normalizeHost = (id) => typeof id == "string" && id.trim() || LOCAL_HOST_ID, bucketChatSets = buckets.map(() => /* @__PURE__ */ new Set()), bucketHostMaps = includeHostBreakdown ? buckets.map(() => /* @__PURE__ */ new Map()) : [], bucketHostChatSets = includeHostBreakdown ? buckets.map(() => /* @__PURE__ */ new Map()) : [], windowHostTotals = /* @__PURE__ */ new Map(), windowHostChatSets = /* @__PURE__ */ new Map(), recordHostTokens = (idx, hostId, input, cacheRead, output) => {
+    if (!includeHostBreakdown) return;
+    let total = input + cacheRead + output, freshOut = input + output, entry = bucketHostMaps[idx].get(hostId);
+    entry || (entry = {
+      hostId,
+      totalTokens: 0,
+      freshOutputTokens: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      chatCount: 0
+    }, bucketHostMaps[idx].set(hostId, entry)), entry.inputTokens += input, entry.cacheReadTokens += cacheRead, entry.outputTokens += output, entry.freshOutputTokens += freshOut, entry.totalTokens += total;
+    let win = windowHostTotals.get(hostId);
+    win || (win = { totalTokens: 0, freshOutputTokens: 0 }, windowHostTotals.set(hostId, win)), win.totalTokens += total, win.freshOutputTokens += freshOut;
+  }, recordHostChat = (idx, hostId, conversationId) => {
+    if (!includeHostBreakdown || !conversationId) return;
+    let bucketChats = bucketHostChatSets[idx].get(hostId);
+    bucketChats || (bucketChats = /* @__PURE__ */ new Set(), bucketHostChatSets[idx].set(hostId, bucketChats)), bucketChats.add(conversationId);
+    let winChats = windowHostChatSets.get(hostId);
+    winChats || (winChats = /* @__PURE__ */ new Set(), windowHostChatSets.set(hostId, winChats)), winChats.add(conversationId);
+  }, activeDayKeys = /* @__PURE__ */ new Set(), convIdsWithAnyStep = /* @__PURE__ */ new Set(), convIdsWithWindowStep = /* @__PURE__ */ new Set();
   for (let s of steps) {
     let hasValidTs = Number.isFinite(s.createdAtMs) && s.createdAtMs > 0;
     s.conversationId && hasValidTs && convIdsWithAnyStep.add(s.conversationId);
     let idx = findBucketIndex(buckets, s.createdAtMs);
     if (idx < 0) continue;
     let bucket = buckets[idx], input = Math.max(0, Number(s.inputTokens) || 0), cacheRead = Math.max(0, Number(s.cacheReadTokens) || 0), output = Math.max(0, Number(s.outputTokens) || 0);
-    bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output, s.conversationId && (bucketChatSets[idx].add(s.conversationId), convIdsWithWindowStep.add(s.conversationId)), activeDayKeys.add(localDayKey(s.createdAtMs));
+    bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output;
+    let hostId = includeHostBreakdown ? normalizeHost(s.hostId) : LOCAL_HOST_ID;
+    recordHostTokens(idx, hostId, input, cacheRead, output), s.conversationId && (bucketChatSets[idx].add(s.conversationId), convIdsWithWindowStep.add(s.conversationId), recordHostChat(idx, hostId, s.conversationId)), activeDayKeys.add(localDayKey(s.createdAtMs));
   }
   for (let conv of conversations) {
     if (convIdsWithWindowStep.has(conv.conversationId)) continue;
     let ts = conv.endedAtMs > 0 ? conv.endedAtMs : conv.startedAtMs, idx = findBucketIndex(buckets, ts);
-    if (!(idx < 0) && (bucketChatSets[idx].add(conv.conversationId), activeDayKeys.add(localDayKey(ts)), conv.hasTokenTelemetry && !convIdsWithAnyStep.has(conv.conversationId))) {
+    if (idx < 0) continue;
+    let hostId = includeHostBreakdown ? normalizeHost(conv.hostId) : LOCAL_HOST_ID;
+    if (bucketChatSets[idx].add(conv.conversationId), recordHostChat(idx, hostId, conv.conversationId), activeDayKeys.add(localDayKey(ts)), conv.hasTokenTelemetry && !convIdsWithAnyStep.has(conv.conversationId)) {
       let bucket = buckets[idx], input = Math.max(0, Number(conv.inputTokens) || 0), cacheRead = Math.max(0, Number(conv.cacheReadTokens) || 0), output = Math.max(0, Number(conv.outputTokens) || 0);
-      bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output;
+      bucket.inputTokens += input, bucket.cacheReadTokens += cacheRead, bucket.outputTokens += output, bucket.freshOutputTokens += input + output, bucket.totalTokens += input + cacheRead + output, recordHostTokens(idx, hostId, input, cacheRead, output);
     }
   }
   let peakBucketTokens = 0, peakBucketDate = null;
-  for (let i = 0; i < buckets.length; i++)
-    buckets[i].chatCount = bucketChatSets[i].size, buckets[i].totalTokens > peakBucketTokens && (peakBucketTokens = buckets[i].totalTokens, peakBucketDate = buckets[i].label);
+  for (let i = 0; i < buckets.length; i++) {
+    if (buckets[i].chatCount = bucketChatSets[i].size, includeHostBreakdown) {
+      let hostMap = bucketHostMaps[i], chatMap = bucketHostChatSets[i], hostIds = /* @__PURE__ */ new Set([...hostMap.keys(), ...chatMap.keys()]);
+      if (hostIds.size > 0) {
+        let byHost = {};
+        for (let hid of hostIds) {
+          let stats = hostMap.get(hid) ?? {
+            hostId: hid,
+            totalTokens: 0,
+            freshOutputTokens: 0,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            chatCount: 0
+          }, chatCount = chatMap.get(hid)?.size ?? 0;
+          (stats.totalTokens > 0 || chatCount > 0) && (byHost[hid] = { ...stats, chatCount });
+        }
+        Object.keys(byHost).length > 0 && (buckets[i].byHost = byHost);
+      }
+    }
+    buckets[i].totalTokens > peakBucketTokens && (peakBucketTokens = buckets[i].totalTokens, peakBucketDate = buckets[i].label);
+  }
+  let hosts;
+  if (includeHostBreakdown) {
+    let labelById = /* @__PURE__ */ new Map(), knownOrdered = [], seen = /* @__PURE__ */ new Set();
+    for (let kh of options?.knownHosts ?? []) {
+      let id = normalizeHost(kh.hostId);
+      labelById.has(id) || labelById.set(id, kh.label?.trim() || formatHostLabel(id)), seen.has(id) || (seen.add(id), knownOrdered.push(id));
+    }
+    let observedIds = /* @__PURE__ */ new Set([
+      ...windowHostTotals.keys(),
+      ...windowHostChatSets.keys()
+    ]), extraObserved = Array.from(observedIds).filter((id) => !seen.has(id)).sort((a, b) => a.localeCompare(b)), allOrdered = [...knownOrdered, ...extraObserved];
+    hosts = (allOrdered.includes(LOCAL_HOST_ID) ? [LOCAL_HOST_ID, ...allOrdered.filter((id) => id !== LOCAL_HOST_ID)] : allOrdered).map((hostId) => {
+      let totals = windowHostTotals.get(hostId);
+      return {
+        hostId,
+        label: labelById.get(hostId) ?? formatHostLabel(hostId),
+        totalTokens: totals?.totalTokens ?? 0,
+        freshOutputTokens: totals?.freshOutputTokens ?? 0,
+        chatCount: windowHostChatSets.get(hostId)?.size ?? 0
+      };
+    });
+  }
   let rootCandidates = conversations.filter((c) => !c.isSubagent), longestPool = rootCandidates.length > 0 ? rootCandidates : conversations, longestChatActiveMs = 0, longestChatTitle = null, longestChatId = null;
   for (let c of longestPool) {
     let activeMs = Math.max(0, Number(c.activeMs) || 0);
@@ -3816,7 +3883,8 @@ function buildActivitySeries(steps, conversations, bounds) {
     longestChatTitle,
     longestChatId,
     activeDays: activeDayKeys.size,
-    buckets
+    buckets,
+    ...hosts ? { hosts } : {}
   };
 }
 
@@ -8175,10 +8243,11 @@ function buildDashboardData(db, options) {
       pricingRules,
       children
     );
-  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals(hostFilter), allRowIds = new Set(allRows.map((r) => r.conversationId)), stepActivity = db.getStepTokenActivity(bounds.sinceMs, hostFilter), activitySeries = buildActivitySeries(
+  }), totalToolWall = projects.reduce((s, p) => s + p.time.toolWallMs, 0), totalToolSum = projects.reduce((s, p) => s + p.time.toolSumMs, 0), { signals: modelSignals, latestGlobalActivityMs } = db.getModelAvailabilitySignals(hostFilter), allRowIds = new Set(allRows.map((r) => r.conversationId)), stepActivity = db.getStepTokenActivity(bounds.sinceMs, hostFilter), includeHostBreakdown = hostFilter === "all" && remoteHosts.length > 0, activitySeries = buildActivitySeries(
     stepActivity,
     allRows.map((r) => ({
       conversationId: r.conversationId,
+      hostId: r.hostId,
       title: r.title,
       startedAtMs: r.startedAtMs,
       endedAtMs: r.endedAtMs,
@@ -8189,7 +8258,11 @@ function buildDashboardData(db, options) {
       outputTokens: r.outputTokens,
       isSubagent: !!(r.parentConversationId && allRowIds.has(r.parentConversationId))
     })),
-    bounds
+    bounds,
+    includeHostBreakdown ? {
+      includeHostBreakdown: !0,
+      knownHosts: availableHosts.filter((h) => h.hostId !== "all").map((h) => ({ hostId: h.hostId, label: h.label }))
+    } : void 0
   );
   return {
     generatedAtMs: Date.now(),
@@ -9407,6 +9480,7 @@ var TrackerDatabase = class {
     return this.db.prepare(`
         SELECT
           ps.conversation_id,
+          c.host_id,
           ps.created_at_ms,
           ps.input_tokens,
           ps.cache_read_tokens,
@@ -9417,6 +9491,7 @@ var TrackerDatabase = class {
         ORDER BY ps.created_at_ms ASC
       `).all(...params).map((r) => ({
       conversationId: String(r.conversation_id),
+      hostId: String(r.host_id || LOCAL_HOST_ID),
       createdAtMs: Number(r.created_at_ms ?? 0),
       inputTokens: Number(r.input_tokens ?? 0),
       cacheReadTokens: Number(r.cache_read_tokens ?? 0),
@@ -11539,7 +11614,7 @@ function buildGitPullCommand(pluginRoot, platform = process.platform) {
 }
 
 // src/server/updateCheck.ts
-var FALLBACK_PLUGIN_VERSION = "0.13.2", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
+var FALLBACK_PLUGIN_VERSION = "0.14.0", REPO_URL = "https://github.com/fmedery/antigravity-plugin-flight-recorder", REMOTE_RELEASE_URL = "https://api.github.com/repos/fmedery/antigravity-plugin-flight-recorder/releases/latest", REMOTE_MANIFEST_URL = "https://raw.githubusercontent.com/fmedery/antigravity-plugin-flight-recorder/main/plugin.json", MAX_RESPONSE_BYTES = 131072, DEFAULT_TIMEOUT_MS2 = 5e3, DEFAULT_CACHE_TTL_MS = 3e4, DEFAULT_AUTO_CACHE_TTL_MS = 1440 * 60 * 1e3, DEFAULT_ERROR_BACKOFF_MS = 3600 * 1e3, checkCache = /* @__PURE__ */ new Map(), inFlightChecks = /* @__PURE__ */ new Map();
 function readInstalledVersion(pluginRoot) {
   if (!pluginRoot) return FALLBACK_PLUGIN_VERSION;
   try {
