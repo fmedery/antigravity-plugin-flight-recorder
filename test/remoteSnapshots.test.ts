@@ -989,7 +989,11 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
     assert.ok(modalHtml.includes("Remote SSH Hosts"));
     assert.ok(modalHtml.includes("SSH Hosts (2)"));
     assert.ok(modalHtml.includes("Save Host"));
-    assert.ok(modalHtml.includes("Set Up Automation in Chat"));
+    assert.ok(modalHtml.includes("Schedule Remote Data Sync"));
+    assert.ok(modalHtml.includes("Set Up Scheduled Sync"));
+    assert.equal(modalHtml.includes("Import Snapshot"), false);
+    assert.equal(modalHtml.includes("Manual import"), false);
+    assert.ok(modalHtml.includes("CLI Sync"));
     assert.ok(modalHtml.includes("ubuntu@10.0.0.8"));
     assert.ok(modalHtml.includes("SSH · gpu-1"));
     assert.ok(modalHtml.includes("ubuntu@10.0.0.5"));

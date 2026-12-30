@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **ui:** Separated and highlighted the **Add Remote Server** form into a dedicated high-contrast card (`.remotes-add-card`) inside **Remote SSH Hosts** (`RemoteHostsModal`), with crisp light/dark input fields above the **SSH Hosts** list.
+- **remotes:** Renamed **Antigravity Automation** → **Schedule Remote Data Sync** with a **Required** badge and **Set Up Scheduled Sync** button to clarify that scheduling is required to pull remote host data, removed the manual `.sqlite` **Import Snapshot** form from the modal while keeping the collapsed **CLI Sync** section, and updated `README.md` and `skills/flight-recorder/SKILL.md`.
+
+### Fixed
+
+- **ui:** Added `height: auto` and `overflow-y: auto` to `.updates-modal-card` in `src/ui/styles.css` so the **Updates** modal sizes cleanly to its content instead of inheriting `.modal-card`'s fixed `720px` height.
+
 ## [0.14.2] - 2026-12-30
 
 ### Fixed

@@ -183,7 +183,7 @@ Keep everything inside Antigravity — no OS `cron` and no terminal commands nee
 
 **2. Create the Antigravity Automation from chat:**
 
-- Click **Set Up Automation in Chat** in the **Remotes** modal — or ask Antigravity directly in any chat: *"Set up Flight Recorder remote SSH auto-sync automation"*.
+- Click **Set Up Scheduled Sync** (under **Schedule Remote Data Sync**) in the **Remotes** modal — or ask Antigravity directly in any chat: *"Set up Flight Recorder remote SSH auto-sync automation"*.
 - Antigravity dynamically detects your OS paths, Node binary, and timezone, creates **Flight Recorder Remote Sync** (disabled by default, zero LLM tokens, every 5 minutes), and displays an Automation card.
 - Click **Enable** (and **Run Now** to trigger your first sync right away).
 - *Note:* Antigravity's **Automations** dashboard always displays **"Last run: Never run"** / **"No runs yet"** for zero-LLM-token script automations because it only tracks LLM chat (`agentapi`) runs — check **Remotes** in Flight Recorder (`Synced ... ago`) or the automation's log files to verify syncs.
@@ -191,7 +191,7 @@ Keep everything inside Antigravity — no OS `cron` and no terminal commands nee
 **3. Filter & inspect inside Flight Recorder:**
 
 - Use the **Host** filter bar beside the time-range selector to switch between `All Hosts`, `Local`, and any synced remote host.
-- Click **Remotes** in the top-right anytime to add/remove saved hosts (removing a host stops auto-sync while preserving its historical chat and token data), check sync status, or import a `.sqlite` snapshot manually.
+- Click **Remotes** in the top-right anytime to add/remove saved hosts (removing a host stops auto-sync while preserving its historical chat and token data), check sync status, set up scheduled sync, or copy the CLI sync command.
 
 <details>
 <summary>Manual CLI setup, custom schedules &amp; optional remote plugin install</summary>

@@ -31,7 +31,7 @@ In the **Antigravity App**, include the clickable `sidecar://` pill returned by 
 
 Remote host auto-sync over SSH works for any remote Linux host running Antigravity (whether used via **Remote Control** / `agy` CLI or **Connect to SSH Host…**), and requires passwordless SSH key login (`ssh-agent`, verifiable via `ssh -o BatchMode=yes <target> true`). `sync-remote.mjs` tests passwordless login upfront and never prompts for passwords—if key auth or host-key trust is missing, it stops gracefully with an explanation.
 
-When the user asks to set up remote SSH syncing or clicks **Set Up Automation in Chat** in Flight Recorder:
+When the user asks to set up remote SSH syncing or clicks **Set Up Scheduled Sync** in Flight Recorder:
 
 1. Call `open_flight_recorder` (if not already called) to read the dynamic `syncScriptPath`, `dataDir`, and `savedRemoteHosts` from `structuredContent` — **never hardcode** OS-specific paths, home directories, or Node binary paths.
 2. If `savedRemoteHosts` is empty, ask the user for their SSH target(s) (for example `ubuntu@10.0.0.5` or an alias from `~/.ssh/config`), or let them add hosts in **Flight Recorder → Remotes**. If they provide target(s) in chat, save them with `node "<syncScriptPath>" <target> --mode raw --save`.
