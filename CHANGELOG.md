@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-30
+
 ### Changed
 
 - **ui:** Separated and highlighted the **Add Remote Server** form into a dedicated high-contrast card (`.remotes-add-card`) inside **Remote SSH Hosts** (`RemoteHostsModal`), with crisp light/dark input fields above the **SSH Hosts** list.
@@ -328,7 +330,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...v0.14.0
