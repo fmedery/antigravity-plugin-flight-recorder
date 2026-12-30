@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-30
+
+### Fixed
+
+- **ui:** Preserved each server's assigned color and fill pattern in **Token activity** (`TokenActivityRibbon`) when filtering to a single server (`Local`, `san`, `element-os`, etc.) instead of resetting single-server bars to purple, and added a compact `[■ <server>]` swatch badge in the ribbon header when viewing a single server in a multi-host setup.
+- **ui:** Replaced model-overlapping server colors with dedicated light/dark mineral `--host-*` theme tokens (`src/ui/hostColors.ts` and `src/ui/styles.css`) paired with subtle CSS textures for remote SSH hosts (`45°` / `-45°` diagonal hatches, micro-dots, horizontal strata, crosshatch, vertical pinstripes) while keeping `Local` solid, enforced by automated palette disjointness tests against `MODEL_PALETTE`.
+
 ## [0.14.1] - 2026-12-30
 
 ### Fixed
@@ -312,7 +319,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.2...v0.14.0
 [0.13.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.13.1...v0.13.2
