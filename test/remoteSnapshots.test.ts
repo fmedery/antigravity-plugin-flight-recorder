@@ -1024,7 +1024,9 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
     assert.ok(modalHtml.includes("sync-remote.mjs"));
     assert.ok(modalHtml.includes("SSH · devbox"));
     assert.ok(
-      modalHtml.includes("Open Folder") || modalHtml.includes("Open in Finder"),
+      modalHtml.includes("Open Folder") ||
+        modalHtml.includes("Open in Finder") ||
+        modalHtml.includes("Open in Explorer"),
       "Expected open-folder button label inside CLI Sync"
     );
 
@@ -1041,6 +1043,20 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
       })
     );
     assert.ok(macModalHtml.includes("Open in Finder"));
+
+    const winModalHtml = renderToStaticMarkup(
+      React.createElement(ui.RemoteHostsModal, {
+        remoteHosts: multiDash.remoteHosts ?? [],
+        savedRemoteHosts: [],
+        remotesDir: "C:\\Users\\dev\\AppData\\Local\\flight-recorder\\remotes",
+        importing: false,
+        removingHostId: null,
+        onClose: () => {},
+        onOpenRemotesDir: async () => {},
+        onCopyText: () => {}
+      })
+    );
+    assert.ok(winModalHtml.includes("Open in Explorer"));
 
     const refreshingModalHtml = renderToStaticMarkup(
       React.createElement(ui.RemoteHostsModal, {
