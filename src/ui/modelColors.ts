@@ -1,4 +1,4 @@
-const MODEL_PALETTE = [
+export const MODEL_PALETTE = [
   "#3b82f6",
   "#8b5cf6",
   "#14b8a6",
@@ -11,7 +11,7 @@ const MODEL_PALETTE = [
   "#eab308"
 ] as const;
 
-const UNKNOWN_COLOR = "#9ca3af";
+export const UNKNOWN_COLOR = "#9ca3af";
 
 /**
  * Deterministically maps a model identifier to a distinct, accessible chart color.

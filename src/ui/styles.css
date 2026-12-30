@@ -33,6 +33,17 @@
   --chart-subagent: #6366f1;
   --chart-error: #ef4444;
   --chart-success: #10b981;
+
+  --host-local: #52667a;
+  --host-remote-1: #c25e3e;
+  --host-remote-2: #6a9923;
+  --host-remote-3: #9d5b8b;
+  --host-remote-4: #9a7b38;
+  --host-remote-5: #2f7d95;
+  --host-remote-6: #4d7c64;
+  --host-remote-7: #855833;
+  --host-remote-8: #5c6499;
+  --host-pattern-ink: rgba(255, 255, 255, 0.26);
 }
 
 [data-theme="dark"] {
@@ -69,6 +80,17 @@
   --chart-subagent: #818cf8;
   --chart-error: #f87171;
   --chart-success: #34d399;
+
+  --host-local: #8fa8c8;
+  --host-remote-1: #e07a5f;
+  --host-remote-2: #a7c957;
+  --host-remote-3: #c98bb9;
+  --host-remote-4: #d4b46a;
+  --host-remote-5: #72b5c9;
+  --host-remote-6: #84b59f;
+  --host-remote-7: #c08a5c;
+  --host-remote-8: #9aa2d6;
+  --host-pattern-ink: rgba(17, 19, 23, 0.28);
 }
 
 :root,
@@ -2963,8 +2985,8 @@ tr.pricing-row-retired td {
   display: block;
   width: 100%;
   border-radius: 4px;
-  background: var(--chart-output);
-  opacity: 0.74;
+  background-color: var(--host-local);
+  opacity: 0.82;
   transition: height 0.18s ease, opacity 0.12s ease;
 }
 
@@ -3124,10 +3146,82 @@ tr.pricing-row-retired td {
 
 .activity-host-swatch {
   display: inline-block;
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
   border-radius: 2px;
   flex-shrink: 0;
+}
+
+.activity-single-host-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--bdr-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--txt-primary);
+}
+
+.host-pattern-solid {
+  background-image: none;
+}
+
+.host-pattern-hatch-up {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    var(--host-pattern-ink) 3px 4.5px
+  );
+}
+
+.host-pattern-hatch-down {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 3px,
+    var(--host-pattern-ink) 3px 4.5px
+  );
+}
+
+.host-pattern-dots {
+  background-image: radial-gradient(
+    circle,
+    var(--host-pattern-ink) 1px,
+    transparent 1.15px
+  );
+  background-size: 4px 4px;
+}
+
+.host-pattern-strata {
+  background-image: repeating-linear-gradient(
+    0deg,
+    transparent 0 3px,
+    var(--host-pattern-ink) 3px 4.5px
+  );
+}
+
+.host-pattern-cross {
+  background-image:
+    repeating-linear-gradient(
+      45deg,
+      transparent 0 4px,
+      var(--host-pattern-ink) 4px 5px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      transparent 0 4px,
+      var(--host-pattern-ink) 4px 5px
+    );
+}
+
+.host-pattern-vertical {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0 3px,
+    var(--host-pattern-ink) 3px 4.5px
+  );
 }
 
 .activity-host-legend-label {

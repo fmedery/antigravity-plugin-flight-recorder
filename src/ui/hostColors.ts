@@ -1,36 +1,63 @@
-import { LOCAL_HOST_ID } from "../shared/hosts";
+import { ALL_HOSTS_FILTER, LOCAL_HOST_ID } from "../shared/hosts";
 
-export const LOCAL_HOST_COLOR = "var(--chart-output)";
+export type HostPatternId =
+  | "solid"
+  | "hatch-up"
+  | "hatch-down"
+  | "dots"
+  | "strata"
+  | "cross"
+  | "vertical";
 
-const REMOTE_HOST_PALETTE = [
-  "var(--chart-model)",
-  "var(--chart-cache)",
-  "var(--chart-skill)",
-  "#ec4899",
-  "#f97316",
-  "#06b6d4",
-  "#84cc16",
-  "#eab308"
+export interface HostVisualStyle {
+  color: string;
+  pattern: HostPatternId;
+}
+
+export const LOCAL_HOST_COLOR = "var(--host-local)";
+
+export const LOCAL_HOST_VISUAL: HostVisualStyle = {
+  color: LOCAL_HOST_COLOR,
+  pattern: "solid"
+};
+
+export const REMOTE_HOST_VISUALS: readonly HostVisualStyle[] = [
+  { color: "var(--host-remote-1)", pattern: "hatch-up" },
+  { color: "var(--host-remote-2)", pattern: "hatch-down" },
+  { color: "var(--host-remote-3)", pattern: "dots" },
+  { color: "var(--host-remote-4)", pattern: "strata" },
+  { color: "var(--host-remote-5)", pattern: "cross" },
+  { color: "var(--host-remote-6)", pattern: "vertical" },
+  { color: "var(--host-remote-7)", pattern: "hatch-up" },
+  { color: "var(--host-remote-8)", pattern: "hatch-down" }
 ] as const;
 
 function normalizeHostKey(hostId: string | null | undefined): string {
   const trimmed = typeof hostId === "string" ? hostId.trim() : "";
-  return trimmed || LOCAL_HOST_ID;
+  if (!trimmed || trimmed === ALL_HOSTS_FILTER) {
+    return LOCAL_HOST_ID;
+  }
+  return trimmed;
 }
 
 /**
- * Builds a deterministic, collision-free (up to 8 remotes) color map for hosts.
- * Local always uses `--chart-output` (purple). Remote host IDs are sorted
- * lexicographically before assignment so colors never shift when sync order changes.
+ * Builds a deterministic, order-independent visual style map (color + pattern)
+ * for all known hosts. Local always uses solid `--host-local`; remote host IDs
+ * are sorted lexicographically so colors and patterns stay identical across
+ * All Hosts view, single-server view, and sync-order changes.
  */
-export function buildHostColorMap(hostIds: string[]): Map<string, string> {
-  const map = new Map<string, string>();
+export function buildHostVisualMap(
+  hostIds: string[]
+): Map<string, HostVisualStyle> {
+  const map = new Map<string, HostVisualStyle>();
   const remoteIds = new Set<string>();
 
   for (const raw of hostIds) {
-    const id = normalizeHostKey(raw);
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (trimmed === ALL_HOSTS_FILTER) continue;
+    const id = normalizeHostKey(trimmed);
     if (id === LOCAL_HOST_ID) {
-      map.set(LOCAL_HOST_ID, LOCAL_HOST_COLOR);
+      map.set(LOCAL_HOST_ID, LOCAL_HOST_VISUAL);
     } else {
       remoteIds.add(id);
     }
@@ -40,7 +67,7 @@ export function buildHostColorMap(hostIds: string[]): Map<string, string> {
   for (let i = 0; i < sortedRemotes.length; i++) {
     map.set(
       sortedRemotes[i],
-      REMOTE_HOST_PALETTE[i % REMOTE_HOST_PALETTE.length]
+      REMOTE_HOST_VISUALS[i % REMOTE_HOST_VISUALS.length]
     );
   }
 
@@ -48,8 +75,43 @@ export function buildHostColorMap(hostIds: string[]): Map<string, string> {
 }
 
 /**
- * Returns the color assigned to a host, falling back to `LOCAL_HOST_COLOR` for
- * local or a deterministic FNV-1a palette pick for an unmapped remote host.
+ * Returns the visual style (color + pattern) assigned to a host, falling back
+ * to `LOCAL_HOST_VISUAL` for local or a deterministic FNV-1a pick for an
+ * unmapped remote host.
+ */
+export function getHostVisual(
+  hostId: string | null | undefined,
+  visualMap?: Map<string, HostVisualStyle>
+): HostVisualStyle {
+  const id = normalizeHostKey(hostId);
+  if (visualMap?.has(id)) {
+    return visualMap.get(id)!;
+  }
+  if (id === LOCAL_HOST_ID) {
+    return LOCAL_HOST_VISUAL;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return REMOTE_HOST_VISUALS[(hash >>> 0) % REMOTE_HOST_VISUALS.length];
+}
+
+/**
+ * Builds a deterministic host -> CSS color map (convenience wrapper over `buildHostVisualMap`).
+ */
+export function buildHostColorMap(hostIds: string[]): Map<string, string> {
+  const visualMap = buildHostVisualMap(hostIds);
+  const colorMap = new Map<string, string>();
+  for (const [id, vis] of visualMap.entries()) {
+    colorMap.set(id, vis.color);
+  }
+  return colorMap;
+}
+
+/**
+ * Returns the CSS color assigned to a host.
  */
 export function getHostColor(
   hostId: string,
@@ -59,13 +121,5 @@ export function getHostColor(
   if (colorMap?.has(id)) {
     return colorMap.get(id)!;
   }
-  if (id === LOCAL_HOST_ID) {
-    return LOCAL_HOST_COLOR;
-  }
-  let hash = 2166136261;
-  for (let i = 0; i < id.length; i++) {
-    hash ^= id.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return REMOTE_HOST_PALETTE[(hash >>> 0) % REMOTE_HOST_PALETTE.length];
+  return getHostVisual(id).color;
 }

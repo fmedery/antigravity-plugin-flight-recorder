@@ -1,11 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  ALL_HOSTS_FILTER,
+  formatHostLabel,
+  LOCAL_HOST_ID
+} from "../../shared/hosts";
 import type {
   ActivityBucket,
   ActivityGranularity,
   ActivitySeries
 } from "../../shared/types";
 import { fmtK } from "../format";
-import { buildHostColorMap, getHostColor } from "../hostColors";
+import {
+  buildHostVisualMap,
+  getHostVisual,
+  type HostPatternId,
+  type HostVisualStyle
+} from "../hostColors";
 
 export type ActivityChartMode = "daily" | "cumulative";
 
@@ -54,6 +64,7 @@ export interface ComputedActivitySegment {
   hostId: string;
   label: string;
   color: string;
+  pattern: HostPatternId;
   value: number;
   sharePct: number;
 }
@@ -73,15 +84,15 @@ function formatChatCount(count: number): string {
 export function computeActivityRibbonBars(
   series: ActivitySeries,
   mode: ActivityChartMode,
-  hostColorMap?: Map<string, string>
+  hostVisualMap?: Map<string, HostVisualStyle>
 ): ComputedActivityBar[] {
   const buckets = series.buckets ?? [];
   if (buckets.length === 0) return [];
 
   const hosts = series.hosts ?? [];
   const isMultiHost = hosts.length > 1;
-  const colorMap = isMultiHost
-    ? (hostColorMap ?? buildHostColorMap(hosts.map((h) => h.hostId)))
+  const visualMap = isMultiHost
+    ? (hostVisualMap ?? buildHostVisualMap(hosts.map((h) => h.hostId)))
     : undefined;
   const runningByHost = new Map<string, number>();
 
@@ -127,15 +138,17 @@ export function computeActivityRibbonBars(
         : Math.max(4, Math.min(100, Math.round((value / maxVal) * 1000) / 10));
 
     const segments: ComputedActivitySegment[] = [];
-    if (isMultiHost && colorMap) {
+    if (isMultiHost && visualMap) {
       const hostVals = rawHostValues[idx];
       for (const h of hosts) {
         const segValue = hostVals.get(h.hostId) ?? 0;
         if (segValue <= 0) continue;
+        const visual = getHostVisual(h.hostId, visualMap);
         segments.push({
           hostId: h.hostId,
           label: h.label,
-          color: getHostColor(h.hostId, colorMap),
+          color: visual.color,
+          pattern: visual.pattern,
           value: segValue,
           sharePct:
             value > 0 ? Math.round((segValue / value) * 1000) / 10 : 0
@@ -175,15 +188,54 @@ export const TokenActivityRibbon: React.FC<{
   series: ActivitySeries;
   rangeLabel: string;
   quotaMode?: boolean;
-}> = ({ series, rangeLabel, quotaMode = false }) => {
+  knownHosts?: Array<{ hostId: string; label: string }>;
+  activeHostId?: string;
+}> = ({
+  series,
+  rangeLabel,
+  quotaMode = false,
+  knownHosts,
+  activeHostId
+}) => {
   const [mode, setMode] = useState<ActivityChartMode>("daily");
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const [hoveredHostId, setHoveredHostId] = useState<string | null>(null);
   const [pinnedHostId, setPinnedHostId] = useState<string | null>(null);
 
   const hosts = series.hosts ?? [];
-  const isMultiHost = hosts.length > 1;
-  const hostIdsKey = hosts.map((h) => h.hostId).join("|");
+  const isAllHostsView = !activeHostId || activeHostId === ALL_HOSTS_FILTER;
+  const isMultiHost = isAllHostsView && hosts.length > 1;
+  const seriesHostIdsKey = hosts.map((h) => h.hostId).join("|");
+
+  const allKnownHosts = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const kh of knownHosts ?? []) {
+      const id = kh.hostId?.trim();
+      if (!id || id === ALL_HOSTS_FILTER) continue;
+      if (!byId.has(id)) {
+        byId.set(id, kh.label?.trim() || formatHostLabel(id));
+      }
+    }
+    for (const sh of hosts) {
+      const id = sh.hostId?.trim();
+      if (!id || id === ALL_HOSTS_FILTER) continue;
+      if (!byId.has(id)) {
+        byId.set(id, sh.label?.trim() || formatHostLabel(id));
+      }
+    }
+    if (activeHostId && activeHostId !== ALL_HOSTS_FILTER && !byId.has(activeHostId)) {
+      byId.set(activeHostId, formatHostLabel(activeHostId));
+    }
+    if (byId.size === 0) {
+      byId.set(LOCAL_HOST_ID, "Local");
+    }
+    return Array.from(byId.entries()).map(([hostId, label]) => ({
+      hostId,
+      label
+    }));
+  }, [knownHosts, seriesHostIdsKey, activeHostId]);
+
+  const allKnownHostIdsKey = allKnownHosts.map((h) => h.hostId).join("|");
 
   useEffect(() => {
     setActiveIdx(null);
@@ -194,16 +246,31 @@ export const TokenActivityRibbon: React.FC<{
     setPinnedHostId((prev) =>
       prev && hosts.some((h) => h.hostId === prev) ? prev : null
     );
-  }, [hostIdsKey]);
+  }, [seriesHostIdsKey, activeHostId]);
 
-  const hostColorMap = useMemo(
-    () => (isMultiHost ? buildHostColorMap(hosts.map((h) => h.hostId)) : undefined),
-    [isMultiHost, hostIdsKey]
+  const hostVisualMap = useMemo(
+    () => buildHostVisualMap(allKnownHosts.map((h) => h.hostId)),
+    [allKnownHostIdsKey]
   );
 
+  const singleHostId = !isMultiHost
+    ? activeHostId && activeHostId !== ALL_HOSTS_FILTER
+      ? activeHostId
+      : (hosts[0]?.hostId ?? LOCAL_HOST_ID)
+    : null;
+  const singleHostVisual = getHostVisual(singleHostId, hostVisualMap);
+  const singleHostLabel = singleHostId
+    ? (allKnownHosts.find((h) => h.hostId === singleHostId)?.label ??
+      formatHostLabel(singleHostId))
+    : null;
+  const showSingleHostTag =
+    !isMultiHost &&
+    allKnownHosts.length > 1 &&
+    Boolean(activeHostId && activeHostId !== ALL_HOSTS_FILTER && singleHostLabel);
+
   const bars = useMemo(
-    () => computeActivityRibbonBars(series, mode, hostColorMap),
-    [series, mode, hostColorMap]
+    () => computeActivityRibbonBars(series, mode, hostVisualMap),
+    [series, mode, hostVisualMap]
   );
 
   const hasAnyTokens = useMemo(
@@ -279,7 +346,7 @@ export const TokenActivityRibbon: React.FC<{
                 className={`activity-readout-host${focusedHostId && seg.hostId !== focusedHostId ? " is-dimmed" : ""}`}
               >
                 <span
-                  className="activity-host-swatch"
+                  className={`activity-host-swatch host-pattern-${seg.pattern}`}
                   style={{ backgroundColor: seg.color }}
                   aria-hidden="true"
                 />
@@ -301,6 +368,7 @@ export const TokenActivityRibbon: React.FC<{
     }
 
     if (isMultiHost && focusedHost) {
+      const focusedVisual = getHostVisual(focusedHost.hostId, hostVisualMap);
       const shareText =
         windowTotalTokens > 0
           ? ` (${Math.round((focusedHost.totalTokens / windowTotalTokens) * 100)}%)`
@@ -308,8 +376,8 @@ export const TokenActivityRibbon: React.FC<{
       return (
         <span className="activity-readout-host activity-readout-summary">
           <span
-            className="activity-host-swatch"
-            style={{ backgroundColor: getHostColor(focusedHost.hostId, hostColorMap) }}
+            className={`activity-host-swatch host-pattern-${focusedVisual.pattern}`}
+            style={{ backgroundColor: focusedVisual.color }}
             aria-hidden="true"
           />
           <span>
@@ -334,6 +402,20 @@ export const TokenActivityRibbon: React.FC<{
             Token activity{" "}
             <span className="activity-ribbon-range">({rangeLabel})</span>
           </h2>
+          {showSingleHostTag && (
+            <span
+              className="activity-single-host-tag"
+              data-host-id={singleHostId ?? undefined}
+              title={`Showing token activity for ${singleHostLabel}`}
+            >
+              <span
+                className={`activity-host-swatch host-pattern-${singleHostVisual.pattern}`}
+                style={{ backgroundColor: singleHostVisual.color }}
+                aria-hidden="true"
+              />
+              <span>{singleHostLabel}</span>
+            </span>
+          )}
           <span className="activity-ribbon-readout" aria-live="polite">
             {renderReadout()}
           </span>
@@ -412,7 +494,7 @@ export const TokenActivityRibbon: React.FC<{
                   {bar.segments.map((seg) => (
                     <span
                       key={seg.hostId}
-                      className={`activity-bar-segment${
+                      className={`activity-bar-segment host-pattern-${seg.pattern}${
                         focusedHostId && seg.hostId !== focusedHostId
                           ? " is-dimmed"
                           : ""
@@ -427,8 +509,12 @@ export const TokenActivityRibbon: React.FC<{
                 </span>
               ) : (
                 <span
-                  className="activity-bar-fill"
-                  style={{ height: `${bar.heightPct}%` }}
+                  className={`activity-bar-fill host-pattern-${singleHostVisual.pattern}`}
+                  style={{
+                    height: `${bar.heightPct}%`,
+                    backgroundColor: singleHostVisual.color
+                  }}
+                  data-host-id={singleHostId ?? LOCAL_HOST_ID}
                   aria-hidden="true"
                 />
               )}
@@ -466,6 +552,7 @@ export const TokenActivityRibbon: React.FC<{
                 windowTotalTokens > 0
                   ? Math.round((total / windowTotalTokens) * 100)
                   : 0;
+              const hostVisual = getHostVisual(host.hostId, hostVisualMap);
               const cls = [
                 "activity-host-legend-item",
                 isPinned ? "is-pinned" : "",
@@ -507,9 +594,9 @@ export const TokenActivityRibbon: React.FC<{
                   }
                 >
                   <span
-                    className="activity-host-swatch"
+                    className={`activity-host-swatch host-pattern-${hostVisual.pattern}`}
                     style={{
-                      backgroundColor: getHostColor(host.hostId, hostColorMap)
+                      backgroundColor: hostVisual.color
                     }}
                     aria-hidden="true"
                   />

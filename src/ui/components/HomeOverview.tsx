@@ -1,5 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { isRemoteHost, makeProjectKey } from "../../shared/hosts";
+import {
+  ALL_HOSTS_FILTER,
+  formatHostLabel,
+  isRemoteHost,
+  LOCAL_HOST_ID,
+  makeProjectKey
+} from "../../shared/hosts";
 import {
   formatTokenSharePct,
   getModelAvailability,
@@ -257,6 +263,33 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     );
   };
 
+  const knownHosts = useMemo(() => {
+    const avail = (dashboard.availableHosts ?? []).filter(
+      (h) => h.hostId !== ALL_HOSTS_FILTER
+    );
+    if (avail.length > 0) {
+      return avail.map((h) => ({ hostId: h.hostId, label: h.label }));
+    }
+    if (activitySeries?.hosts && activitySeries.hosts.length > 0) {
+      return activitySeries.hosts.map((h) => ({
+        hostId: h.hostId,
+        label: h.label
+      }));
+    }
+    if (dashboard.remoteHosts && dashboard.remoteHosts.length > 0) {
+      return [
+        { hostId: LOCAL_HOST_ID, label: "Local" },
+        ...dashboard.remoteHosts.map((rh) => ({
+          hostId: rh.hostId,
+          label: formatHostLabel(rh.hostId, rh.displayName)
+        }))
+      ];
+    }
+    return [{ hostId: LOCAL_HOST_ID, label: "Local" }];
+  }, [dashboard.availableHosts, dashboard.remoteHosts, activitySeries?.hosts]);
+
+  const activeHostId = dashboard.hostFilter ?? ALL_HOSTS_FILTER;
+
   return (
     <div className="home-overview">
       {activitySeries && (
@@ -264,6 +297,8 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           series={activitySeries}
           rangeLabel={rangeLabel}
           quotaMode={quotaMode}
+          knownHosts={knownHosts}
+          activeHostId={activeHostId}
         />
       )}
 

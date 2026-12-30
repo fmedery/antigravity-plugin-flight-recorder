@@ -770,6 +770,11 @@ test("styles.css defines glance-first home strip, ribbon, overview split, health
   assert.match(css, /\.activity-bar-stack\s*\{/);
   assert.match(css, /\.activity-bar-segment\s*\{/);
   assert.match(css, /\.activity-host-legend\s*\{/);
+  assert.match(css, /\.activity-single-host-tag\s*\{/);
+  assert.match(css, /\.host-pattern-hatch-up\s*\{/);
+  assert.match(css, /\.host-pattern-hatch-down\s*\{/);
+  assert.match(css, /\.host-pattern-dots\s*\{/);
+  assert.match(css, /\.host-pattern-strata\s*\{/);
   assert.match(css, /\.home-overview-split\s*\{/);
   assert.match(css, /\.home-glance-card\s*\{/);
   assert.match(css, /\.health-ring-success\s*\{/);
@@ -1466,36 +1471,87 @@ function makeMultiHostSeries(): ActivitySeries {
   };
 }
 
-test("buildHostColorMap assigns stable order-independent colors and keeps local purple", async () => {
+test("host visual palette is order-independent, keeps local solid, patterns remotes, and never overlaps model colors", async () => {
   const { mod, cleanup } = await bundleUiModule(
     [
-      'export { buildHostColorMap, getHostColor, LOCAL_HOST_COLOR } from "./src/ui/hostColors.ts";'
+      'export { buildHostColorMap, buildHostVisualMap, getHostColor, getHostVisual, LOCAL_HOST_COLOR, LOCAL_HOST_VISUAL } from "./src/ui/hostColors.ts";',
+      'export { MODEL_PALETTE, UNKNOWN_COLOR } from "./src/ui/modelColors.ts";'
     ],
     "fr-host-colors-"
   );
   try {
     const buildHostColorMap = mod.buildHostColorMap as (ids: string[]) => Map<string, string>;
+    const buildHostVisualMap = mod.buildHostVisualMap as (
+      ids: string[]
+    ) => Map<string, { color: string; pattern: string }>;
     const getHostColor = mod.getHostColor as (id: string, m?: Map<string, string>) => string;
+    const getHostVisual = mod.getHostVisual as (
+      id: string,
+      m?: Map<string, { color: string; pattern: string }>
+    ) => { color: string; pattern: string };
     const LOCAL_HOST_COLOR = mod.LOCAL_HOST_COLOR as string;
+    const LOCAL_HOST_VISUAL = mod.LOCAL_HOST_VISUAL as { color: string; pattern: string };
+    const MODEL_PALETTE = mod.MODEL_PALETTE as readonly string[];
+    const UNKNOWN_COLOR = mod.UNKNOWN_COLOR as string;
+
+    const visA = buildHostVisualMap(["all", "local", "san", "element-os", "alpha"]);
+    const visB = buildHostVisualMap(["san", "alpha", "local", "element-os"]);
+
+    assert.equal(visA.has("all"), false);
+    assert.deepEqual(visA.get("local"), LOCAL_HOST_VISUAL);
+    assert.equal(LOCAL_HOST_COLOR, "var(--host-local)");
+    assert.equal(LOCAL_HOST_VISUAL.pattern, "solid");
+
+    for (const id of ["alpha", "element-os", "san"]) {
+      assert.deepEqual(visA.get(id), visB.get(id));
+      assert.notEqual(
+        visA.get(id)?.pattern,
+        "solid",
+        `Remote host ${id} should receive a non-solid pattern`
+      );
+      assert.deepEqual(getHostVisual(id, visA), visA.get(id));
+    }
 
     const mapA = buildHostColorMap(["local", "san", "element-os", "alpha"]);
-    const mapB = buildHostColorMap(["san", "alpha", "local", "element-os"]);
+    assert.equal(mapA.get("local"), "var(--host-local)");
+    assert.equal(getHostColor("san", mapA), visA.get("san")?.color);
+    const colorValues = Array.from(mapA.values());
+    assert.equal(new Set(colorValues).size, colorValues.length, "Colors should be collision-free");
 
-    assert.equal(mapA.get("local"), LOCAL_HOST_COLOR);
-    assert.equal(mapA.get("local"), "var(--chart-output)");
-    assert.equal(mapA.get("alpha"), mapB.get("alpha"));
-    assert.equal(mapA.get("element-os"), mapB.get("element-os"));
-    assert.equal(mapA.get("san"), mapB.get("san"));
-    assert.equal(getHostColor("san", mapA), mapA.get("san"));
+    // Verify CSS --host-* hex definitions in both light and dark themes never overlap MODEL_PALETTE or --chart-*
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const css = fs.readFileSync(path.join(repoRoot, "src/ui/styles.css"), "utf8");
+    const hostHexMatches = Array.from(
+      css.matchAll(/--host-(?:local|remote-\d+):\s*(#[0-9a-fA-F]{6})\b/g)
+    ).map((m) => m[1].toLowerCase());
+    assert.equal(
+      hostHexMatches.length,
+      18,
+      "Expected 9 light + 9 dark --host-* hex definitions in styles.css"
+    );
 
-    const values = Array.from(mapA.values());
-    assert.equal(new Set(values).size, values.length, "Colors should be collision-free");
+    const chartHexMatches = Array.from(
+      css.matchAll(/--chart-[a-z-]+:\s*(#[0-9a-fA-F]{6})\b/g)
+    ).map((m) => m[1].toLowerCase());
+    const forbiddenModelHexes = new Set<string>([
+      ...MODEL_PALETTE.map((c) => c.toLowerCase()),
+      UNKNOWN_COLOR.toLowerCase(),
+      ...chartHexMatches
+    ]);
+
+    for (const hex of hostHexMatches) {
+      assert.equal(
+        forbiddenModelHexes.has(hex),
+        false,
+        `Host palette color ${hex} overlaps with model/chart palette`
+      );
+    }
   } finally {
     cleanup();
   }
 });
 
-test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host stacked bars, cumulative mode, and legend", async () => {
+test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host stacked bars, cumulative mode, legend, and persistent single-server colors & patterns", async () => {
   const { mod, cleanup } = await bundleUiModule(
     [
       'export { computeActivityRibbonBars, TokenActivityRibbon } from "./src/ui/components/TokenActivityRibbon.tsx";',
@@ -1517,6 +1573,7 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
         hostId: string;
         label: string;
         color: string;
+        pattern: string;
         value: number;
         sharePct: number;
       }>;
@@ -1532,8 +1589,13 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
     const daily = computeActivityRibbonBars(series, "daily");
     assert.equal(daily[0].segments.length, 2);
     assert.equal(daily[0].segments[0].hostId, "local");
+    assert.equal(daily[0].segments[0].color, "var(--host-local)");
+    assert.equal(daily[0].segments[0].pattern, "solid");
     assert.equal(daily[0].segments[0].sharePct, 60);
+    // Sorted remotes in ["local", "san", "element-os"] -> "element-os" is slot 1, "san" is slot 2
     assert.equal(daily[0].segments[1].hostId, "san");
+    assert.equal(daily[0].segments[1].color, "var(--host-remote-2)");
+    assert.equal(daily[0].segments[1].pattern, "hatch-down");
     assert.equal(daily[0].segments[1].sharePct, 40);
     assert.match(daily[0].readout, /Local 90\.0k, san 60\.0k/);
 
@@ -1551,8 +1613,10 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
       })
     );
     assert.match(multiHtml, /activity-bar-stack/);
-    assert.match(multiHtml, /activity-bar-segment/);
+    assert.match(multiHtml, /activity-bar-segment host-pattern-solid/);
+    assert.match(multiHtml, /activity-bar-segment host-pattern-hatch-down/);
     assert.match(multiHtml, /activity-host-legend/);
+    assert.doesNotMatch(multiHtml, /activity-single-host-tag/);
     assert.match(multiHtml, /data-host-id="local"/);
     assert.match(multiHtml, /data-host-id="san"/);
     assert.match(multiHtml, /element-os/);
@@ -1560,9 +1624,19 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
     assert.equal(/\p{Extended_Pictographic}/u.test(multiHtml), false);
 
     // HomeOverview passes multi-host series through cleanly
+    const availableHosts = [
+      { hostId: "all", label: "All Hosts", chatCount: 6 },
+      { hostId: "local", label: "Local", chatCount: 3 },
+      { hostId: "san", label: "san", chatCount: 2 },
+      { hostId: "element-os", label: "element-os", chatCount: 1 }
+    ];
     const overviewMultiHtml = renderToStaticMarkup(
       React.createElement(HomeOverview, {
-        dashboard: makeHomeFixtureDashboard({ activitySeries: series }),
+        dashboard: makeHomeFixtureDashboard({
+          activitySeries: series,
+          hostFilter: "all",
+          availableHosts
+        }),
         billingPlan: "google_ai",
         timeRange: "7d",
         rangeLabel: "Last 7 days",
@@ -1573,9 +1647,84 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
       })
     );
     assert.match(overviewMultiHtml, /activity-host-legend/);
+    assert.doesNotMatch(overviewMultiHtml, /activity-single-host-tag/);
     assert.equal(/\p{Extended_Pictographic}/u.test(overviewMultiHtml), false);
 
-    // Single-host series omits stack and legend
+    // Single-server view for "san" keeps san's exact color (--host-remote-2) and pattern (hatch-down)
+    // instead of resetting to local/purple, and displays the single-host swatch tag!
+    const overviewSanHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: makeHomeFixtureDashboard({
+          activitySeries: makeSampleSeries(),
+          hostFilter: "san",
+          availableHosts
+        }),
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        rangeLabel: "Last 7 days",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenTab: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.doesNotMatch(overviewSanHtml, /activity-bar-stack/);
+    assert.doesNotMatch(overviewSanHtml, /activity-host-legend/);
+    assert.match(overviewSanHtml, /activity-single-host-tag[^>]*data-host-id="san"/);
+    assert.match(
+      overviewSanHtml,
+      /class="activity-bar-fill host-pattern-hatch-down"[^>]*background-color:var\(--host-remote-2\)/
+    );
+    assert.doesNotMatch(overviewSanHtml, /var\(--chart-output\)/);
+    assert.equal(/\p{Extended_Pictographic}/u.test(overviewSanHtml), false);
+
+    // Single-server view for "element-os" keeps element-os's exact color (--host-remote-1) and pattern (hatch-up)
+    const overviewElHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: makeHomeFixtureDashboard({
+          activitySeries: makeSampleSeries(),
+          hostFilter: "element-os",
+          availableHosts
+        }),
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        rangeLabel: "Last 7 days",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenTab: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(overviewElHtml, /activity-single-host-tag[^>]*data-host-id="element-os"/);
+    assert.match(
+      overviewElHtml,
+      /class="activity-bar-fill host-pattern-hatch-up"[^>]*background-color:var\(--host-remote-1\)/
+    );
+
+    // Single-server view for "local" (when remotes exist) keeps local's solid --host-local style
+    const overviewLocalHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: makeHomeFixtureDashboard({
+          activitySeries: makeSampleSeries(),
+          hostFilter: "local",
+          availableHosts
+        }),
+        billingPlan: "google_ai",
+        timeRange: "7d",
+        rangeLabel: "Last 7 days",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenTab: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(overviewLocalHtml, /activity-single-host-tag[^>]*data-host-id="local"/);
+    assert.match(
+      overviewLocalHtml,
+      /class="activity-bar-fill host-pattern-solid"[^>]*background-color:var\(--host-local\)/
+    );
+
+    // Standalone single-machine setup (no remotes configured) uses solid --host-local with NO redundant single-host tag
     const singleHtml = renderToStaticMarkup(
       React.createElement(TokenActivityRibbon, {
         series: makeSampleSeries(),
@@ -1585,6 +1734,11 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
     );
     assert.doesNotMatch(singleHtml, /activity-bar-stack/);
     assert.doesNotMatch(singleHtml, /activity-host-legend/);
+    assert.doesNotMatch(singleHtml, /activity-single-host-tag/);
+    assert.match(
+      singleHtml,
+      /class="activity-bar-fill host-pattern-solid"[^>]*background-color:var\(--host-local\)/
+    );
   } finally {
     cleanup();
   }
