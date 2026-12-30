@@ -672,6 +672,7 @@ test("zero-install dist/server/index.js runs outside repo with zero node_modules
     assert.match(uiHtml, /\/api\/check-update/);
     assert.match(uiHtml, /\/api\/dismiss-update/);
     assert.match(uiHtml, /\/api\/update-preferences/);
+    assert.match(uiHtml, /\/api\/open-remotes-dir/);
     assert.match(uiHtml, /Check for updates automatically/);
     assert.match(uiHtml, /btn-update-available/);
     assert.match(uiHtml, /update-dot/);

@@ -22,7 +22,8 @@ export type DashboardAction =
   | "import_remote_snapshot"
   | "remove_remote_host"
   | "save_remote_host_config"
-  | "delete_remote_host_config";
+  | "delete_remote_host_config"
+  | "open_remotes_dir";
 
 export interface InitialRoutePayload {
   initialView?: ViewMode;
@@ -90,7 +91,8 @@ const ACTION_TO_API_PATH: Record<DashboardAction, string> = {
   import_remote_snapshot: "/api/import-remote-snapshot",
   remove_remote_host: "/api/remove-remote-host",
   save_remote_host_config: "/api/save-remote-host-config",
-  delete_remote_host_config: "/api/delete-remote-host-config"
+  delete_remote_host_config: "/api/delete-remote-host-config",
+  open_remotes_dir: "/api/open-remotes-dir"
 };
 
 function parseValidTimeRange(raw: string | null): TimeRangePreset | undefined {

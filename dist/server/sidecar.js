@@ -2950,6 +2950,7 @@ var instanceOfType = (cls, params = {
 var NEVER = INVALID;
 
 // src/server/appService.ts
+import { spawn } from "node:child_process";
 import fs10 from "node:fs";
 import path8 from "node:path";
 
@@ -11918,7 +11919,73 @@ var startConversationShape = {
   title: external_exports.string().trim().max(160).optional(),
   sourceConversationId: external_exports.string().trim().max(256).optional(),
   projectPath: external_exports.string().trim().max(2048).optional()
-}, StartConversationSchema = external_exports.object(startConversationShape), AppServiceError = class extends Error {
+}, StartConversationSchema = external_exports.object(startConversationShape);
+function buildOpenDirectoryCommand(dirPath, platform = process.platform) {
+  return platform === "darwin" ? { command: "open", args: [dirPath], detached: !1 } : platform === "win32" ? { command: "explorer.exe", args: [dirPath], detached: !0 } : { command: "xdg-open", args: [dirPath], detached: !0 };
+}
+async function openDirectoryInOs(dirPath, opts = {}) {
+  let target = path8.resolve(dirPath);
+  try {
+    if (!fs10.existsSync(target) || !fs10.statSync(target).isDirectory())
+      return { ok: !1, error: `Directory does not exist: ${target}` };
+  } catch (err) {
+    return {
+      ok: !1,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+  let platform = opts.platform ?? process.platform, spawnImpl = opts.spawnImpl ?? spawn, timeoutMs = opts.timeoutMs ?? 4e3, { command, args, detached } = buildOpenDirectoryCommand(target, platform);
+  return new Promise((resolve) => {
+    let settled = !1, finish = (result) => {
+      settled || (settled = !0, resolve(result));
+    };
+    try {
+      if (detached) {
+        let child2 = spawnImpl(command, args, {
+          shell: !1,
+          windowsHide: !0,
+          stdio: "ignore",
+          detached: !0
+        });
+        child2.once("error", (err) => {
+          finish({ ok: !1, error: err.message });
+        }), child2.once("spawn", () => {
+          try {
+            child2.unref();
+          } catch {
+          }
+          finish({ ok: !0 });
+        });
+        return;
+      }
+      let child = spawnImpl(command, args, {
+        shell: !1,
+        windowsHide: !0,
+        stdio: ["ignore", "ignore", "pipe"]
+      }), stderr = "", timer = setTimeout(() => {
+        finish({ ok: !0 });
+      }, timeoutMs);
+      timer.unref?.(), child.stderr?.on("data", (chunk) => {
+        if (Buffer.byteLength(stderr, "utf8") >= 2048) return;
+        let text = typeof chunk == "string" ? chunk : chunk.toString("utf8");
+        stderr += text.slice(0, 2048);
+      }), child.once("error", (err) => {
+        clearTimeout(timer), finish({ ok: !1, error: err.message });
+      }), child.once("close", (code) => {
+        clearTimeout(timer), finish(code === 0 ? { ok: !0 } : {
+          ok: !1,
+          error: stderr.trim() || `Could not open folder (exit ${code ?? "unknown"}).`
+        });
+      });
+    } catch (err) {
+      finish({
+        ok: !1,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
+}
+var AppServiceError = class extends Error {
   statusCode;
   constructor(message, statusCode = 400) {
     super(message), this.name = "AppServiceError", this.statusCode = statusCode;
@@ -12272,6 +12339,24 @@ function createTrackerAppService(ctx) {
       return {
         removedHostId: safeHostId,
         dashboard
+      };
+    },
+    async openRemotesDir() {
+      let remotesDir = getRemotesDir(ctx.dataDir);
+      try {
+        fs10.mkdirSync(remotesDir, { recursive: !0, mode: 448 });
+      } catch (err) {
+        return {
+          ok: !1,
+          path: remotesDir,
+          error: err instanceof Error ? err.message : String(err)
+        };
+      }
+      let res = await (ctx.openDirectory ? ctx.openDirectory(remotesDir) : openDirectoryInOs(remotesDir));
+      return {
+        ok: res.ok,
+        path: remotesDir,
+        ...res.error ? { error: res.error } : {}
       };
     }
   };
@@ -13312,6 +13397,10 @@ async function createTrackerSidecarServer(options) {
       (input) => appService.deleteRemoteHostConfig(input),
       ResponseClass
     ),
+    "POST"
+  ), app.api(
+    "/api/open-remotes-dir",
+    createApiHandler(null, () => appService.openRemotesDir(), ResponseClass),
     "POST"
   ), {
     app,

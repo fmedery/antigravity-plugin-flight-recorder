@@ -14,7 +14,10 @@ import {
   buildProjectDetail,
   projectDisplayName
 } from "../src/server/analytics.js";
-import { createTrackerAppService } from "../src/server/appService.js";
+import {
+  buildOpenDirectoryCommand,
+  createTrackerAppService
+} from "../src/server/appService.js";
 import { TrackerDatabase, type PersistConversationInput } from "../src/server/db.js";
 import {
   deleteRemoteHostConfig,
@@ -978,6 +981,7 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
         rescanning: false,
         onClose: () => {},
         onRescan: async () => {},
+        onOpenRemotesDir: async () => {},
         onImportSnapshot: async () => {},
         onRemoveHost: async () => {},
         onSaveHostConfig: async () => {},
@@ -1019,6 +1023,24 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
     );
     assert.ok(modalHtml.includes("sync-remote.mjs"));
     assert.ok(modalHtml.includes("SSH · devbox"));
+    assert.ok(
+      modalHtml.includes("Open Folder") || modalHtml.includes("Open in Finder"),
+      "Expected open-folder button label inside CLI Sync"
+    );
+
+    const macModalHtml = renderToStaticMarkup(
+      React.createElement(ui.RemoteHostsModal, {
+        remoteHosts: multiDash.remoteHosts ?? [],
+        savedRemoteHosts: [],
+        remotesDir: "/Users/dev/Library/Application Support/flight-recorder/remotes",
+        importing: false,
+        removingHostId: null,
+        onClose: () => {},
+        onOpenRemotesDir: async () => {},
+        onCopyText: () => {}
+      })
+    );
+    assert.ok(macModalHtml.includes("Open in Finder"));
 
     const refreshingModalHtml = renderToStaticMarkup(
       React.createElement(ui.RemoteHostsModal, {
@@ -2194,6 +2216,90 @@ test("removing a host from UI config preserves snapshot & history, clears sync s
       assert.equal(filterHtml.includes("host-status-dot"), false);
     } finally {
       fs.rmSync(ssrDir, { recursive: true, force: true });
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("buildOpenDirectoryCommand, appService.openRemotesDir, and POST /api/open-remotes-dir open only Flight Recorder's remotes directory", async () => {
+  assert.deepEqual(buildOpenDirectoryCommand("/tmp/remotes", "darwin"), {
+    command: "open",
+    args: ["/tmp/remotes"],
+    detached: false
+  });
+  assert.deepEqual(buildOpenDirectoryCommand("C:\\fr\\remotes", "win32"), {
+    command: "explorer.exe",
+    args: ["C:\\fr\\remotes"],
+    detached: true
+  });
+  assert.deepEqual(buildOpenDirectoryCommand("/home/u/.local/share/flight-recorder/remotes", "linux"), {
+    command: "xdg-open",
+    args: ["/home/u/.local/share/flight-recorder/remotes"],
+    detached: true
+  });
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fr-open-remotes-test-"));
+  const dataDir = path.join(tmp, "data");
+  const expectedRemotesDir = getRemotesDir(dataDir);
+  const uiHtmlPath = path.join(tmp, "ui.html");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(uiHtmlPath, "<html></html>", "utf8");
+  const db = new TrackerDatabase(dataDir);
+
+  try {
+    assert.equal(fs.existsSync(expectedRemotesDir), false);
+    const openedPaths: string[] = [];
+
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [],
+      openDirectory: async (dirPath) => {
+        openedPaths.push(dirPath);
+        return { ok: true };
+      }
+    });
+
+    const svcRes = await appService.openRemotesDir();
+    assert.equal(svcRes.ok, true);
+    assert.equal(svcRes.path, expectedRemotesDir);
+    assert.equal(fs.existsSync(expectedRemotesDir), true);
+    assert.deepEqual(openedPaths, [expectedRemotesDir]);
+
+    const port = await reserveFreePort();
+    const token = "open-remotes-token";
+    const created = await createTrackerSidecarServer({
+      db,
+      dataDir,
+      brainRoots: [],
+      uiHtmlPath,
+      port,
+      uiToken: token,
+      forceStandalone: true,
+      openDirectory: async (dirPath) => {
+        openedPaths.push(dirPath);
+        return { ok: true };
+      }
+    });
+    const handle = await created.start();
+    try {
+      const res = await fetch(`${handle.url}/api/open-remotes-dir`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sidecar-Token": token
+        },
+        body: JSON.stringify({ path: "/etc" })
+      });
+      assert.equal(res.status, 200);
+      const json = (await res.json()) as { ok: boolean; path: string };
+      assert.equal(json.ok, true);
+      assert.equal(json.path, expectedRemotesDir);
+      assert.deepEqual(openedPaths, [expectedRemotesDir, expectedRemotesDir]);
+    } finally {
+      await handle.close();
     }
   } finally {
     db.close();

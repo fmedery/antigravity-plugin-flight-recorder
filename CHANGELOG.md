@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **remotes:** Added an **Open in Finder** (macOS) / **Open in Explorer** (Windows) / **Open Folder** (Linux) button next to **Snapshots directory** inside **Remote SSH Hosts → CLI Sync** (`RemoteHostsModal`), backed by a locked-down `POST /api/open-remotes-dir` endpoint (`appService.openRemotesDir` / `openDirectoryInOs`, no shell, strictly scoped to Flight Recorder's own `remotes/` folder with clipboard fallback if opening fails).
+
 ## [0.15.0] - 2026-12-30
 
 ### Changed

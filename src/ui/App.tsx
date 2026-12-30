@@ -79,6 +79,7 @@ export const AppRoot: React.FC = () => {
   const [deletingConfigHostId, setDeletingConfigHostId] = useState<string | null>(
     null
   );
+  const [openingRemotesDir, setOpeningRemotesDir] = useState(false);
   const [settingsFocusModel, setSettingsFocusModel] = useState<string | null>(
     null
   );
@@ -714,6 +715,47 @@ export const AppRoot: React.FC = () => {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setDeletingConfigHostId(null);
+    }
+  };
+
+  const handleOpenRemotesDir = async () => {
+    setOpeningRemotesDir(true);
+    try {
+      const res = await callAction<{
+        ok: boolean;
+        path: string;
+        error?: string;
+      }>("open_remotes_dir", {});
+      if (res?.ok) {
+        setStatusNotice("Opened snapshots folder.");
+        setTimeout(() => setStatusNotice(null), 3000);
+      } else {
+        const targetPath = res?.path || dashboard?.remotesDir || "";
+        if (targetPath) {
+          await handleCopyText(
+            targetPath,
+            "Could not open file manager — copied snapshots directory path to clipboard."
+          );
+        } else {
+          setStatusNotice(
+            res?.error || "Could not open snapshots directory in file manager."
+          );
+          setTimeout(() => setStatusNotice(null), 4000);
+        }
+      }
+    } catch {
+      const fallbackPath = dashboard?.remotesDir || "";
+      if (fallbackPath) {
+        await handleCopyText(
+          fallbackPath,
+          "Could not open file manager — copied snapshots directory path to clipboard."
+        );
+      } else {
+        setStatusNotice("Could not open snapshots directory in file manager.");
+        setTimeout(() => setStatusNotice(null), 4000);
+      }
+    } finally {
+      setOpeningRemotesDir(false);
     }
   };
 
@@ -1366,10 +1408,12 @@ export const AppRoot: React.FC = () => {
           removingHostId={removingHostId}
           savingHostConfig={savingHostConfig}
           deletingConfigHostId={deletingConfigHostId}
+          openingRemotesDir={openingRemotesDir}
           rescanning={rescanning}
           nowTickMs={nowTickMs}
           onClose={() => setShowRemotesModal(false)}
           onRescan={handleRescan}
+          onOpenRemotesDir={handleOpenRemotesDir}
           onImportSnapshot={handleImportRemoteSnapshot}
           onRemoveHost={handleRemoveRemoteHost}
           onSaveHostConfig={handleSaveRemoteHostConfig}

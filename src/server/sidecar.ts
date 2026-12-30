@@ -899,6 +899,12 @@ export async function createTrackerSidecarServer(
     "POST"
   );
 
+  app.api(
+    "/api/open-remotes-dir",
+    createApiHandler(null, () => appService.openRemotesDir(), ResponseClass),
+    "POST"
+  );
+
   return {
     app,
     mode,

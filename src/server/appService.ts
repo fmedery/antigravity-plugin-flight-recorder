@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -212,6 +213,115 @@ export interface TrackerServerContext {
   fetchConversationMeta?: (
     conversationId: string
   ) => Promise<ConversationProjectMeta | null>;
+  openDirectory?: (dirPath: string) => Promise<{ ok: boolean; error?: string }>;
+}
+
+export function buildOpenDirectoryCommand(
+  dirPath: string,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[]; detached: boolean } {
+  if (platform === "darwin") {
+    return { command: "open", args: [dirPath], detached: false };
+  }
+  if (platform === "win32") {
+    return { command: "explorer.exe", args: [dirPath], detached: true };
+  }
+  return { command: "xdg-open", args: [dirPath], detached: true };
+}
+
+export async function openDirectoryInOs(
+  dirPath: string,
+  opts: {
+    platform?: NodeJS.Platform;
+    spawnImpl?: typeof spawn;
+    timeoutMs?: number;
+  } = {}
+): Promise<{ ok: boolean; error?: string }> {
+  const target = path.resolve(dirPath);
+  try {
+    if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+      return { ok: false, error: `Directory does not exist: ${target}` };
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
+
+  const platform = opts.platform ?? process.platform;
+  const spawnImpl = opts.spawnImpl ?? spawn;
+  const timeoutMs = opts.timeoutMs ?? 4_000;
+  const { command, args, detached } = buildOpenDirectoryCommand(target, platform);
+
+  return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    let settled = false;
+    const finish = (result: { ok: boolean; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    try {
+      if (detached) {
+        const child = spawnImpl(command, args, {
+          shell: false,
+          windowsHide: true,
+          stdio: "ignore",
+          detached: true
+        });
+        child.once("error", (err) => {
+          finish({ ok: false, error: err.message });
+        });
+        child.once("spawn", () => {
+          try {
+            child.unref();
+          } catch {
+            // Ignore unref failures on mocked/non-ref handles.
+          }
+          finish({ ok: true });
+        });
+        return;
+      }
+
+      const child = spawnImpl(command, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "pipe"]
+      });
+      let stderr = "";
+      const timer = setTimeout(() => {
+        finish({ ok: true });
+      }, timeoutMs);
+      timer.unref?.();
+
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        if (Buffer.byteLength(stderr, "utf8") >= 2048) return;
+        const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        stderr += text.slice(0, 2048);
+      });
+      child.once("error", (err) => {
+        clearTimeout(timer);
+        finish({ ok: false, error: err.message });
+      });
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) {
+          finish({ ok: true });
+        } else {
+          finish({
+            ok: false,
+            error: stderr.trim() || `Could not open folder (exit ${code ?? "unknown"}).`
+          });
+        }
+      });
+    } catch (err) {
+      finish({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
 }
 
 export class AppServiceError extends Error {
@@ -311,6 +421,7 @@ export interface TrackerAppService {
   deleteRemoteHostConfig(
     input: z.infer<typeof DeleteRemoteHostConfigSchema>
   ): Promise<{ removedHostId: string; dashboard: DashboardData }>;
+  openRemotesDir(): Promise<{ ok: boolean; path: string; error?: string }>;
 }
 
 const BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -784,6 +895,27 @@ export function createTrackerAppService(
       return {
         removedHostId: safeHostId,
         dashboard
+      };
+    },
+
+    async openRemotesDir() {
+      const remotesDir = getRemotesDir(ctx.dataDir);
+      try {
+        fs.mkdirSync(remotesDir, { recursive: true, mode: 0o700 });
+      } catch (err) {
+        return {
+          ok: false,
+          path: remotesDir,
+          error: err instanceof Error ? err.message : String(err)
+        };
+      }
+      const res = await (ctx.openDirectory
+        ? ctx.openDirectory(remotesDir)
+        : openDirectoryInOs(remotesDir));
+      return {
+        ok: res.ok,
+        path: remotesDir,
+        ...(res.error ? { error: res.error } : {})
       };
     }
   };

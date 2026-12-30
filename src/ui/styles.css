@@ -4335,6 +4335,23 @@ tr.pricing-row-retired td {
   white-space: nowrap;
 }
 
+.remotes-dir-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.remotes-dir-path {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.remotes-dir-row .btn {
+  flex-shrink: 0;
+}
+
 @media (max-width: 640px) {
   .remotes-add-form,
   .remotes-import-grid {
@@ -4342,7 +4359,8 @@ tr.pricing-row-retired td {
   }
 
   .remotes-automation-box,
-  .remotes-cmd-row {
+  .remotes-cmd-row,
+  .remotes-dir-row {
     flex-direction: column;
     align-items: stretch;
   }

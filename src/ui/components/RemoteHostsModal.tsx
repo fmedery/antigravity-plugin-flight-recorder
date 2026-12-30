@@ -24,10 +24,12 @@ export interface RemoteHostsModalProps {
   removingHostId: string | null;
   savingHostConfig?: boolean;
   deletingConfigHostId?: string | null;
+  openingRemotesDir?: boolean;
   rescanning?: boolean;
   nowTickMs?: number;
   onClose: () => void;
   onRescan?: () => Promise<void> | void;
+  onOpenRemotesDir?: () => Promise<void> | void;
   onImportSnapshot?: (input: {
     hostId: string;
     displayName: string;
@@ -54,6 +56,21 @@ function quoteScriptPath(scriptPath: string): string {
   return /\s/.test(scriptPath) ? `"${scriptPath}"` : scriptPath;
 }
 
+function getOpenFolderLabel(dirPath: string): string {
+  if (dirPath.includes("/Library/Application Support/")) {
+    return "Open in Finder";
+  }
+  if (/^[A-Za-z]:\\/.test(dirPath)) {
+    return "Open in Explorer";
+  }
+  if (typeof navigator !== "undefined") {
+    const ua = `${navigator.platform || ""} ${navigator.userAgent || ""}`;
+    if (/mac/i.test(ua)) return "Open in Finder";
+    if (/win/i.test(ua)) return "Open in Explorer";
+  }
+  return "Open Folder";
+}
+
 export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   remoteHosts,
   savedRemoteHosts = [],
@@ -63,10 +80,12 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   removingHostId,
   savingHostConfig = false,
   deletingConfigHostId = null,
+  openingRemotesDir = false,
   rescanning = false,
   nowTickMs,
   onClose,
   onRescan,
+  onOpenRemotesDir,
   onSaveHostConfig,
   onDeleteHostConfig,
   onSetupAutomationInChat,
@@ -106,6 +125,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   }, [savedRemoteHosts, remoteHosts]);
 
   const effectiveRemotesDir = remotesDir || "<flight-recorder-data-dir>/remotes";
+  const openFolderLabel = getOpenFolderLabel(effectiveRemotesDir);
   const effectiveScriptPath =
     syncScriptPath ||
     "~/.gemini/config/plugins/flight-recorder/scripts/sync-remote.mjs";
@@ -428,8 +448,21 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                 </div>
               </div>
 
-              <div className="remotes-field-hint" style={{ marginTop: 12 }}>
-                Snapshots directory: <code>{effectiveRemotesDir}</code>
+              <div className="remotes-dir-row">
+                <div className="remotes-field-hint remotes-dir-path">
+                  Snapshots directory: <code>{effectiveRemotesDir}</code>
+                </div>
+                {onOpenRemotesDir && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={openingRemotesDir}
+                    title={`Open ${effectiveRemotesDir} in your OS file manager`}
+                    onClick={() => void onOpenRemotesDir()}
+                  >
+                    {openingRemotesDir ? "Opening..." : openFolderLabel}
+                  </button>
+                )}
               </div>
             </div>
           </details>
