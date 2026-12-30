@@ -975,7 +975,9 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
         syncScriptPath: customScriptPath,
         importing: false,
         removingHostId: null,
+        rescanning: false,
         onClose: () => {},
+        onRescan: async () => {},
         onImportSnapshot: async () => {},
         onRemoveHost: async () => {},
         onSaveHostConfig: async () => {},
@@ -991,6 +993,16 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
     assert.ok(modalHtml.includes("ubuntu@10.0.0.8"));
     assert.ok(modalHtml.includes("SSH · gpu-1"));
     assert.ok(modalHtml.includes("ubuntu@10.0.0.5"));
+    assert.ok(
+      modalHtml.includes("Not synced yet · First sync runs on next 5-min automation tick")
+    );
+    assert.ok(modalHtml.includes("within 30s or on Refresh"));
+    assert.ok(
+      modalHtml.includes(
+        "Newly saved hosts wait for the next tick unless you click Run Now in Automations"
+      )
+    );
+    assert.ok(modalHtml.includes(">Refresh<"));
     assert.equal(
       modalHtml.match(/SSH · devbox/g)?.length ?? 0,
       1,
@@ -1003,6 +1015,21 @@ test("SSR renders HostFilterBar, RemoteHostsModal, host badges, and suppresses l
     );
     assert.ok(modalHtml.includes("sync-remote.mjs"));
     assert.ok(modalHtml.includes("SSH · devbox"));
+
+    const refreshingModalHtml = renderToStaticMarkup(
+      React.createElement(ui.RemoteHostsModal, {
+        remoteHosts: multiDash.remoteHosts ?? [],
+        savedRemoteHosts: [],
+        importing: false,
+        removingHostId: null,
+        rescanning: true,
+        onClose: () => {},
+        onRescan: async () => {},
+        onImportSnapshot: async () => {},
+        onCopyText: () => {}
+      })
+    );
+    assert.ok(refreshingModalHtml.includes(">Refreshing...<"));
   } finally {
     db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

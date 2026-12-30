@@ -25,7 +25,10 @@ export interface RemoteHostsModalProps {
   removingHostId: string | null;
   savingHostConfig?: boolean;
   deletingConfigHostId?: string | null;
+  rescanning?: boolean;
+  nowTickMs?: number;
   onClose: () => void;
+  onRescan?: () => Promise<void> | void;
   onImportSnapshot: (input: {
     hostId: string;
     displayName: string;
@@ -72,7 +75,10 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   removingHostId,
   savingHostConfig = false,
   deletingConfigHostId = null,
+  rescanning = false,
+  nowTickMs,
   onClose,
+  onRescan,
   onImportSnapshot,
   onSaveHostConfig,
   onDeleteHostConfig,
@@ -83,6 +89,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   const [configTarget, setConfigTarget] = useState("");
   const [configLabel, setConfigLabel] = useState("");
   const [configError, setConfigError] = useState<string | null>(null);
+  const [configNotice, setConfigNotice] = useState<string | null>(null);
 
   const [hostInput, setHostInput] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -129,6 +136,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
   const handleSaveHost = async () => {
     if (!onSaveHostConfig) return;
     setConfigError(null);
+    setConfigNotice(null);
     const target = configTarget.trim();
     if (!target) {
       setConfigError("Enter an SSH target (e.g. ubuntu@10.0.0.5 or devbox).");
@@ -165,12 +173,16 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
       });
       setConfigTarget("");
       setConfigLabel("");
+      setConfigNotice(
+        `Saved "${resolvedId}" (${target}). Saving does not run SSH immediately — the first sync runs on the next 5-min automation tick (or trigger now via Automations → Run Now or the CLI below), then loads within 30s or on Refresh.`
+      );
     } catch (err) {
       setConfigError(err instanceof Error ? err.message : String(err));
     }
   };
 
   const handleRemoveEntry = async (entry: UnifiedRemoteHost) => {
+    setConfigNotice(null);
     if (entry.config && onDeleteHostConfig) {
       await onDeleteHostConfig(entry.hostId);
     }
@@ -246,14 +258,27 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
               Sync remote Linux SSH sessions using passwordless SSH keys (ssh-agent).
             </div>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            className="btn btn-sm"
-            onClick={onClose}
-          >
-            Close
-          </button>
+          <div className="remotes-modal-header-actions">
+            {onRescan && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                title="Rescan local and synced remote snapshots now"
+                disabled={rescanning}
+                onClick={() => void onRescan()}
+              >
+                {rescanning ? "Refreshing..." : "Refresh"}
+              </button>
+            )}
+            <button
+              ref={closeBtnRef}
+              type="button"
+              className="btn btn-sm"
+              onClick={onClose}
+            >
+              Close
+            </button>
+          </div>
         </div>
 
         <div className="remotes-modal-body">
@@ -279,6 +304,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                   onChange={(e) => {
                     setConfigTarget(e.target.value);
                     setConfigError(null);
+                    setConfigNotice(null);
                   }}
                 />
               </label>
@@ -293,6 +319,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                   onChange={(e) => {
                     setConfigLabel(e.target.value);
                     setConfigError(null);
+                    setConfigNotice(null);
                   }}
                 />
               </label>
@@ -309,6 +336,12 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
             {configError && (
               <div className="remotes-form-error" role="alert">
                 {configError}
+              </div>
+            )}
+
+            {configNotice && (
+              <div className="remotes-form-notice" role="status">
+                {configNotice}
               </div>
             )}
 
@@ -341,6 +374,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                     statusRec?.message ?? entry.snapshot?.lastError ?? null;
                   const checkedAtMs =
                     statusRec?.checkedAtMs ?? entry.snapshot?.lastCheckedAtMs ?? null;
+                  const effectiveNowMs = nowTickMs ?? Date.now();
                   return (
                     <div key={entry.hostId} className="remotes-host-row">
                       <div className="remotes-host-info">
@@ -369,14 +403,14 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                         </div>
                         <div className="remotes-host-meta tabular">
                           {entry.snapshot
-                            ? `${entry.snapshot.conversationCount} chat(s) · ${fmtBytes(entry.snapshot.fileSize)} · Synced ${fmtRelativeAge(entry.snapshot.lastSyncedAtMs, Date.now())}${!entry.config ? " · Auto-sync off (history kept)" : ""}`
-                            : "Saved for auto-sync · Not synced yet"}
+                            ? `${entry.snapshot.conversationCount} chat(s) · ${fmtBytes(entry.snapshot.fileSize)} · Synced ${fmtRelativeAge(entry.snapshot.lastSyncedAtMs, effectiveNowMs)}${!entry.config ? " · Auto-sync off (history kept)" : ""}`
+                            : "Not synced yet · First sync runs on next 5-min automation tick (or Run Now / CLI below), then loads within 30s or on Refresh"}
                         </div>
                         {isUnhealthy && statusMessage && (
                           <div className="remotes-host-error">
                             {statusMessage}
                             {checkedAtMs
-                              ? ` (checked ${fmtRelativeAge(checkedAtMs, Date.now())})`
+                              ? ` (checked ${fmtRelativeAge(checkedAtMs, effectiveNowMs)})`
                               : ""}
                           </div>
                         )}
@@ -406,7 +440,7 @@ export const RemoteHostsModal: React.FC<RemoteHostsModalProps> = ({
                   Antigravity Automation
                 </div>
                 <div className="remotes-field-hint">
-                  Syncs saved hosts every 5 min with zero LLM tokens (requires SSH keys, no password prompts).
+                  Syncs saved hosts every 5 min with zero LLM tokens (requires SSH keys, no password prompts). Newly saved hosts wait for the next tick unless you click Run Now in Automations, and appear within 30s or on Refresh.
                 </div>
               </div>
               <button

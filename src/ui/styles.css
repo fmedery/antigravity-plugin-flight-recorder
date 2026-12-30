@@ -3958,6 +3958,13 @@ tr.pricing-row-retired td {
   gap: 12px;
 }
 
+.remotes-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .remotes-modal-body {
   flex: 1;
   min-height: 0;
@@ -4122,6 +4129,17 @@ tr.pricing-row-retired td {
   border: 1px solid color-mix(in oklab, var(--txt-danger) 28%, var(--bdr-secondary));
   color: var(--txt-danger);
   font-size: 12px;
+}
+
+.remotes-form-notice {
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--bg-info);
+  border: 1px solid color-mix(in oklab, var(--txt-info) 28%, var(--bdr-secondary));
+  color: var(--txt-info);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .remotes-cmd-block {

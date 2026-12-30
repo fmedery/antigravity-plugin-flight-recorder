@@ -112,8 +112,11 @@ export const AppRoot: React.FC = () => {
   const selectedProjectHostIdRef = useRef<string | null>(selectedProjectHostId);
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   const showSettingsRef = useRef(showSettings);
-  const showRemotesModalRef = useRef(showRemotesModal);
   const showUpdatesModalRef = useRef(showUpdatesModal);
+  const importingRemoteRef = useRef(importingRemote);
+  const removingHostIdRef = useRef(removingHostId);
+  const savingHostConfigRef = useRef(savingHostConfig);
+  const deletingConfigHostIdRef = useRef(deletingConfigHostId);
   const savingPricingRef = useRef(savingPricing);
   const updatingRangeRef = useRef(updatingRange);
   const lastScanAtMsRef = useRef<number | null>(lastScanAtMs);
@@ -123,8 +126,11 @@ export const AppRoot: React.FC = () => {
   selectedProjectHostIdRef.current = selectedProjectHostId;
   selectedConversationIdRef.current = selectedConversationId;
   showSettingsRef.current = showSettings;
-  showRemotesModalRef.current = showRemotesModal;
   showUpdatesModalRef.current = showUpdatesModal;
+  importingRemoteRef.current = importingRemote;
+  removingHostIdRef.current = removingHostId;
+  savingHostConfigRef.current = savingHostConfig;
+  deletingConfigHostIdRef.current = deletingConfigHostId;
   savingPricingRef.current = savingPricing;
   updatingRangeRef.current = updatingRange;
   lastScanAtMsRef.current = lastScanAtMs;
@@ -271,7 +277,10 @@ export const AppRoot: React.FC = () => {
     if (!connected || scanInFlightRef.current) return;
     if (
       showSettingsRef.current ||
-      showRemotesModalRef.current ||
+      importingRemoteRef.current ||
+      Boolean(removingHostIdRef.current) ||
+      savingHostConfigRef.current ||
+      Boolean(deletingConfigHostIdRef.current) ||
       showUpdatesModalRef.current ||
       savingPricingRef.current ||
       updatingRangeRef.current
@@ -675,9 +684,9 @@ export const AppRoot: React.FC = () => {
       });
       if (res.dashboard) setDashboard(res.dashboard);
       setStatusNotice(
-        `Saved SSH host "${res.saved.hostId}" (${res.saved.sshTarget}).`
+        `Saved SSH host "${res.saved.hostId}" (${res.saved.sshTarget}). First sync runs on the next 5-min automation tick (or Run Now / CLI).`
       );
-      setTimeout(() => setStatusNotice(null), 4000);
+      setTimeout(() => setStatusNotice(null), 6000);
     } finally {
       setSavingHostConfig(false);
     }
@@ -1357,7 +1366,10 @@ export const AppRoot: React.FC = () => {
           removingHostId={removingHostId}
           savingHostConfig={savingHostConfig}
           deletingConfigHostId={deletingConfigHostId}
+          rescanning={rescanning}
+          nowTickMs={nowTickMs}
           onClose={() => setShowRemotesModal(false)}
+          onRescan={handleRescan}
           onImportSnapshot={handleImportRemoteSnapshot}
           onRemoveHost={handleRemoveRemoteHost}
           onSaveHostConfig={handleSaveRemoteHostConfig}

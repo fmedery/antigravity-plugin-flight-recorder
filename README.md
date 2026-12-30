@@ -179,6 +179,7 @@ Keep everything inside Antigravity — no OS `cron` and no terminal commands nee
 
 - Open Flight Recorder → click **Remotes** in the top-right.
 - Enter your SSH target (e.g. `ubuntu@10.0.0.5` or an alias from `~/.ssh/config`), choose an optional label, and click **Save Host**.
+- Clicking **Save Host** only registers the host for auto-sync (it does not open an SSH connection immediately): the first sync runs on the next 5-minute Automation tick (or trigger it immediately via **Automations → Run Now** or manual CLI sync), and synced snapshots appear in Flight Recorder automatically within 30 seconds (including while the **Remotes** modal is open) or immediately via **Refresh** / **Rescan**.
 
 **2. Create the Antigravity Automation from chat:**
 
