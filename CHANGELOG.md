@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-30
+
 ### Added
 
 - **remotes:** Added an **Open in Finder** (macOS) / **Open in Explorer** (Windows) / **Open Folder** (Linux) button next to **Snapshots directory** inside **Remote SSH Hosts → CLI Sync** (`RemoteHostsModal`), backed by a locked-down `POST /api/open-remotes-dir` endpoint (`appService.openRemotesDir` / `openDirectoryInOs`, no shell, strictly scoped to Flight Recorder's own `remotes/` folder with clipboard fallback if opening fails).
@@ -334,7 +336,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.0...v0.14.1
