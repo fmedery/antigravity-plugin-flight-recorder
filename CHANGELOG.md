@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-31
+
 ### Added
 
 - **triage:** Preserved full searchable error signatures in `errorTriage` and `buildErrorSearchQuery`, automatically adding `Google Antigravity` sandbox, pre-tool hook, and MCP server search context while stripping local home/temp paths and secrets (schema enrichment v6).
@@ -341,7 +343,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.1...v0.14.2
