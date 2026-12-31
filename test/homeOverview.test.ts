@@ -1978,3 +1978,229 @@ test("TimelineWaterfall, TokenBreakdownChart, ChatDetailView, and PluginSkillLea
     cleanup();
   }
 });
+
+test("SSR renders Archived/Deleted badges, disabled Open chat on deleted chats, and All/Active/Inactive filter", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { HomeOverview } from "./src/ui/components/HomeOverview.tsx";',
+      'export { AllProjectsView } from "./src/ui/components/ProjectOverview.tsx";',
+      'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";'
+    ],
+    "fr-lifecycle-ui-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const HomeOverview = mod.HomeOverview as React.ComponentType<Record<string, unknown>>;
+    const AllProjectsView = mod.AllProjectsView as React.ComponentType<Record<string, unknown>>;
+    const ChatDetailView = mod.ChatDetailView as React.ComponentType<Record<string, unknown>>;
+
+    const baseDash = makeHomeFixtureDashboard();
+    const activeChat: ConversationSummary = {
+      ...baseDash.recentChats[0],
+      conversationId: "chat-active",
+      title: "Active Chat",
+      lifecycleStatus: "active",
+      runStatus: "idle"
+    };
+    const archivedChat: ConversationSummary = {
+      ...baseDash.recentChats[0],
+      conversationId: "chat-arch",
+      title: "Archived Chat",
+      lifecycleStatus: "archived",
+      runStatus: "idle"
+    };
+    const deletedChat: ConversationSummary = {
+      ...baseDash.recentChats[0],
+      conversationId: "chat-del",
+      title: "Deleted Chat",
+      lifecycleStatus: "deleted",
+      runStatus: "idle"
+    };
+    const dash: DashboardData = {
+      ...baseDash,
+      recentChats: [activeChat, archivedChat, deletedChat]
+    };
+
+    const homeHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: dash,
+        billingPlan: "payg",
+        timeRange: "30d",
+        rangeLabel: "Last 30 days",
+        initialListMode: "chats",
+        onOpenTab: () => {},
+        onSelectProject: () => {},
+        onSelectChat: () => {}
+      })
+    );
+    assert.match(homeHtml, /status-pill-archived[^>]*>Archived</);
+    assert.match(homeHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(homeHtml, /All \(3\)/);
+    assert.match(homeHtml, /Active \(1\)/);
+    assert.match(homeHtml, /title="Archived and deleted chats"[^>]*>Inactive \(2\)/);
+
+    const projHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: dash,
+        initialTab: "chats",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenConversation: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(projHtml, /status-pill-archived[^>]*>Archived</);
+    assert.match(projHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(projHtml, /title="Archived and deleted chats"[^>]*>Inactive \(2\)/);
+    assert.match(projHtml, /Open conversation &quot;Archived Chat&quot; in Antigravity/);
+    assert.doesNotMatch(projHtml, /Open conversation &quot;Deleted Chat&quot; in Antigravity/);
+
+    const makeDetail = (summary: ConversationSummary) => ({
+      summary,
+      subagents: [],
+      turns: [],
+      plannerSteps: [],
+      modelSwitches: [],
+      toolCalls: [],
+      skillToolMetrics: [],
+      pluginSkillMetrics: [],
+      filesTouched: [],
+      diagnostics: []
+    });
+
+    const deletedDetailHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: makeDetail(deletedChat),
+        billingPlan: "payg",
+        knownProjects: [],
+        canSendMessage: false,
+        onAssignProject: async () => {},
+        onSelectChat: () => {},
+        onOpenConversation: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(deletedDetailHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(deletedDetailHtml, /chat-open-btn"[^>]*disabled=""/);
+    assert.match(deletedDetailHtml, /preserved here as read-only history/);
+
+    const archivedDetailHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: makeDetail(archivedChat),
+        billingPlan: "payg",
+        knownProjects: [],
+        canSendMessage: false,
+        onAssignProject: async () => {},
+        onSelectChat: () => {},
+        onOpenConversation: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(archivedDetailHtml, /status-pill-archived[^>]*>Archived</);
+    assert.doesNotMatch(archivedDetailHtml, /chat-open-btn"[^>]*disabled=""/);
+    assert.doesNotMatch(archivedDetailHtml, /preserved here as read-only history/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("SSR renders Archived/Deleted project badges, All/Active/Inactive project filter, and missing-folder ProjectDetailView notice", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { HomeOverview } from "./src/ui/components/HomeOverview.tsx";',
+      'export { AllProjectsView, ProjectDetailView } from "./src/ui/components/ProjectOverview.tsx";'
+    ],
+    "fr-proj-lifecycle-ui-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const HomeOverview = mod.HomeOverview as React.ComponentType<Record<string, unknown>>;
+    const AllProjectsView = mod.AllProjectsView as React.ComponentType<Record<string, unknown>>;
+    const ProjectDetailView = mod.ProjectDetailView as React.ComponentType<Record<string, unknown>>;
+
+    const baseDash = makeHomeFixtureDashboard();
+    const baseProj = baseDash.projects[0];
+    const activeProj: ProjectSummary = {
+      ...baseProj,
+      projectPath: "/Users/dev/active-proj",
+      projectName: "active-proj",
+      lifecycleStatus: "active",
+      isPathMissing: false
+    };
+    const archivedProj: ProjectSummary = {
+      ...baseProj,
+      projectPath: "/Users/dev/archived-proj",
+      projectName: "archived-proj",
+      lifecycleStatus: "archived",
+      isPathMissing: false
+    };
+    const deletedProj: ProjectSummary = {
+      ...baseProj,
+      projectPath: "/Users/dev/deleted-proj",
+      projectName: "deleted-proj",
+      lifecycleStatus: "deleted",
+      isPathMissing: true
+    };
+    const dash: DashboardData = {
+      ...baseDash,
+      projects: [activeProj, archivedProj, deletedProj]
+    };
+
+    const homeHtml = renderToStaticMarkup(
+      React.createElement(HomeOverview, {
+        dashboard: dash,
+        billingPlan: "payg",
+        timeRange: "30d",
+        rangeLabel: "Last 30 days",
+        initialListMode: "projects",
+        onOpenTab: () => {},
+        onSelectProject: () => {},
+        onSelectChat: () => {}
+      })
+    );
+    assert.match(homeHtml, /status-pill-archived[^>]*>Archived</);
+    assert.match(homeHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(homeHtml, /aria-label="Filter projects by status"/);
+    assert.match(homeHtml, /title="Archived and deleted projects"[^>]*>Inactive \(2\)/);
+
+    const allProjHtml = renderToStaticMarkup(
+      React.createElement(AllProjectsView, {
+        dashboard: dash,
+        initialTab: "projects",
+        onSelectProject: () => {},
+        onSelectChat: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(allProjHtml, /status-pill-archived[^>]*>Archived</);
+    assert.match(allProjHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(allProjHtml, /title="Archived and deleted projects"[^>]*>Inactive \(2\)/);
+
+    const projDetailHtml = renderToStaticMarkup(
+      React.createElement(ProjectDetailView, {
+        detail: {
+          summary: deletedProj,
+          chats: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: [],
+          timeRange: dash.timeRange
+        },
+        billingPlan: "payg",
+        onSelectChat: () => {},
+        onOpenFile: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(projDetailHtml, /status-pill-deleted[^>]*>Deleted</);
+    assert.match(
+      projDetailHtml,
+      /Project folder no longer exists on disk\. Recorded telemetry is preserved here as read-only history\./
+    );
+  } finally {
+    cleanup();
+  }
+});

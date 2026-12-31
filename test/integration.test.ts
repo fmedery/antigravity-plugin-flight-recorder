@@ -10,7 +10,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   buildConversationDetail,
-  buildDashboardData
+  buildDashboardData,
+  buildProjectDetail
 } from "../src/server/analytics.js";
 import { createTrackerAppService } from "../src/server/appService.js";
 import type { SidebarConversationTitle } from "../src/server/conversationTitles.js";
@@ -2976,6 +2977,664 @@ test("MCP tools on quota plans avoid N/A (legacy) on empty 5h windows and align 
       };
       assert.equal(skillSc.items?.[0]?.children?.[0]?.name, "workers-best-practices");
       assert.equal(skillSc.items?.[0]?.children?.[1]?.name, "durable-objects");
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("reconciles stale running conversations across deleted, summary-missing, killed, corrupt DB, and non-local rows", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-stale-running-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const makeTranscript = (convId: string, prompt: string) =>
+    writeTranscriptJsonl(brainDir, convId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-01T14:00:00Z",
+        content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-01T14:00:02Z",
+        model: "gemini-4-neon",
+        input_tokens: 1_000,
+        cache_read_tokens: 0,
+        output_tokens: 200
+      }
+    ]);
+
+  const deletedIdleId = "55555555-aaaa-bbbb-cccc-000000000001";
+  const onDiskMissingSummaryId = "55555555-aaaa-bbbb-cccc-000000000002";
+  const deletedKilledId = "55555555-aaaa-bbbb-cccc-000000000003";
+  const activeCorruptCheckId = "55555555-aaaa-bbbb-cccc-000000000004";
+  const remoteRunningId = "55555555-aaaa-bbbb-cccc-000000000005";
+
+  makeTranscript(deletedIdleId, "Deleted chat");
+  makeTranscript(onDiskMissingSummaryId, "On disk without summary");
+  makeTranscript(deletedKilledId, "Deleted killed chat");
+  makeTranscript(activeCorruptCheckId, "Still active chat");
+
+  createConversationDb(fakeRoot, deletedIdleId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 1_000,
+      cached: 0,
+      output: 200,
+      thinking: 50,
+      response: 150,
+      liveCtx: 1_200,
+      ctxLimit: 512_000
+    })
+  ]);
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: deletedIdleId,
+      title: "Deleted Chat",
+      workspaceUris: ["file:///Users/dev/reconcile-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: onDiskMissingSummaryId,
+      title: "On Disk Without Summary",
+      workspaceUris: ["file:///Users/dev/reconcile-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: deletedKilledId,
+      title: "Deleted Killed Chat",
+      workspaceUris: ["file:///Users/dev/reconcile-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    },
+    {
+      conversationId: activeCorruptCheckId,
+      title: "Still Active Chat",
+      workspaceUris: ["file:///Users/dev/reconcile-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    }
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const scan1 = await appService.rescanAll();
+    assert.equal(scan1.stats.transcriptsIndexed, 4);
+    assert.equal(db.getConversationRecord(deletedIdleId)?.runStatus, "running");
+    assert.equal(db.getConversationRecord(onDiskMissingSummaryId)?.runStatus, "running");
+    assert.equal(db.getConversationRecord(deletedKilledId)?.runStatus, "running");
+    assert.equal(db.getConversationRecord(activeCorruptCheckId)?.runStatus, "running");
+
+    // Seed a non-local running conversation; local reconciliation must leave it untouched.
+    db.upsertConversation({
+      conversationId: remoteRunningId,
+      hostId: "remote-ssh-1",
+      title: "Remote Running Chat",
+      firstPromptPreview: "Remote Running Chat",
+      surface: "antigravity",
+      transcriptPath: "",
+      projectPath: "/Users/remote/reconcile-proj",
+      projectSource: "summary_db",
+      parentConversationId: null,
+      subagentRole: null,
+      subagentType: null,
+      startedAtMs: 1_764_597_600_000,
+      endedAtMs: 1_764_597_605_000,
+      terminationReason: null,
+      models: ["gemini-4-neon"],
+      slashCommands: [],
+      skillsUsed: [],
+      hasLiveHooks: false,
+      hasTokenTelemetry: true,
+      inputTokens: 100,
+      cacheReadTokens: 0,
+      outputTokens: 20,
+      peakContextTokens: 120,
+      runStatus: "running",
+      activeMs: 1_000,
+      modelMs: 1_000,
+      toolWallMs: 0,
+      toolSumMs: 0,
+      userIdleMs: 0,
+      wallClockMs: 1_000,
+      errorCount: 0,
+      turns: [],
+      plannerSteps: [],
+      toolCalls: [],
+      diagnostics: [],
+      filesTouched: [],
+      indexedAtMs: 1_764_597_605_000
+    });
+    assert.equal(db.getConversationRecord(remoteRunningId)?.runStatus, "running");
+
+    // 1. Delete brain/<id>, companion .db, and summary row for deletedIdleId
+    fs.rmSync(path.join(brainDir, deletedIdleId), { recursive: true, force: true });
+    fs.rmSync(path.join(fakeRoot, "conversations", `${deletedIdleId}.db`), { force: true });
+    {
+      const sumDb = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb
+          .prepare("DELETE FROM conversation_summaries WHERE conversation_id = ?")
+          .run(deletedIdleId);
+      } finally {
+        sumDb.close();
+      }
+    }
+
+    const rescanDeleted = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanDeleted.stats.runStatusUpdated, 1);
+    assert.equal(rescanDeleted.changed, true);
+    assert.equal(db.getConversationRecord(deletedIdleId)?.runStatus, "idle");
+    assert.equal(db.getConversationRecord(remoteRunningId)?.runStatus, "running");
+
+    const rescanSteady = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanSteady.stats.runStatusUpdated, 0);
+    assert.equal(rescanSteady.changed, false);
+
+    // 2. Keep onDiskMissingSummaryId on disk unchanged, delete only its summary row
+    {
+      const sumDb = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb
+          .prepare("DELETE FROM conversation_summaries WHERE conversation_id = ?")
+          .run(onDiskMissingSummaryId);
+      } finally {
+        sumDb.close();
+      }
+    }
+
+    const rescanMissingSummary = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanMissingSummary.stats.transcriptsIndexed, 0);
+    assert.equal(rescanMissingSummary.stats.runStatusUpdated, 1);
+    assert.equal(rescanMissingSummary.changed, true);
+    assert.equal(db.getConversationRecord(onDiskMissingSummaryId)?.runStatus, "idle");
+    assert.equal(db.getConversationRecord(remoteRunningId)?.runStatus, "running");
+
+    // 3. Delete deletedKilledId from disk and flip its summary row to killed = 1
+    fs.rmSync(path.join(brainDir, deletedKilledId), { recursive: true, force: true });
+    {
+      const sumDb = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb
+          .prepare("UPDATE conversation_summaries SET killed = 1 WHERE conversation_id = ?")
+          .run(deletedKilledId);
+      } finally {
+        sumDb.close();
+      }
+    }
+
+    const rescanKilled = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanKilled.stats.runStatusUpdated, 1);
+    assert.equal(rescanKilled.changed, true);
+    assert.equal(db.getConversationRecord(deletedKilledId)?.runStatus, "killed");
+    assert.equal(db.getConversationRecord(remoteRunningId)?.runStatus, "running");
+
+    // 4. Corrupt conversation_summaries.db -> activeCorruptCheckId stays running
+    fs.writeFileSync(summariesDbPath, "corrupt sqlite header");
+    const rescanCorrupt = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(rescanCorrupt.stats.runStatusUpdated, 0);
+    assert.equal(db.getConversationRecord(activeCorruptCheckId)?.runStatus, "running");
+    assert.equal(db.getConversationRecord(remoteRunningId)?.runStatus, "running");
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("tracks archived and deleted chat lifecycle end-to-end while preserving totals and protecting MCP links", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-lifecycle-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const annDir = path.join(fakeRoot, "annotations");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  fs.mkdirSync(annDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const makeTranscript = (convId: string, prompt: string) =>
+    writeTranscriptJsonl(brainDir, convId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-01T15:00:00Z",
+        content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-01T15:00:02Z",
+        model: "gemini-4-neon",
+        input_tokens: 1_000,
+        cache_read_tokens: 500,
+        output_tokens: 200
+      }
+    ]);
+
+  const archivedId = "66666666-aaaa-bbbb-cccc-000000000001";
+  const deletedId = "66666666-aaaa-bbbb-cccc-000000000002";
+  const sideQuestionId = "66666666-aaaa-bbbb-cccc-000000000003";
+
+  makeTranscript(archivedId, "Archive me");
+  makeTranscript(deletedId, "Delete me");
+  makeTranscript(sideQuestionId, "Side question without summary row");
+
+  const deletedDbPath = createConversationDb(fakeRoot, deletedId, [
+    encodeGenMetaStep({
+      modelSlug: "gemini-4-neon",
+      nonCached: 1_000,
+      cached: 500,
+      output: 200,
+      thinking: 50,
+      response: 150,
+      liveCtx: 1_500,
+      ctxLimit: 512_000
+    })
+  ]);
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: archivedId,
+      title: "Archived Chat",
+      workspaceUris: ["file:///Users/dev/life-proj"],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: deletedId,
+      title: "Deleted Chat",
+      workspaceUris: ["file:///Users/dev/life-proj"],
+      status: "CASCADE_RUN_STATUS_RUNNING"
+    }
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  let liveSidebarResult = new Map<
+    string,
+    { title: string; isCustomTitle: boolean; archived?: boolean }
+  >();
+  try {
+    const appService = createTrackerAppService({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath,
+      fetchSidebarTitles: async () => liveSidebarResult
+    });
+
+    const scan1 = await appService.rescanAll();
+    assert.equal(scan1.stats.transcriptsIndexed, 3);
+    db.setProjectOverride(sideQuestionId, "/Users/dev/life-proj");
+
+    const baseProjectTotals = buildProjectDetail(db, "/Users/dev/life-proj")?.summary.tokens;
+    assert.ok(baseProjectTotals);
+    const baseTotalTokens =
+      baseProjectTotals.inputTokens +
+      baseProjectTotals.cacheReadTokens +
+      baseProjectTotals.outputTokens;
+    assert.equal(baseTotalTokens, 3 * 1_700);
+
+    // 1. Archive archivedId via offline annotations/*.pbtxt
+    fs.writeFileSync(
+      path.join(annDir, `${archivedId}.pbtxt`),
+      'title:"Archived Chat" archived:true'
+    );
+    const scanArchived = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanArchived.stats.lifecycleStatusUpdated, 1);
+    assert.equal(scanArchived.changed, true);
+    assert.equal(db.getConversationRecord(archivedId)?.lifecycleStatus, "archived");
+    assert.equal(db.getConversationRecord(sideQuestionId)?.lifecycleStatus, "active");
+
+    // 2. Live ConversationService archived: false overrides stale offline .pbtxt
+    liveSidebarResult = new Map([
+      [
+        archivedId,
+        { title: "Archived Chat", isCustomTitle: false, archived: false }
+      ]
+    ]);
+    const scanUnarchived = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanUnarchived.stats.lifecycleStatusUpdated, 1);
+    assert.equal(db.getConversationRecord(archivedId)?.lifecycleStatus, "active");
+
+    // Re-archive via live ConversationService for MCP verification below
+    liveSidebarResult = new Map([
+      [
+        archivedId,
+        { title: "Archived Chat", isCustomTitle: false, archived: true }
+      ]
+    ]);
+    await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(db.getConversationRecord(archivedId)?.lifecycleStatus, "archived");
+
+    // 3. Delete deletedId from brain/, conversations/, and conversation_summaries.db
+    fs.rmSync(path.join(brainDir, deletedId), { recursive: true, force: true });
+    fs.rmSync(deletedDbPath, { force: true });
+    {
+      const sumDb = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb
+          .prepare("DELETE FROM conversation_summaries WHERE conversation_id = ?")
+          .run(deletedId);
+      } finally {
+        sumDb.close();
+      }
+    }
+
+    const scanDeleted = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanDeleted.stats.lifecycleStatusUpdated, 1);
+    assert.equal(scanDeleted.stats.runStatusUpdated, 1);
+    assert.equal(scanDeleted.changed, true);
+    assert.equal(db.getConversationRecord(deletedId)?.lifecycleStatus, "deleted");
+    assert.equal(db.getConversationRecord(deletedId)?.runStatus, "idle");
+    // Ephemeral side-question chat stays active because its brain/ files remain on disk
+    assert.equal(db.getConversationRecord(sideQuestionId)?.lifecycleStatus, "active");
+
+    // Totals remain preserved across archived + deleted chats
+    const afterTotals = buildProjectDetail(db, "/Users/dev/life-proj")?.summary.tokens;
+    assert.ok(afterTotals);
+    assert.equal(
+      afterTotals.inputTokens + afterTotals.cacheReadTokens + afterTotals.outputTokens,
+      baseTotalTokens
+    );
+
+    // Steady scan reports no changes
+    const scanSteady = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanSteady.stats.lifecycleStatusUpdated, 0);
+    assert.equal(scanSteady.changed, false);
+
+    // 4. Verify MCP output tags and dead-link protection
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-lifecycle-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+    const getText = (res: Awaited<ReturnType<typeof client.callTool>>): string =>
+      (res.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+    try {
+      const projText = getText(
+        await client.callTool({
+          name: "get_project_summary",
+          arguments: { projectPath: "/Users/dev/life-proj" }
+        })
+      );
+      assert.match(projText, new RegExp(`\\[Archived\\].*conversation://${archivedId}`));
+      assert.match(projText, /\[Deleted\] \*\*Deleted Chat\*\*/);
+      assert.doesNotMatch(projText, new RegExp(`conversation://${deletedId}`));
+
+      const deletedDetailText = getText(
+        await client.callTool({
+          name: "get_chat_analysis",
+          arguments: { conversationId: deletedId }
+        })
+      );
+      assert.match(deletedDetailText, /# Chat: \*\*Deleted Chat\*\*.*\[Deleted\]/);
+      assert.doesNotMatch(deletedDetailText, new RegExp(`conversation://${deletedId}`));
+
+      const archivedDetailText = getText(
+        await client.callTool({
+          name: "get_chat_analysis",
+          arguments: { conversationId: archivedId }
+        })
+      );
+      assert.match(
+        archivedDetailText,
+        new RegExp(`# Chat: \\[Archived Chat\\]\\(conversation://${archivedId}\\).*\\[Archived\\]`)
+      );
+    } finally {
+      await client.close();
+      await mcpServer.close();
+    }
+
+    // 5. Corrupt summaries DB fails open (does not flip active sideQuestionId to deleted)
+    fs.writeFileSync(summariesDbPath, "not sqlite");
+    const scanCorrupt = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanCorrupt.stats.lifecycleStatusUpdated, 0);
+    assert.equal(db.getConversationRecord(sideQuestionId)?.lifecycleStatus, "active");
+
+    // 6. Restore summary DB and put deletedId back on disk -> self-heals to active
+    fs.rmSync(summariesDbPath, { force: true });
+    createSummariesDb(fakeRoot, [
+      {
+        conversationId: archivedId,
+        title: "Archived Chat",
+        workspaceUris: ["file:///Users/dev/life-proj"],
+        status: "CASCADE_RUN_STATUS_IDLE"
+      },
+      {
+        conversationId: deletedId,
+        title: "Deleted Chat",
+        workspaceUris: ["file:///Users/dev/life-proj"],
+        status: "CASCADE_RUN_STATUS_IDLE"
+      }
+    ]);
+    makeTranscript(deletedId, "Delete me");
+    const scanRestored = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanRestored.changed, true);
+    assert.equal(scanRestored.stats.transcriptsIndexed, 1);
+    assert.equal(db.getConversationRecord(deletedId)?.lifecycleStatus, "active");
+
+    // 7. Missing brain/ dir fails open (does not mark chats deleted)
+    fs.rmSync(brainDir, { recursive: true, force: true });
+    const scanMissingBrain = await appService.rescanAll({ onlyIfChanged: true });
+    assert.equal(scanMissingBrain.stats.lifecycleStatusUpdated, 0);
+    assert.equal(db.getConversationRecord(sideQuestionId)?.lifecycleStatus, "active");
+  } finally {
+    db.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("derives project lifecycleStatus and isPathMissing safely while preserving totals and MCP tags", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-proj-lifecycle-"));
+  const fakeRoot = path.join(tmpDir, "antigravity");
+  const brainDir = path.join(fakeRoot, "brain");
+  const annDir = path.join(fakeRoot, "annotations");
+  const dataDir = path.join(tmpDir, "data");
+  const eventsPath = path.join(dataDir, "events.jsonl");
+  const deletedFolderProj = path.join(tmpDir, "temp-proj-deleted-dir");
+  const archivedProj = path.join(tmpDir, "temp-proj-archived");
+  const allChatsDeletedProj = path.join(tmpDir, "temp-proj-chats-deleted");
+  const unmountedSynthProj = "/nonexistent-volume-xyz-flight-recorder/repo";
+  fs.mkdirSync(annDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(deletedFolderProj, { recursive: true });
+  fs.mkdirSync(archivedProj, { recursive: true });
+  fs.mkdirSync(allChatsDeletedProj, { recursive: true });
+
+  const makeTranscript = (convId: string, prompt: string) =>
+    writeTranscriptJsonl(brainDir, convId, [
+      {
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        status: "DONE",
+        created_at: "2026-12-01T16:00:00Z",
+        content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`
+      },
+      {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        status: "DONE",
+        created_at: "2026-12-01T16:00:02Z",
+        model: "gemini-4-neon",
+        input_tokens: 1_000,
+        cache_read_tokens: 0,
+        output_tokens: 100
+      }
+    ]);
+
+  const cFolder = "77777777-aaaa-bbbb-cccc-000000000001";
+  const cArch = "77777777-aaaa-bbbb-cccc-000000000002";
+  const cChatsDel = "77777777-aaaa-bbbb-cccc-000000000003";
+  const cSynth = "77777777-aaaa-bbbb-cccc-000000000004";
+
+  makeTranscript(cFolder, "Folder delete test");
+  makeTranscript(cArch, "Archived project test");
+  makeTranscript(cChatsDel, "All chats deleted test");
+  makeTranscript(cSynth, "Synthetic volume test");
+
+  const summariesDbPath = createSummariesDb(fakeRoot, [
+    {
+      conversationId: cFolder,
+      title: "Folder Chat",
+      workspaceUris: [`file://${deletedFolderProj}`],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: cArch,
+      title: "Archived Proj Chat",
+      workspaceUris: [`file://${archivedProj}`],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: cChatsDel,
+      title: "Deleted Proj Chat",
+      workspaceUris: [`file://${allChatsDeletedProj}`],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    },
+    {
+      conversationId: cSynth,
+      title: "Synthetic Volume Chat",
+      workspaceUris: [`file://${unmountedSynthProj}`],
+      status: "CASCADE_RUN_STATUS_IDLE"
+    }
+  ]);
+
+  const db = new TrackerDatabase(dataDir);
+  try {
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    // Explicitly assign project paths because scanner ignores os.tmpdir() paths by default.
+    db.setProjectOverride(cFolder, deletedFolderProj);
+    db.setProjectOverride(cArch, archivedProj);
+    db.setProjectOverride(cChatsDel, allChatsDeletedProj);
+    db.setProjectOverride(cSynth, unmountedSynthProj);
+
+    const initial = buildProjectDetail(db, deletedFolderProj);
+    assert.ok(initial);
+    assert.equal(initial.summary.isPathMissing, false);
+    assert.equal(initial.summary.lifecycleStatus, "active");
+
+    // 1. Delete deletedFolderProj from disk -> isPathMissing: true, lifecycleStatus: "deleted"
+    fs.rmSync(deletedFolderProj, { recursive: true, force: true });
+    // 2. Archive the only chat in archivedProj -> isPathMissing: false, lifecycleStatus: "archived"
+    fs.writeFileSync(
+      path.join(annDir, `${cArch}.pbtxt`),
+      'title:"Archived Proj Chat" archived:true'
+    );
+    // 3. Delete the only chat in allChatsDeletedProj (keep folder) -> isPathMissing: false, lifecycleStatus: "deleted"
+    fs.rmSync(path.join(brainDir, cChatsDel), { recursive: true, force: true });
+    {
+      const sumDb = new DatabaseSync(summariesDbPath);
+      try {
+        sumDb
+          .prepare("DELETE FROM conversation_summaries WHERE conversation_id = ?")
+          .run(cChatsDel);
+      } finally {
+        sumDb.close();
+      }
+    }
+
+    await runScan({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+
+    const dash = buildDashboardData(db);
+    assert.equal(dash.totals.chatCount, 4);
+    assert.equal(
+      dash.totals.tokens.inputTokens +
+        dash.totals.tokens.cacheReadTokens +
+        dash.totals.tokens.outputTokens,
+      4 * 1_100
+    );
+
+    const byPath = new Map(dash.projects.map((p) => [p.projectPath, p]));
+    assert.equal(byPath.get(deletedFolderProj)?.isPathMissing, true);
+    assert.equal(byPath.get(deletedFolderProj)?.lifecycleStatus, "deleted");
+    assert.equal(byPath.get(archivedProj)?.isPathMissing, false);
+    assert.equal(byPath.get(archivedProj)?.lifecycleStatus, "archived");
+    assert.equal(byPath.get(allChatsDeletedProj)?.isPathMissing, false);
+    assert.equal(byPath.get(allChatsDeletedProj)?.lifecycleStatus, "deleted");
+    // 4. Synthetic unmounted volume outside $HOME fails open
+    assert.equal(byPath.get(unmountedSynthProj)?.isPathMissing, false);
+    assert.equal(byPath.get(unmountedSynthProj)?.lifecycleStatus, "active");
+
+    const mcpServer = createTrackerMcpServer({
+      db,
+      dataDir,
+      brainRoots: [{ surface: "antigravity", dir: brainDir }],
+      eventsPath
+    });
+    const client = new Client({ name: "mcp-proj-lifecycle-client", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      mcpServer.connect(serverTransport),
+      client.connect(clientTransport)
+    ]);
+    const getText = (res: Awaited<ReturnType<typeof client.callTool>>): string =>
+      (res.content as Array<{ text?: string }>)?.[0]?.text ?? "";
+    try {
+      const listText = getText(
+        await client.callTool({ name: "list_projects", arguments: {} })
+      );
+      assert.match(listText, /temp-proj-deleted-dir.*\[Deleted\]/);
+      assert.match(listText, /temp-proj-archived.*\[Archived\]/);
+      assert.match(listText, /temp-proj-chats-deleted.*\[Deleted\]/);
+
+      const delSummaryText = getText(
+        await client.callTool({
+          name: "get_project_summary",
+          arguments: { projectPath: deletedFolderProj }
+        })
+      );
+      assert.match(delSummaryText, /# Project: temp-proj-deleted-dir.*\[Deleted\]/);
+      assert.match(delSummaryText, /Project folder no longer exists on disk/);
+
+      const archSummaryText = getText(
+        await client.callTool({
+          name: "get_project_summary",
+          arguments: { projectPath: archivedProj }
+        })
+      );
+      assert.match(archSummaryText, /# Project: temp-proj-archived.*\[Archived\]/);
+      assert.doesNotMatch(archSummaryText, /Project folder no longer exists on disk/);
     } finally {
       await client.close();
       await mcpServer.close();

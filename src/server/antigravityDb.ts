@@ -356,6 +356,143 @@ const SUMMARY_COLUMNS = [
   "killed"
 ] as const;
 
+export interface ConversationSummariesReadResult {
+  summaries: Map<string, AntigravitySummaryRecord>;
+  dbExists: boolean;
+  dbReadable: boolean;
+}
+
+export interface ConversationAnnotationsReadResult {
+  archivedById: Map<string, boolean>;
+  dirExists: boolean;
+}
+
+const MAX_ANNOTATION_BYTES = 65_536;
+const ARCHIVED_PBTXT_RE = /\barchived\s*:\s*(true|false)\b/;
+
+/**
+ * Reads offline `<antigravityRootDir>/annotations/*.pbtxt` files to detect archived chats.
+ * Strips double-quoted literals before matching so titles containing `"archived:true"` cannot spoof the flag.
+ */
+export function readConversationAnnotations(
+  antigravityRootDir: string
+): ConversationAnnotationsReadResult {
+  const annotationsDir = path.join(antigravityRootDir, "annotations");
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(annotationsDir, { withFileTypes: true });
+  } catch {
+    return { archivedById: new Map(), dirExists: false };
+  }
+
+  const archivedById = new Map<string, boolean>();
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || !entry.name.toLowerCase().endsWith(".pbtxt")) {
+      continue;
+    }
+    const convId = entry.name.slice(0, -".pbtxt".length).trim();
+    if (!convId) continue;
+    const fullPath = path.join(annotationsDir, entry.name);
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size > MAX_ANNOTATION_BYTES) continue;
+      const text = fs.readFileSync(fullPath, "utf8");
+      const unquoted = text.replace(/"(?:\\.|[^"\\])*"/g, '""');
+      const match = ARCHIVED_PBTXT_RE.exec(unquoted);
+      if (match) {
+        archivedById.set(convId, match[1] === "true");
+      }
+    } catch {
+      // Fail open on individual unreadable annotation files
+    }
+  }
+
+  return { archivedById, dirExists: true };
+}
+
+/**
+ * Reads `conversation_summaries.db` under an Antigravity root directory along with
+ * existence and readability metadata so callers can distinguish an empty authoritative
+ * DB from a missing, locked, or corrupt DB.
+ */
+export function readConversationSummariesWithStatus(
+  antigravityRootDir: string,
+  normalizeWorkspacePath?: (p: string) => string
+): ConversationSummariesReadResult {
+  const dbPath = path.join(antigravityRootDir, "conversation_summaries.db");
+  const dbExists = Boolean(dbPath) && fs.existsSync(dbPath);
+  if (!dbExists) {
+    return { summaries: new Map(), dbExists: false, dbReadable: false };
+  }
+
+  const summaries = withReadOnlyDb<Map<string, AntigravitySummaryRecord> | null>(
+    dbPath,
+    null,
+    (db) => {
+      const existingCols = getTableColumns(db, "conversation_summaries");
+      if (!existingCols.has("conversation_id")) {
+        return null;
+      }
+
+      const selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col));
+      const rows = db
+        .prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`)
+        .all() as Array<Record<string, unknown>>;
+
+      const result = new Map<string, AntigravitySummaryRecord>();
+      for (const row of rows) {
+        const conversationId = optionalTrimmedString(row.conversation_id);
+        if (!conversationId) continue;
+
+        const isKilled = Number(row.killed) === 1;
+        const isRunning =
+          row.status === "CASCADE_RUN_STATUS_RUNNING" ||
+          Number(row.not_fully_idle) === 1;
+        const runStatus: "running" | "killed" | "idle" = isKilled
+          ? "killed"
+          : isRunning
+            ? "running"
+            : "idle";
+
+        const rawSummary =
+          row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
+
+        result.set(conversationId, {
+          conversationId,
+          title: typeof row.title === "string" ? row.title : "",
+          preview: typeof row.preview === "string" ? row.preview : "",
+          stepCount:
+            typeof row.step_count === "number" && Number.isFinite(row.step_count)
+              ? row.step_count
+              : 0,
+          lastModifiedMs: parseTimestampMs(row.last_modified_time),
+          workspacePaths: parseWorkspaceUrisColumn(
+            row.workspace_uris,
+            normalizeWorkspacePath
+          ),
+          projectId: typeof row.project_id === "string" ? row.project_id : "",
+          parentConversationId: optionalTrimmedString(row.parent_conversation_id),
+          nestingDepth:
+            typeof row.nesting_depth === "number" &&
+            Number.isFinite(row.nesting_depth)
+              ? row.nesting_depth
+              : 0,
+          agentName: optionalTrimmedString(row.agent_name),
+          subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
+          runStatus
+        });
+      }
+
+      return result;
+    }
+  );
+
+  if (summaries === null) {
+    return { summaries: new Map(), dbExists: true, dbReadable: false };
+  }
+  return { summaries, dbExists: true, dbReadable: true };
+}
+
 /**
  * Reads `conversation_summaries.db` under an Antigravity root directory.
  * Adapts dynamically to schema drift via `PRAGMA table_info` and fails open on missing/corrupt DBs.
@@ -364,64 +501,10 @@ export function readConversationSummaries(
   antigravityRootDir: string,
   normalizeWorkspacePath?: (p: string) => string
 ): Map<string, AntigravitySummaryRecord> {
-  const dbPath = path.join(antigravityRootDir, "conversation_summaries.db");
-  return withReadOnlyDb(dbPath, new Map<string, AntigravitySummaryRecord>(), (db) => {
-    const existingCols = getTableColumns(db, "conversation_summaries");
-    if (!existingCols.has("conversation_id")) {
-      return new Map();
-    }
-
-    const selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col));
-    const rows = db
-      .prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`)
-      .all() as Array<Record<string, unknown>>;
-
-    const result = new Map<string, AntigravitySummaryRecord>();
-    for (const row of rows) {
-      const conversationId = optionalTrimmedString(row.conversation_id);
-      if (!conversationId) continue;
-
-      const isKilled = Number(row.killed) === 1;
-      const isRunning =
-        row.status === "CASCADE_RUN_STATUS_RUNNING" ||
-        Number(row.not_fully_idle) === 1;
-      const runStatus: "running" | "killed" | "idle" = isKilled
-        ? "killed"
-        : isRunning
-          ? "running"
-          : "idle";
-
-      const rawSummary =
-        row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
-
-      result.set(conversationId, {
-        conversationId,
-        title: typeof row.title === "string" ? row.title : "",
-        preview: typeof row.preview === "string" ? row.preview : "",
-        stepCount:
-          typeof row.step_count === "number" && Number.isFinite(row.step_count)
-            ? row.step_count
-            : 0,
-        lastModifiedMs: parseTimestampMs(row.last_modified_time),
-        workspacePaths: parseWorkspaceUrisColumn(
-          row.workspace_uris,
-          normalizeWorkspacePath
-        ),
-        projectId: typeof row.project_id === "string" ? row.project_id : "",
-        parentConversationId: optionalTrimmedString(row.parent_conversation_id),
-        nestingDepth:
-          typeof row.nesting_depth === "number" &&
-          Number.isFinite(row.nesting_depth)
-            ? row.nesting_depth
-            : 0,
-        agentName: optionalTrimmedString(row.agent_name),
-        subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
-        runStatus
-      });
-    }
-
-    return result;
-  });
+  return readConversationSummariesWithStatus(
+    antigravityRootDir,
+    normalizeWorkspacePath
+  ).summaries;
 }
 
 /**

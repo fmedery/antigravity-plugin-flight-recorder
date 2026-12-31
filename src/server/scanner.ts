@@ -22,6 +22,7 @@ import {
 } from "../shared/projects.js";
 import { sanitizePreviewText } from "../shared/redact.js";
 import type {
+  ChatLifecycleStatus,
   ChildConversationLink,
   ProjectSource,
   SurfaceType,
@@ -34,8 +35,9 @@ import {
 } from "./analytics.js";
 import {
   getCompanionDbSignature,
+  readConversationAnnotations,
   readConversationGenMetadata,
-  readConversationSummaries,
+  readConversationSummariesWithStatus,
   readTrajectoryMetadataBlob,
   type AntigravitySummaryRecord,
   type CompanionDbSignature
@@ -78,6 +80,7 @@ export interface ScanStats {
   titlesUpdated?: number;
   projectsUpdated?: number;
   runStatusUpdated?: number;
+  lifecycleStatusUpdated?: number;
   remoteSnapshotsImported?: number;
   remoteConversationsImported?: number;
   remoteHostsRemoved?: number;
@@ -104,7 +107,11 @@ interface SwarmDirMetadata {
 interface AntigravityRootState {
   surface: SurfaceType;
   rootDir: string;
+  brainDirExists: boolean;
   summaries: Map<string, AntigravitySummaryRecord>;
+  summariesDbExists: boolean;
+  summariesReadable: boolean;
+  archivedById: Map<string, boolean>;
 }
 
 interface DiscoveredDbOnly {
@@ -711,10 +718,16 @@ function deriveAntigravityRoots(
     const dedupKey = path.resolve(rootDir);
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
+    const res = readConversationSummariesWithStatus(rootDir, normalizeWorkspacePath);
+    const annRes = readConversationAnnotations(rootDir);
     roots.push({
       surface: root.surface,
       rootDir,
-      summaries: readConversationSummaries(rootDir, normalizeWorkspacePath)
+      brainDirExists: fs.existsSync(cleanDir),
+      summaries: res.summaries,
+      summariesDbExists: res.dbExists,
+      summariesReadable: res.dbReadable,
+      archivedById: annRes.archivedById
     });
   }
 
@@ -801,20 +814,139 @@ function canSkipByCommonSignals(
   return !override || override.updatedAtMs <= existingConv.indexedAtMs;
 }
 
+function isSurfaceSummaryAuthoritative(
+  roots: AntigravityRootState[],
+  surface: SurfaceType
+): boolean {
+  if (surface !== "unknown") {
+    const matching = roots.filter((r) => r.surface === surface);
+    return matching.length > 0 && matching.every((r) => r.summariesReadable);
+  }
+  return (
+    roots.some((r) => r.summariesReadable) &&
+    roots.every((r) => !r.summariesDbExists || r.summariesReadable)
+  );
+}
+
+function isSurfaceDeletionAuthoritative(
+  roots: AntigravityRootState[],
+  surface: SurfaceType
+): boolean {
+  if (surface !== "unknown") {
+    const matching = roots.filter((r) => r.surface === surface);
+    return (
+      matching.length > 0 &&
+      matching.every((r) => r.summariesReadable && r.brainDirExists)
+    );
+  }
+  return (
+    roots.some((r) => r.summariesReadable && r.brainDirExists) &&
+    roots.every(
+      (r) => !r.summariesDbExists || (r.summariesReadable && r.brainDirExists)
+    )
+  );
+}
+
+function resolveArchivedFlag(
+  conversationId: string,
+  preferredSurface: SurfaceType | undefined,
+  roots: AntigravityRootState[],
+  sidebarTitles: Map<string, SidebarConversationTitle>
+): boolean {
+  const sidebar = sidebarTitles.get(conversationId);
+  if (sidebar && typeof sidebar.archived === "boolean") {
+    return sidebar.archived;
+  }
+  return (
+    findInRoots(roots, preferredSurface, (root) =>
+      root.archivedById.has(conversationId)
+        ? root.archivedById.get(conversationId)!
+        : null
+    ) ?? false
+  );
+}
+
+function reconcileLocalLifecycleStatuses(
+  db: TrackerDatabase,
+  roots: AntigravityRootState[],
+  sidebarTitles: Map<string, SidebarConversationTitle>,
+  discoveredOnDiskIds: Set<string>
+): number {
+  let updated = 0;
+  for (const row of db.getLocalLifecycleSnapshot()) {
+    const present =
+      discoveredOnDiskIds.has(row.conversationId) ||
+      findSummaryRecord(roots, row.conversationId, row.surface) !== null ||
+      sidebarTitles.has(row.conversationId);
+
+    if (present) {
+      const target: ChatLifecycleStatus = resolveArchivedFlag(
+        row.conversationId,
+        row.surface,
+        roots,
+        sidebarTitles
+      )
+        ? "archived"
+        : "active";
+      if (target !== row.lifecycleStatus) {
+        db.updateConversationLifecycleStatus(row.conversationId, target);
+        updated += 1;
+      }
+    } else if (isSurfaceDeletionAuthoritative(roots, row.surface)) {
+      if (row.lifecycleStatus !== "deleted") {
+        db.updateConversationLifecycleStatus(row.conversationId, "deleted");
+        updated += 1;
+      }
+    }
+  }
+  return updated;
+}
+
 function maybeSyncSkippedRunStatus(
   db: TrackerDatabase,
   conversationId: string,
   existingConv: StoredConversationRow,
-  summaryRecord: AntigravitySummaryRecord | null
+  summaryRecord: AntigravitySummaryRecord | null,
+  roots: AntigravityRootState[]
 ): boolean {
   if (existingConv.hostId !== LOCAL_HOST_ID) {
     return false;
   }
-  if (summaryRecord && existingConv.runStatus !== summaryRecord.runStatus) {
-    db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
+  if (summaryRecord) {
+    if (existingConv.runStatus !== summaryRecord.runStatus) {
+      db.updateConversationRunStatus(conversationId, summaryRecord.runStatus);
+      return true;
+    }
+    return false;
+  }
+  if (
+    existingConv.runStatus === "running" &&
+    isSurfaceSummaryAuthoritative(roots, existingConv.surface)
+  ) {
+    db.updateConversationRunStatus(conversationId, "idle");
     return true;
   }
   return false;
+}
+
+function reconcileStaleRunningConversations(
+  db: TrackerDatabase,
+  roots: AntigravityRootState[]
+): number {
+  let updated = 0;
+  for (const row of db.getLocalRunningConversations()) {
+    const summaryRecord = findSummaryRecord(roots, row.conversationId, row.surface);
+    if (summaryRecord) {
+      if (summaryRecord.runStatus !== "running") {
+        db.updateConversationRunStatus(row.conversationId, summaryRecord.runStatus);
+        updated += 1;
+      }
+    } else if (isSurfaceSummaryAuthoritative(roots, row.surface)) {
+      db.updateConversationRunStatus(row.conversationId, "idle");
+      updated += 1;
+    }
+  }
+  return updated;
 }
 
 function mergeSummarySubagentLinks(
@@ -1219,7 +1351,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
           db,
           item.conversationId,
           existingConv,
-          findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+          findSummaryRecord(antigravityRoots, item.conversationId, item.surface),
+          antigravityRoots
         )
       ) {
         runStatusUpdated += 1;
@@ -1232,6 +1365,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
 
   // Discover .db-only conversations under <rootDir>/conversations/*.db with no matching transcript.
   const transcriptConvIds = new Set(discovered.map((d) => d.conversationId));
+  const discoveredOnDiskIds = new Set<string>(transcriptConvIds);
   const seenDbOnlyIds = new Set<string>();
   const dbOnlyToProcess: DiscoveredDbOnly[] = [];
   let dbOnlyDiscoveredCount = 0;
@@ -1258,6 +1392,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
       const dbPath = path.join(convDbDir, entry.name);
       const companionSig = getCompanionDbSignature(dbPath);
       if (!companionSig.exists) continue;
+      discoveredOnDiskIds.add(convId);
 
       const existingConv = db.getConversationRecord(convId);
       if (
@@ -1275,7 +1410,8 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
             db,
             convId,
             existingConv,
-            findSummaryRecord(antigravityRoots, convId, root.surface)
+            findSummaryRecord(antigravityRoots, convId, root.surface),
+            antigravityRoots
           )
         ) {
           runStatusUpdated += 1;
@@ -1478,6 +1614,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         genMetadata,
         telemetrySource: "transcript",
         runStatus: summaryRecord?.runStatus ?? "idle",
+        lifecycleStatus: resolveArchivedFlag(
+          item.conversationId,
+          item.surface,
+          antigravityRoots,
+          sidebarTitles
+        )
+          ? "archived"
+          : "active",
         dbMtimeMs: companionSig.dbMtimeMs,
         dbWalSize: companionSig.walSize,
         autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
@@ -1591,6 +1735,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
         subagentRole: meta.subagentRole,
         subagentType: meta.subagentType,
         runStatus: summaryRecord?.runStatus ?? "idle",
+        lifecycleStatus: resolveArchivedFlag(
+          item.conversationId,
+          item.surface,
+          antigravityRoots,
+          sidebarTitles
+        )
+          ? "archived"
+          : "active",
         startedAtMs,
         endedAtMs,
         dbPath: item.dbPath,
@@ -1681,6 +1833,14 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     }
   }
 
+  runStatusUpdated += reconcileStaleRunningConversations(db, antigravityRoots);
+  const lifecycleStatusUpdated = reconcileLocalLifecycleStatuses(
+    db,
+    antigravityRoots,
+    sidebarTitles,
+    discoveredOnDiskIds
+  );
+
   const effectiveTitlesForSync = buildEffectiveSyncTitles(
     sidebarTitles,
     antigravityRoots,
@@ -1712,6 +1872,7 @@ async function runScanInternal(options: ScannerOptions): Promise<ScanStats> {
     titlesUpdated,
     projectsUpdated,
     runStatusUpdated,
+    lifecycleStatusUpdated,
     remoteSnapshotsImported: remoteStats.snapshotsImported,
     remoteConversationsImported: remoteStats.conversationsImported,
     remoteHostsRemoved: remoteStats.hostsRemoved

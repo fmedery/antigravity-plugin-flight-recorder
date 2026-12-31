@@ -75,12 +75,12 @@ test("fetchSidebarConversationTitles paginates loopback ConversationService and 
             conversations: [
               {
                 id: "conv-custom",
-                annotations: { title: "Custom Sidebar Title\x1b[31m" },
+                annotations: { title: "Custom Sidebar Title\x1b[31m", archived: true },
                 state: { summary: "Auto summary should lose" }
               },
               {
                 id: "conv-auto",
-                annotations: { title: "   " },
+                annotations: { title: "   ", archived: false },
                 state: { summary: "Auto Generated Summary" }
               }
             ],
@@ -143,15 +143,18 @@ test("fetchSidebarConversationTitles paginates loopback ConversationService and 
 
     assert.deepEqual(titles.get("conv-custom"), {
       title: "Custom Sidebar Title",
-      isCustomTitle: true
+      isCustomTitle: true,
+      archived: true
     });
     assert.deepEqual(titles.get("conv-auto"), {
       title: "Auto Generated Summary",
-      isCustomTitle: false
+      isCustomTitle: false,
+      archived: false
     });
     assert.deepEqual(titles.get("conv-page2"), {
       title: "Second Page Chat",
-      isCustomTitle: false
+      isCustomTitle: false,
+      archived: false
     });
 
     // Fail open cases: missing CSRF, 403 error, and non-loopback address
@@ -724,21 +727,25 @@ test("fetchSidebarConversationTitles captures metadata.projectId including outsi
   assert.deepEqual(map.get("conv-standalone"), {
     title: "Using The Swarm Feature",
     isCustomTitle: true,
+    archived: false,
     projectId: "outside-of-project"
   });
   assert.deepEqual(map.get("conv-project"), {
     title: "Cloudflare Access Address Whitelist",
     isCustomTitle: false,
+    archived: false,
     projectId: "7043bd6a-f28f-4e1b-9fbb-667c8a10545d"
   });
   assert.deepEqual(map.get("conv-titleless-standalone"), {
     title: "",
     isCustomTitle: false,
+    archived: false,
     projectId: "outside-of-project"
   });
   assert.deepEqual(map.get("conv-no-project-id"), {
     title: "Legacy Entry",
-    isCustomTitle: true
+    isCustomTitle: true,
+    archived: false
   });
 });
 

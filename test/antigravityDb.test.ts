@@ -10,8 +10,10 @@ import {
   getCompanionDbSignature,
   parseAutoCompactOverride,
   parseProto,
+  readConversationAnnotations,
   readConversationGenMetadata,
   readConversationSummaries,
+  readConversationSummariesWithStatus,
   readTrajectoryMetadataBlob,
   resolveStepContextLimit
 } from "../src/server/antigravityDb.js";
@@ -506,6 +508,97 @@ test("readConversationSummaries handles full schema, runStatus precedence, reduc
     fs.mkdirSync(corruptRoot, { recursive: true });
     fs.writeFileSync(path.join(corruptRoot, "conversation_summaries.db"), "corrupt bytes");
     assert.equal(readConversationSummaries(corruptRoot).size, 0);
+  });
+});
+
+test("readConversationSummariesWithStatus distinguishes valid, missing, corrupt, and schema-invalid DBs", () => {
+  withTempDir((dir) => {
+    const validRoot = path.join(dir, "valid");
+    fs.mkdirSync(validRoot, { recursive: true });
+    {
+      const db = new DatabaseSync(path.join(validRoot, "conversation_summaries.db"));
+      db.exec(`
+        CREATE TABLE conversation_summaries (
+          conversation_id TEXT,
+          title TEXT,
+          status TEXT
+        )
+      `);
+      db.prepare(
+        "INSERT INTO conversation_summaries (conversation_id, title, status) VALUES (?, ?, ?)"
+      ).run("conv-1", "Valid Chat", "CASCADE_RUN_STATUS_RUNNING");
+      db.close();
+    }
+    const validRes = readConversationSummariesWithStatus(validRoot);
+    assert.equal(validRes.dbExists, true);
+    assert.equal(validRes.dbReadable, true);
+    assert.equal(validRes.summaries.size, 1);
+    assert.equal(validRes.summaries.get("conv-1")?.runStatus, "running");
+
+    const missingRes = readConversationSummariesWithStatus(path.join(dir, "missing"));
+    assert.equal(missingRes.dbExists, false);
+    assert.equal(missingRes.dbReadable, false);
+    assert.equal(missingRes.summaries.size, 0);
+
+    const corruptRoot = path.join(dir, "corrupt");
+    fs.mkdirSync(corruptRoot, { recursive: true });
+    fs.writeFileSync(path.join(corruptRoot, "conversation_summaries.db"), "not sqlite");
+    const corruptRes = readConversationSummariesWithStatus(corruptRoot);
+    assert.equal(corruptRes.dbExists, true);
+    assert.equal(corruptRes.dbReadable, false);
+    assert.equal(corruptRes.summaries.size, 0);
+
+    const badSchemaRoot = path.join(dir, "bad-schema");
+    fs.mkdirSync(badSchemaRoot, { recursive: true });
+    {
+      const db = new DatabaseSync(path.join(badSchemaRoot, "conversation_summaries.db"));
+      db.exec("CREATE TABLE conversation_summaries (title TEXT)");
+      db.close();
+    }
+    const badSchemaRes = readConversationSummariesWithStatus(badSchemaRoot);
+    assert.equal(badSchemaRes.dbExists, true);
+    assert.equal(badSchemaRes.dbReadable, false);
+    assert.equal(badSchemaRes.summaries.size, 0);
+  });
+});
+
+test("readConversationAnnotations parses archived flags safely and ignores quoted title text", () => {
+  withTempDir((dir) => {
+    // Missing annotations dir
+    const missing = readConversationAnnotations(path.join(dir, "missing"));
+    assert.equal(missing.dirExists, false);
+    assert.equal(missing.archivedById.size, 0);
+
+    const root = path.join(dir, "antigravity");
+    const annDir = path.join(root, "annotations");
+    fs.mkdirSync(annDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(annDir, "conv-archived.pbtxt"),
+      'title:"Old chat" archived:true pinned:false'
+    );
+    fs.writeFileSync(
+      path.join(annDir, "conv-active.pbtxt"),
+      'title:"Still open" archived:false'
+    );
+    fs.writeFileSync(
+      path.join(annDir, "conv-spoofed.pbtxt"),
+      'title:"Contains archived:true in title" pinned:true'
+    );
+    fs.writeFileSync(
+      path.join(annDir, "conv-oversized.pbtxt"),
+      `title:"x" archived:true ${"a".repeat(70_000)}`
+    );
+    fs.writeFileSync(path.join(annDir, ".hidden.pbtxt"), "archived:true");
+    fs.writeFileSync(path.join(annDir, "conv-ignored.txt"), "archived:true");
+
+    const res = readConversationAnnotations(root);
+    assert.equal(res.dirExists, true);
+    assert.equal(res.archivedById.get("conv-archived"), true);
+    assert.equal(res.archivedById.get("conv-active"), false);
+    assert.equal(res.archivedById.has("conv-spoofed"), false);
+    assert.equal(res.archivedById.has("conv-oversized"), false);
+    assert.equal(res.archivedById.has(".hidden"), false);
+    assert.equal(res.archivedById.has("conv-ignored"), false);
   });
 });
 

@@ -10,6 +10,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **lifecycle:** Track `active`, `archived`, and `deleted` status separately from live `runStatus` for both conversations (`conversations.lifecycle_status`) and projects (`ProjectSummary.lifecycleStatus` / `isPathMissing`), detecting archived chats from live `ConversationService` (`annotations.archived`) and offline `annotations/*.pbtxt` (also mirrored in `scripts/sync-remote.mjs`) and detecting deleted chats/projects fail-open while preserving all historical totals as read-only history.
+- **ui & mcp:** Added quiet `Archived` and `Deleted` badges, a 3-way **`All | Active | Inactive`** filter bar across Home, All Projects, and Project Detail chat/project lists, disabled dead **Open chat** / missing-folder **Files** links with read-only history banners, and emitted `[Archived]` / `[Deleted]` tags (omitting broken `conversation://` links on deleted chats) in MCP tool output.
+
+### Fixed
+
+- **scanner:** Reconciled stale `run_status = 'running'` rows for deleted or summary-missing local conversations during scans (gated on authoritative `conversation_summaries.db` readability via `readConversationSummariesWithStatus()` so transient SQLite locks or corrupt DBs never clear active runs).
+
 ## [0.17.0] - 2026-12-31
 
 ### Added

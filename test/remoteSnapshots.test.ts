@@ -321,6 +321,7 @@ test("ingestRemoteSnapshots imports, skips unchanged, prunes deleted, handles ol
         title: "Remote App Chat",
         remoteProjectName: "RemoteApp",
         runStatus: "running",
+        lifecycleStatus: "archived",
         inputTokens: 2000,
         cacheReadTokens: 8000,
         outputTokens: 1000
@@ -332,7 +333,8 @@ test("ingestRemoteSnapshots imports, skips unchanged, prunes deleted, handles ol
         hostId: LOCAL_HOST_ID,
         projectPath: "/srv/ml",
         title: "ML Job Chat",
-        remoteProjectName: "MLService"
+        remoteProjectName: "MLService",
+        lifecycleStatus: "deleted"
       })
     );
     // Re-import loop row (non-local host_id inside remote DB) — MUST be ignored
@@ -373,11 +375,13 @@ test("ingestRemoteSnapshots imports, skips unchanged, prunes deleted, handles ol
     assert.equal(localRec?.title, "Local App Chat");
     // Re-import loop row ignored
     assert.equal(localDb.getConversationRecord("conv-loop-row"), null);
-    // Stale running downgraded to idle
+    // Stale running downgraded to idle; lifecycle_status preserved across snapshots
     const rem1 = localDb.getConversationRecord("conv-rem-1");
     assert.equal(rem1?.hostId, "devbox");
     assert.equal(rem1?.runStatus, "idle");
+    assert.equal(rem1?.lifecycleStatus, "archived");
     assert.equal(rem1?.remoteProjectName, "RemoteApp");
+    assert.equal(localDb.getConversationRecord("conv-rem-2")?.lifecycleStatus, "deleted");
 
     // Incremental skip when unchanged
     const stats2 = ingestRemoteSnapshots(localDb, localDir);
@@ -1275,6 +1279,7 @@ test("scripts/sync-remote.mjs supports multi-host aliases, zero-install rsync fi
       sshBin?: string | null;
       deleteExtra?: boolean;
     }) => string[];
+    buildRemoteTarShellCommand: (remoteHome?: string | null) => string;
     validateTarEntries: (entries: string[]) => string[];
     saveSyncHost: (
       dataDir: string,
@@ -1406,7 +1411,10 @@ test("scripts/sync-remote.mjs supports multi-host aliases, zero-install rsync fi
       deleteExtra: true
     });
     assert.ok(rsyncArgs.includes("--include=/antigravity/conversation_summaries.db"));
+    assert.ok(rsyncArgs.includes("--include=/antigravity/annotations/"));
+    assert.ok(rsyncArgs.includes("--include=/antigravity/annotations/*.pbtxt"));
     assert.ok(rsyncArgs.includes("--exclude=*"));
+    assert.match(syncMod.buildRemoteTarShellCommand(), /"\$s"\/annotations\/\*\.pbtxt/);
 
     const hasRsync = !spawnSync("rsync", ["--version"], { stdio: "ignore" }).error;
     if (hasRsync) {

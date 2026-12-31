@@ -200,7 +200,10 @@ export const ChatDetailView: React.FC<Props> = ({
             {isRemoteChat && (
               <span className="badge badge-host">SSH · {s.hostId}</span>
             )}
-            <RunStatusBadge runStatus={s.runStatus} />
+            <RunStatusBadge
+              runStatus={s.runStatus}
+              lifecycleStatus={s.lifecycleStatus}
+            />
             {isSwarmCoordinator && (
               <BadgeInfoTip
                 idPrefix="chat-hdr-swarm-coord"
@@ -363,17 +366,36 @@ export const ChatDetailView: React.FC<Props> = ({
           </div>
         </div>
         {onOpenConversation && !isRemoteChat && (
-          <button
-            type="button"
-            className="btn btn-sm chat-open-btn"
-            title="Jump to this conversation in Antigravity"
-            onClick={() => onOpenConversation(s.conversationId)}
-          >
-            <OpenChatIcon />
-            <span>Open chat</span>
-          </button>
+          s.lifecycleStatus === "deleted" ? (
+            <button
+              type="button"
+              className="btn btn-sm chat-open-btn"
+              disabled
+              aria-disabled="true"
+              title="This conversation was deleted in Antigravity and can no longer be opened"
+            >
+              <OpenChatIcon />
+              <span>Open chat</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-sm chat-open-btn"
+              title="Jump to this conversation in Antigravity"
+              onClick={() => onOpenConversation(s.conversationId)}
+            >
+              <OpenChatIcon />
+              <span>Open chat</span>
+            </button>
+          )
         )}
       </div>
+
+      {s.lifecycleStatus === "deleted" && (
+        <div className="panel db-only-notice" style={{ marginTop: 10 }}>
+          This conversation was deleted in Antigravity. Recorded telemetry is preserved here as read-only history.
+        </div>
+      )}
 
       {showSubagents && detail.subagents.length > 0 && (
         <div className="panel" style={{ padding: "8px 12px" }}>
@@ -434,7 +456,10 @@ export const ChatDetailView: React.FC<Props> = ({
                     <span className="badge badge-swarm">Swarm</span>
                   )}
                   <span>{subName}</span>
-                  <RunStatusBadge runStatus={sub.runStatus} />
+                  <RunStatusBadge
+                    runStatus={sub.runStatus}
+                    lifecycleStatus={sub.lifecycleStatus}
+                  />
                   {taskDesc && (
                     <span
                       className="truncate"

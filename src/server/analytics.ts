@@ -25,6 +25,7 @@ import {
   type TimeRangeQuery
 } from "../shared/timeRange.js";
 import type {
+  ChatLifecycleStatus,
   ContextHealthSummary,
   ConversationDetail,
   ConversationSummary,
@@ -111,6 +112,7 @@ export interface AnalyzeMeta {
   genMetadata?: GenMetadataStep[];
   telemetrySource?: TelemetrySource;
   runStatus?: RunStatus;
+  lifecycleStatus?: ChatLifecycleStatus;
   dbMtimeMs?: number;
   dbWalSize?: number;
   autoCompactOverride?: string;
@@ -941,6 +943,7 @@ export function analyzeConversation(
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: meta.runStatus ?? "idle",
+    lifecycleStatus: meta.lifecycleStatus ?? "active",
     dbMtimeMs: meta.dbMtimeMs ?? 0,
     dbWalSize: meta.dbWalSize ?? 0,
     activeMs,
@@ -974,6 +977,7 @@ export function analyzeDbOnlyConversation(input: {
   subagentRole: string | null;
   subagentType: string | null;
   runStatus: RunStatus;
+  lifecycleStatus?: ChatLifecycleStatus;
   startedAtMs: number;
   endedAtMs: number;
   dbPath: string;
@@ -1123,6 +1127,7 @@ export function analyzeDbOnlyConversation(input: {
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: input.runStatus,
+    lifecycleStatus: input.lifecycleStatus ?? "active",
     dbMtimeMs: input.dbMtimeMs,
     dbWalSize: input.dbWalSize,
     activeMs,
@@ -2173,6 +2178,7 @@ export function buildConversationSummary(
     hasLiveHooks: row.hasLiveHooks,
     telemetrySource: row.telemetrySource,
     runStatus: row.runStatus,
+    lifecycleStatus: row.lifecycleStatus,
     compactionCount: Math.max(
       row.compactionCount ?? 0,
       countCompactionEvents(plannerSteps)
@@ -2870,6 +2876,60 @@ function emptyTimeSummary(): TimeSummary {
   };
 }
 
+function isLocalProjectPathMissing(
+  projectPath: string,
+  hostId: string
+): boolean {
+  if (
+    isRemoteHost(hostId) ||
+    isVirtualProjectPath(projectPath) ||
+    isUnsafeRemotePath(projectPath)
+  ) {
+    return false;
+  }
+  try {
+    if (fs.existsSync(projectPath)) {
+      return false;
+    }
+    const parentDir = path.dirname(projectPath);
+    if (parentDir && parentDir !== projectPath && fs.existsSync(parentDir)) {
+      return true;
+    }
+    const home = os.homedir();
+    if (home && fs.existsSync(home)) {
+      const normTarget = path.resolve(projectPath);
+      const normHome = path.resolve(home);
+      const prefix = normHome.endsWith(path.sep) ? normHome : `${normHome}${path.sep}`;
+      if (normTarget.startsWith(prefix)) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function deriveProjectLifecycleStatus(
+  projectPath: string,
+  _hostId: string,
+  rootChats: ConversationSummary[],
+  isPathMissing: boolean
+): ChatLifecycleStatus {
+  if (isVirtualProjectPath(projectPath)) return "active";
+  if (isPathMissing) return "deleted";
+  if (rootChats.length === 0) return "active";
+  if (rootChats.every((c) => c.lifecycleStatus === "deleted")) return "deleted";
+  if (
+    rootChats.every(
+      (c) => c.lifecycleStatus === "archived" || c.lifecycleStatus === "deleted"
+    )
+  ) {
+    return "archived";
+  }
+  return "active";
+}
+
 export function buildProjectDetail(
   db: TrackerDatabase,
   projectPath: string,
@@ -3164,6 +3224,15 @@ export function buildProjectDetail(
     (r) => r.swarmRole === "coordinator"
   ).length;
 
+  const isPathMissing = isLocalProjectPathMissing(projectPath, effectiveHostId);
+  const lifecycleSource = topLevel.length > 0 ? topLevel : summaries;
+  const lifecycleStatus = deriveProjectLifecycleStatus(
+    projectPath,
+    effectiveHostId,
+    lifecycleSource,
+    isPathMissing
+  );
+
   const summary: ProjectSummary = {
     projectPath,
     hostId: effectiveHostId,
@@ -3183,7 +3252,9 @@ export function buildProjectDetail(
     tokens,
     time,
     contextHealth,
-    errorCount
+    errorCount,
+    lifecycleStatus,
+    isPathMissing
   };
 
   const periodComparison = computeProjectPeriodComparison({

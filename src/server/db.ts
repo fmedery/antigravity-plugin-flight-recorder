@@ -46,6 +46,7 @@ import type { StepTokenActivitySample } from "../shared/timeRange.js";
 import type {
   BillingPlanId,
   CachedUpdateCheckData,
+  ChatLifecycleStatus,
   ChildConversationLink,
   ConversationDetail,
   ConversationSummary,
@@ -161,6 +162,7 @@ export interface PersistConversationInput {
   responseTokens?: number | null;
   compactionCount?: number;
   runStatus?: RunStatus;
+  lifecycleStatus?: ChatLifecycleStatus;
   dbMtimeMs?: number;
   dbWalSize?: number;
   activeMs: number;
@@ -261,6 +263,7 @@ export class TrackerDatabase {
         response_tokens INTEGER,
         compaction_count INTEGER NOT NULL DEFAULT 0,
         run_status TEXT NOT NULL DEFAULT 'idle',
+        lifecycle_status TEXT NOT NULL DEFAULT 'active',
         db_mtime_ms REAL NOT NULL DEFAULT 0,
         db_wal_size INTEGER NOT NULL DEFAULT 0,
         active_ms INTEGER NOT NULL DEFAULT 0,
@@ -502,6 +505,7 @@ export class TrackerDatabase {
       ["response_tokens", "INTEGER"],
       ["compaction_count", "INTEGER NOT NULL DEFAULT 0"],
       ["run_status", "TEXT NOT NULL DEFAULT 'idle'"],
+      ["lifecycle_status", "TEXT NOT NULL DEFAULT 'active'"],
       ["db_mtime_ms", "REAL NOT NULL DEFAULT 0"],
       ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
     ] as const) {
@@ -1069,6 +1073,74 @@ export class TrackerDatabase {
       .run(runStatus, conversationId);
   }
 
+  getLocalRunningConversations(): Array<{
+    conversationId: string;
+    surface: SurfaceType;
+    runStatus: RunStatus;
+  }> {
+    const rows = this.db
+      .prepare(
+        "SELECT conversation_id, surface, run_status FROM conversations WHERE host_id = ? AND run_status = 'running'"
+      )
+      .all(LOCAL_HOST_ID) as Array<{
+      conversation_id: string;
+      surface: string;
+      run_status: string;
+    }>;
+
+    return rows.map((row) => ({
+      conversationId: row.conversation_id,
+      surface:
+        row.surface === "antigravity" ||
+        row.surface === "cli" ||
+        row.surface === "ide" ||
+        row.surface === "unknown"
+          ? row.surface
+          : "unknown",
+      runStatus: "running"
+    }));
+  }
+
+  updateConversationLifecycleStatus(
+    conversationId: string,
+    lifecycleStatus: ChatLifecycleStatus
+  ): void {
+    this.db
+      .prepare("UPDATE conversations SET lifecycle_status = ? WHERE conversation_id = ?")
+      .run(lifecycleStatus, conversationId);
+  }
+
+  getLocalLifecycleSnapshot(): Array<{
+    conversationId: string;
+    surface: SurfaceType;
+    lifecycleStatus: ChatLifecycleStatus;
+  }> {
+    const rows = this.db
+      .prepare(
+        "SELECT conversation_id, surface, lifecycle_status FROM conversations WHERE host_id = ?"
+      )
+      .all(LOCAL_HOST_ID) as Array<{
+      conversation_id: string;
+      surface: string;
+      lifecycle_status: string;
+    }>;
+
+    return rows.map((row) => ({
+      conversationId: row.conversation_id,
+      surface:
+        row.surface === "antigravity" ||
+        row.surface === "cli" ||
+        row.surface === "ide" ||
+        row.surface === "unknown"
+          ? row.surface
+          : "unknown",
+      lifecycleStatus:
+        row.lifecycle_status === "archived" || row.lifecycle_status === "deleted"
+          ? row.lifecycle_status
+          : "active"
+    }));
+  }
+
   upsertConversation(input: PersistConversationInput): void {
     const hostId = input.hostId?.trim() || LOCAL_HOST_ID;
     const remoteProjectName =
@@ -1087,10 +1159,10 @@ export class TrackerDatabase {
             models_json, slash_commands_json, skills_used_json, has_live_hooks, has_token_telemetry,
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
             telemetry_source, context_limit_tokens, peak_live_context_tokens, peak_fill_ratio,
-            thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
+            thinking_tokens, response_tokens, compaction_count, run_status, lifecycle_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             host_id = excluded.host_id,
             project_name = COALESCE(excluded.project_name, conversations.project_name),
@@ -1127,6 +1199,7 @@ export class TrackerDatabase {
             response_tokens = excluded.response_tokens,
             compaction_count = excluded.compaction_count,
             run_status = excluded.run_status,
+            lifecycle_status = excluded.lifecycle_status,
             db_mtime_ms = excluded.db_mtime_ms,
             db_wal_size = excluded.db_wal_size,
             active_ms = excluded.active_ms,
@@ -1177,6 +1250,7 @@ export class TrackerDatabase {
           input.responseTokens ?? null,
           input.compactionCount ?? 0,
           input.runStatus ?? "idle",
+          input.lifecycleStatus ?? "active",
           input.dbMtimeMs ?? 0,
           input.dbWalSize ?? 0,
           input.activeMs,
@@ -2126,6 +2200,7 @@ export interface StoredConversationRow {
   responseTokens: number | null;
   compactionCount: number;
   runStatus: RunStatus;
+  lifecycleStatus: ChatLifecycleStatus;
   dbMtimeMs: number;
   dbWalSize: number;
   activeMs: number;
@@ -2203,6 +2278,10 @@ function mapStoredConversationRow(r: Record<string, unknown>): StoredConversatio
     compactionCount: Number(r.compaction_count ?? 0),
     runStatus:
       r.run_status === "running" || r.run_status === "killed" ? r.run_status : "idle",
+    lifecycleStatus:
+      r.lifecycle_status === "archived" || r.lifecycle_status === "deleted"
+        ? r.lifecycle_status
+        : "active",
     dbMtimeMs: Number(r.db_mtime_ms ?? 0),
     dbWalSize: Number(r.db_wal_size ?? 0),
     activeMs: Number(r.active_ms),

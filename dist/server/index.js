@@ -12253,6 +12253,7 @@ var TrackerDatabase = class {
         response_tokens INTEGER,
         compaction_count INTEGER NOT NULL DEFAULT 0,
         run_status TEXT NOT NULL DEFAULT 'idle',
+        lifecycle_status TEXT NOT NULL DEFAULT 'active',
         db_mtime_ms REAL NOT NULL DEFAULT 0,
         db_wal_size INTEGER NOT NULL DEFAULT 0,
         active_ms INTEGER NOT NULL DEFAULT 0,
@@ -12477,6 +12478,7 @@ var TrackerDatabase = class {
       ["response_tokens", "INTEGER"],
       ["compaction_count", "INTEGER NOT NULL DEFAULT 0"],
       ["run_status", "TEXT NOT NULL DEFAULT 'idle'"],
+      ["lifecycle_status", "TEXT NOT NULL DEFAULT 'active'"],
       ["db_mtime_ms", "REAL NOT NULL DEFAULT 0"],
       ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
     ])
@@ -12873,6 +12875,27 @@ var TrackerDatabase = class {
   updateConversationRunStatus(conversationId, runStatus) {
     this.db.prepare("UPDATE conversations SET run_status = ? WHERE conversation_id = ?").run(runStatus, conversationId);
   }
+  getLocalRunningConversations() {
+    return this.db.prepare(
+      "SELECT conversation_id, surface, run_status FROM conversations WHERE host_id = ? AND run_status = 'running'"
+    ).all(LOCAL_HOST_ID).map((row) => ({
+      conversationId: row.conversation_id,
+      surface: row.surface === "antigravity" || row.surface === "cli" || row.surface === "ide" || row.surface === "unknown" ? row.surface : "unknown",
+      runStatus: "running"
+    }));
+  }
+  updateConversationLifecycleStatus(conversationId, lifecycleStatus) {
+    this.db.prepare("UPDATE conversations SET lifecycle_status = ? WHERE conversation_id = ?").run(lifecycleStatus, conversationId);
+  }
+  getLocalLifecycleSnapshot() {
+    return this.db.prepare(
+      "SELECT conversation_id, surface, lifecycle_status FROM conversations WHERE host_id = ?"
+    ).all(LOCAL_HOST_ID).map((row) => ({
+      conversationId: row.conversation_id,
+      surface: row.surface === "antigravity" || row.surface === "cli" || row.surface === "ide" || row.surface === "unknown" ? row.surface : "unknown",
+      lifecycleStatus: row.lifecycle_status === "archived" || row.lifecycle_status === "deleted" ? row.lifecycle_status : "active"
+    }));
+  }
   upsertConversation(input) {
     let hostId = input.hostId?.trim() || LOCAL_HOST_ID, remoteProjectName = typeof input.remoteProjectName == "string" && input.remoteProjectName.trim() ? input.remoteProjectName.trim() : null;
     this.db.exec("BEGIN");
@@ -12886,10 +12909,10 @@ var TrackerDatabase = class {
             models_json, slash_commands_json, skills_used_json, has_live_hooks, has_token_telemetry,
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
             telemetry_source, context_limit_tokens, peak_live_context_tokens, peak_fill_ratio,
-            thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
+            thinking_tokens, response_tokens, compaction_count, run_status, lifecycle_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             host_id = excluded.host_id,
             project_name = COALESCE(excluded.project_name, conversations.project_name),
@@ -12926,6 +12949,7 @@ var TrackerDatabase = class {
             response_tokens = excluded.response_tokens,
             compaction_count = excluded.compaction_count,
             run_status = excluded.run_status,
+            lifecycle_status = excluded.lifecycle_status,
             db_mtime_ms = excluded.db_mtime_ms,
             db_wal_size = excluded.db_wal_size,
             active_ms = excluded.active_ms,
@@ -12975,6 +12999,7 @@ var TrackerDatabase = class {
         input.responseTokens ?? null,
         input.compactionCount ?? 0,
         input.runStatus ?? "idle",
+        input.lifecycleStatus ?? "active",
         input.dbMtimeMs ?? 0,
         input.dbWalSize ?? 0,
         input.activeMs,
@@ -13560,6 +13585,7 @@ function mapStoredConversationRow(r) {
     responseTokens: r.response_tokens !== null && r.response_tokens !== void 0 ? Number(r.response_tokens) : null,
     compactionCount: Number(r.compaction_count ?? 0),
     runStatus: r.run_status === "running" || r.run_status === "killed" ? r.run_status : "idle",
+    lifecycleStatus: r.lifecycle_status === "archived" || r.lifecycle_status === "deleted" ? r.lifecycle_status : "active",
     dbMtimeMs: Number(r.db_mtime_ms ?? 0),
     dbWalSize: Number(r.db_wal_size ?? 0),
     activeMs: Number(r.active_ms),
@@ -13585,11 +13611,12 @@ function safeJsonParse(value, fallback) {
 
 // src/server/scanner.ts
 import fs9 from "node:fs";
-import os3 from "node:os";
+import os4 from "node:os";
 import path7 from "node:path";
 
 // src/server/analytics.ts
 import fs6 from "node:fs";
+import os3 from "node:os";
 import path5 from "node:path";
 
 // src/shared/timeRange.ts
@@ -14083,38 +14110,69 @@ var SUMMARY_COLUMNS = [
   "status",
   "not_fully_idle",
   "killed"
-];
-function readConversationSummaries(antigravityRootDir, normalizeWorkspacePath) {
-  let dbPath = path3.join(antigravityRootDir, "conversation_summaries.db");
-  return withReadOnlyDb(dbPath, /* @__PURE__ */ new Map(), (db) => {
-    let existingCols = getTableColumns(db, "conversation_summaries");
-    if (!existingCols.has("conversation_id"))
-      return /* @__PURE__ */ new Map();
-    let selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col)), rows = db.prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`).all(), result = /* @__PURE__ */ new Map();
-    for (let row of rows) {
-      let conversationId = optionalTrimmedString(row.conversation_id);
-      if (!conversationId) continue;
-      let isKilled = Number(row.killed) === 1, isRunning = row.status === "CASCADE_RUN_STATUS_RUNNING" || Number(row.not_fully_idle) === 1, runStatus = isKilled ? "killed" : isRunning ? "running" : "idle", rawSummary = row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
-      result.set(conversationId, {
-        conversationId,
-        title: typeof row.title == "string" ? row.title : "",
-        preview: typeof row.preview == "string" ? row.preview : "",
-        stepCount: typeof row.step_count == "number" && Number.isFinite(row.step_count) ? row.step_count : 0,
-        lastModifiedMs: parseTimestampMs2(row.last_modified_time),
-        workspacePaths: parseWorkspaceUrisColumn(
-          row.workspace_uris,
-          normalizeWorkspacePath
-        ),
-        projectId: typeof row.project_id == "string" ? row.project_id : "",
-        parentConversationId: optionalTrimmedString(row.parent_conversation_id),
-        nestingDepth: typeof row.nesting_depth == "number" && Number.isFinite(row.nesting_depth) ? row.nesting_depth : 0,
-        agentName: optionalTrimmedString(row.agent_name),
-        subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
-        runStatus
-      });
+], MAX_ANNOTATION_BYTES = 65536, ARCHIVED_PBTXT_RE = /\barchived\s*:\s*(true|false)\b/;
+function readConversationAnnotations(antigravityRootDir) {
+  let annotationsDir = path3.join(antigravityRootDir, "annotations"), entries;
+  try {
+    entries = fs4.readdirSync(annotationsDir, { withFileTypes: !0 });
+  } catch {
+    return { archivedById: /* @__PURE__ */ new Map(), dirExists: !1 };
+  }
+  let archivedById = /* @__PURE__ */ new Map();
+  for (let entry of entries) {
+    if (entry.name.startsWith(".") || !entry.name.toLowerCase().endsWith(".pbtxt"))
+      continue;
+    let convId = entry.name.slice(0, -6).trim();
+    if (!convId) continue;
+    let fullPath = path3.join(annotationsDir, entry.name);
+    try {
+      let stat = fs4.statSync(fullPath);
+      if (!stat.isFile() || stat.size > MAX_ANNOTATION_BYTES) continue;
+      let unquoted = fs4.readFileSync(fullPath, "utf8").replace(/"(?:\\.|[^"\\])*"/g, '""'), match = ARCHIVED_PBTXT_RE.exec(unquoted);
+      match && archivedById.set(convId, match[1] === "true");
+    } catch {
     }
-    return result;
-  });
+  }
+  return { archivedById, dirExists: !0 };
+}
+function readConversationSummariesWithStatus(antigravityRootDir, normalizeWorkspacePath) {
+  let dbPath = path3.join(antigravityRootDir, "conversation_summaries.db");
+  if (!(!!dbPath && fs4.existsSync(dbPath)))
+    return { summaries: /* @__PURE__ */ new Map(), dbExists: !1, dbReadable: !1 };
+  let summaries = withReadOnlyDb(
+    dbPath,
+    null,
+    (db) => {
+      let existingCols = getTableColumns(db, "conversation_summaries");
+      if (!existingCols.has("conversation_id"))
+        return null;
+      let selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col)), rows = db.prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`).all(), result = /* @__PURE__ */ new Map();
+      for (let row of rows) {
+        let conversationId = optionalTrimmedString(row.conversation_id);
+        if (!conversationId) continue;
+        let isKilled = Number(row.killed) === 1, isRunning = row.status === "CASCADE_RUN_STATUS_RUNNING" || Number(row.not_fully_idle) === 1, runStatus = isKilled ? "killed" : isRunning ? "running" : "idle", rawSummary = row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
+        result.set(conversationId, {
+          conversationId,
+          title: typeof row.title == "string" ? row.title : "",
+          preview: typeof row.preview == "string" ? row.preview : "",
+          stepCount: typeof row.step_count == "number" && Number.isFinite(row.step_count) ? row.step_count : 0,
+          lastModifiedMs: parseTimestampMs2(row.last_modified_time),
+          workspacePaths: parseWorkspaceUrisColumn(
+            row.workspace_uris,
+            normalizeWorkspacePath
+          ),
+          projectId: typeof row.project_id == "string" ? row.project_id : "",
+          parentConversationId: optionalTrimmedString(row.parent_conversation_id),
+          nestingDepth: typeof row.nesting_depth == "number" && Number.isFinite(row.nesting_depth) ? row.nesting_depth : 0,
+          agentName: optionalTrimmedString(row.agent_name),
+          subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
+          runStatus
+        });
+      }
+      return result;
+    }
+  );
+  return summaries === null ? { summaries: /* @__PURE__ */ new Map(), dbExists: !0, dbReadable: !1 } : { summaries, dbExists: !0, dbReadable: !0 };
 }
 function readConversationGenMetadata(dbPath) {
   return withReadOnlyDb(dbPath, [], (db) => {
@@ -15885,6 +15943,7 @@ function analyzeConversation(parsed, hookEvents, meta) {
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: meta.runStatus ?? "idle",
+    lifecycleStatus: meta.lifecycleStatus ?? "active",
     dbMtimeMs: meta.dbMtimeMs ?? 0,
     dbWalSize: meta.dbWalSize ?? 0,
     activeMs,
@@ -16002,6 +16061,7 @@ function analyzeDbOnlyConversation(input) {
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: input.runStatus,
+    lifecycleStatus: input.lifecycleStatus ?? "active",
     dbMtimeMs: input.dbMtimeMs,
     dbWalSize: input.dbWalSize,
     activeMs,
@@ -16582,6 +16642,7 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
     hasLiveHooks: row.hasLiveHooks,
     telemetrySource: row.telemetrySource,
     runStatus: row.runStatus,
+    lifecycleStatus: row.lifecycleStatus,
     compactionCount: Math.max(
       row.compactionCount ?? 0,
       countCompactionEvents(plannerSteps)
@@ -16943,6 +17004,31 @@ function emptyTimeSummary() {
     wallClockMs: 0
   };
 }
+function isLocalProjectPathMissing(projectPath, hostId) {
+  if (isRemoteHost(hostId) || isVirtualProjectPath(projectPath) || isUnsafeRemotePath(projectPath))
+    return !1;
+  try {
+    if (fs6.existsSync(projectPath))
+      return !1;
+    let parentDir = path5.dirname(projectPath);
+    if (parentDir && parentDir !== projectPath && fs6.existsSync(parentDir))
+      return !0;
+    let home = os3.homedir();
+    if (home && fs6.existsSync(home)) {
+      let normTarget = path5.resolve(projectPath), normHome = path5.resolve(home), prefix = normHome.endsWith(path5.sep) ? normHome : `${normHome}${path5.sep}`;
+      if (normTarget.startsWith(prefix))
+        return !0;
+    }
+    return !1;
+  } catch {
+    return !1;
+  }
+}
+function deriveProjectLifecycleStatus(projectPath, _hostId, rootChats, isPathMissing) {
+  return isVirtualProjectPath(projectPath) ? "active" : isPathMissing ? "deleted" : rootChats.length === 0 ? "active" : rootChats.every((c) => c.lifecycleStatus === "deleted") ? "deleted" : rootChats.every(
+    (c) => c.lifecycleStatus === "archived" || c.lifecycleStatus === "deleted"
+  ) ? "archived" : "active";
+}
 function buildProjectDetail(db, projectPath, options, internalOpts) {
   let bounds = resolveTimeRangeBounds(options), matchingProjectRows = (internalOpts?.allRows ?? db.getAllConversationRecords()).filter((r) => r.projectPath === projectPath);
   if (matchingProjectRows.length === 0) return null;
@@ -17111,7 +17197,12 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     citation: `${r.title.slice(0, 32)} \xB7 ${d.citation}`
   }))).sort((a, b) => (b.impactTokens ?? 0) - (a.impactTokens ?? 0)).slice(0, 12), swarmCount = projectRows.filter(
     (r) => r.swarmRole === "coordinator"
-  ).length, summary = {
+  ).length, isPathMissing = isLocalProjectPathMissing(projectPath, effectiveHostId), lifecycleSource = topLevel.length > 0 ? topLevel : summaries, lifecycleStatus = deriveProjectLifecycleStatus(
+    projectPath,
+    effectiveHostId,
+    lifecycleSource,
+    isPathMissing
+  ), summary = {
     projectPath,
     hostId: effectiveHostId,
     projectName: resolvedProjectName,
@@ -17130,7 +17221,9 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     tokens,
     time: time3,
     contextHealth,
-    errorCount
+    errorCount,
+    lifecycleStatus,
+    isPathMissing
   }, periodComparison = computeProjectPeriodComparison({
     chatCount: topLevel.length,
     totalTokens: tokens.inputTokens + tokens.cacheReadTokens + tokens.outputTokens,
@@ -17411,11 +17504,12 @@ async function fetchSidebarConversationTitles(options = {}) {
         if (!item || typeof item != "object") continue;
         let conv = item, id = typeof conv.id == "string" ? conv.id.trim() : "";
         if (!id) continue;
-        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawProjectId = typeof conv.metadata?.projectId == "string" ? conv.metadata.projectId.trim() : "", rawTitle = customTitle || summaryTitle, cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
-        if (!cleanTitle && !rawProjectId) continue;
+        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawProjectId = typeof conv.metadata?.projectId == "string" ? conv.metadata.projectId.trim() : "", isArchived = conv.annotations?.archived === !0, rawTitle = customTitle || summaryTitle, cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
+        if (!cleanTitle && !rawProjectId && !isArchived) continue;
         let entry = {
           title: cleanTitle,
-          isCustomTitle: !!(customTitle && cleanTitle)
+          isCustomTitle: !!(customTitle && cleanTitle),
+          archived: isArchived
         };
         rawProjectId && (entry.projectId = rawProjectId), result.set(id, entry);
       }
@@ -17933,6 +18027,9 @@ function parseProjectSource(val) {
 function parseRunStatus(val, isStaleSnapshot) {
   return val === "killed" ? "killed" : val === "running" ? isStaleSnapshot ? "idle" : "running" : "idle";
 }
+function parseLifecycleStatus(val) {
+  return val === "archived" || val === "deleted" ? val : "active";
+}
 function parseSwarmRole(val) {
   return val === "coordinator" || val === "worker" ? val : null;
 }
@@ -18103,6 +18200,7 @@ function importSingleSnapshot(localDb, hostId, displayName, fileName, filePath, 
         responseTokens: toNullableNumber(r.response_tokens),
         compactionCount: toFiniteNumber(r.compaction_count),
         runStatus: parseRunStatus(r.run_status, isStaleSnapshot),
+        lifecycleStatus: parseLifecycleStatus(r.lifecycle_status),
         dbMtimeMs: toFiniteNumber(r.db_mtime_ms),
         dbWalSize: toFiniteNumber(r.db_wal_size),
         activeMs: toFiniteNumber(r.active_ms),
@@ -18257,7 +18355,7 @@ var EMPTY_COMPANION_DB_SIG = {
   "pom.xml"
 ];
 function defaultBrainRoots() {
-  let home = os3.homedir();
+  let home = os4.homedir();
   return [
     { surface: "antigravity", dir: path7.join(home, ".gemini", "antigravity", "brain") },
     { surface: "cli", dir: path7.join(home, ".gemini", "antigravity-cli", "brain") },
@@ -18270,9 +18368,9 @@ function inferSurfaceFromPath(filePath) {
 }
 function isIgnoredSystemPath(p, homeOverride) {
   if (!p || isUnsafeRemotePath(p)) return !0;
-  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os3.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
+  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os4.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
   if (lower === geminiLower || lower.startsWith(`${geminiLower}/`) || norm === "/tmp" || lower === homeLower) return !0;
-  let tmpDirNorm = os3.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  let tmpDirNorm = os4.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return tmpDirNorm && (lower === tmpDirNorm || lower.startsWith(`${tmpDirNorm}/`)) || /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata|perflogs|\$recycle\.bin)(?:\/|$)/i.test(
     norm
   ) || lower.includes("/appdata/local/temp/") || lower.endsWith("/appdata/local/temp") ? !0 : IGNORED_PATH_PREFIXES.some((prefix) => norm.startsWith(prefix));
@@ -18322,7 +18420,7 @@ function findProjectRootForPath(rawCandidatePath, options = {}) {
   let candidatePath = unwrapFileUri(rawCandidatePath);
   if (!candidatePath || isUnsafeRemotePath(candidatePath) || !isAbsoluteLocalPath(candidatePath))
     return null;
-  let home = options.homeDir ?? os3.homedir();
+  let home = options.homeDir ?? os4.homedir();
   if (isIgnoredSystemPath(candidatePath, home)) return null;
   let existsFn = options.existsFn ?? ((p) => fs9.existsSync(p)), isFileFn = options.isFileFn ?? ((p) => {
     try {
@@ -18571,11 +18669,18 @@ function deriveAntigravityRoots(brainRoots, options) {
     let cleanDir = root.dir.replace(/[\\/]+$/, "");
     if (path7.basename(cleanDir) !== "brain") continue;
     let rootDir = path7.dirname(cleanDir), dedupKey = path7.resolve(rootDir);
-    seenKeys.has(dedupKey) || (seenKeys.add(dedupKey), roots.push({
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    let res = readConversationSummariesWithStatus(rootDir, normalizeWorkspacePath), annRes = readConversationAnnotations(rootDir);
+    roots.push({
       surface: root.surface,
       rootDir,
-      summaries: readConversationSummaries(rootDir, normalizeWorkspacePath)
-    }));
+      brainDirExists: fs9.existsSync(cleanDir),
+      summaries: res.summaries,
+      summariesDbExists: res.dbExists,
+      summariesReadable: res.dbReadable,
+      archivedById: annRes.archivedById
+    });
   }
   return roots;
 }
@@ -18615,8 +18720,54 @@ function canSkipByCommonSignals(db, conversationId, existingConv, companionSig, 
   let override = db.getProjectOverride(conversationId);
   return !override || override.updatedAtMs <= existingConv.indexedAtMs;
 }
-function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord) {
-  return existingConv.hostId !== LOCAL_HOST_ID ? !1 : summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
+function isSurfaceSummaryAuthoritative(roots, surface) {
+  if (surface !== "unknown") {
+    let matching = roots.filter((r) => r.surface === surface);
+    return matching.length > 0 && matching.every((r) => r.summariesReadable);
+  }
+  return roots.some((r) => r.summariesReadable) && roots.every((r) => !r.summariesDbExists || r.summariesReadable);
+}
+function isSurfaceDeletionAuthoritative(roots, surface) {
+  if (surface !== "unknown") {
+    let matching = roots.filter((r) => r.surface === surface);
+    return matching.length > 0 && matching.every((r) => r.summariesReadable && r.brainDirExists);
+  }
+  return roots.some((r) => r.summariesReadable && r.brainDirExists) && roots.every(
+    (r) => !r.summariesDbExists || r.summariesReadable && r.brainDirExists
+  );
+}
+function resolveArchivedFlag(conversationId, preferredSurface, roots, sidebarTitles) {
+  let sidebar = sidebarTitles.get(conversationId);
+  return sidebar && typeof sidebar.archived == "boolean" ? sidebar.archived : findInRoots(
+    roots,
+    preferredSurface,
+    (root) => root.archivedById.has(conversationId) ? root.archivedById.get(conversationId) : null
+  ) ?? !1;
+}
+function reconcileLocalLifecycleStatuses(db, roots, sidebarTitles, discoveredOnDiskIds) {
+  let updated = 0;
+  for (let row of db.getLocalLifecycleSnapshot())
+    if (discoveredOnDiskIds.has(row.conversationId) || findSummaryRecord(roots, row.conversationId, row.surface) !== null || sidebarTitles.has(row.conversationId)) {
+      let target = resolveArchivedFlag(
+        row.conversationId,
+        row.surface,
+        roots,
+        sidebarTitles
+      ) ? "archived" : "active";
+      target !== row.lifecycleStatus && (db.updateConversationLifecycleStatus(row.conversationId, target), updated += 1);
+    } else isSurfaceDeletionAuthoritative(roots, row.surface) && row.lifecycleStatus !== "deleted" && (db.updateConversationLifecycleStatus(row.conversationId, "deleted"), updated += 1);
+  return updated;
+}
+function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord, roots) {
+  return existingConv.hostId !== LOCAL_HOST_ID ? !1 : summaryRecord ? existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1 : existingConv.runStatus === "running" && isSurfaceSummaryAuthoritative(roots, existingConv.surface) ? (db.updateConversationRunStatus(conversationId, "idle"), !0) : !1;
+}
+function reconcileStaleRunningConversations(db, roots) {
+  let updated = 0;
+  for (let row of db.getLocalRunningConversations()) {
+    let summaryRecord = findSummaryRecord(roots, row.conversationId, row.surface);
+    summaryRecord ? summaryRecord.runStatus !== "running" && (db.updateConversationRunStatus(row.conversationId, summaryRecord.runStatus), updated += 1) : isSurfaceSummaryAuthoritative(roots, row.surface) && (db.updateConversationRunStatus(row.conversationId, "idle"), updated += 1);
+  }
+  return updated;
 }
 function mergeSummarySubagentLinks(roots, subagentLinks) {
   for (let root of roots)
@@ -18821,13 +18972,14 @@ async function runScanInternal(options) {
         db,
         item.conversationId,
         existingConv,
-        findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+        findSummaryRecord(antigravityRoots, item.conversationId, item.surface),
+        antigravityRoots
       ) && (runStatusUpdated += 1), skipped += 1;
       continue;
     }
     toProcess.push(item);
   }
-  let transcriptConvIds = new Set(discovered.map((d) => d.conversationId)), seenDbOnlyIds = /* @__PURE__ */ new Set(), dbOnlyToProcess = [], dbOnlyDiscoveredCount = 0;
+  let transcriptConvIds = new Set(discovered.map((d) => d.conversationId)), discoveredOnDiskIds = new Set(transcriptConvIds), seenDbOnlyIds = /* @__PURE__ */ new Set(), dbOnlyToProcess = [], dbOnlyDiscoveredCount = 0;
   for (let root of antigravityRoots) {
     let convDbDir = path7.join(root.rootDir, "conversations");
     if (!fs9.existsSync(convDbDir)) continue;
@@ -18845,6 +18997,7 @@ async function runScanInternal(options) {
       seenDbOnlyIds.add(convId);
       let dbPath = path7.join(convDbDir, entry.name), companionSig = getCompanionDbSignature(dbPath);
       if (!companionSig.exists) continue;
+      discoveredOnDiskIds.add(convId);
       let existingConv = db.getConversationRecord(convId);
       if (canSkipByCommonSignals(
         db,
@@ -18858,7 +19011,8 @@ async function runScanInternal(options) {
           db,
           convId,
           existingConv,
-          findSummaryRecord(antigravityRoots, convId, root.surface)
+          findSummaryRecord(antigravityRoots, convId, root.surface),
+          antigravityRoots
         ) && (runStatusUpdated += 1), dbOnlyDiscoveredCount += 1, skipped += 1;
         continue;
       }
@@ -18965,6 +19119,12 @@ async function runScanInternal(options) {
           genMetadata,
           telemetrySource: "transcript",
           runStatus: summaryRecord?.runStatus ?? "idle",
+          lifecycleStatus: resolveArchivedFlag(
+            item.conversationId,
+            item.surface,
+            antigravityRoots,
+            sidebarTitles
+          ) ? "archived" : "active",
           dbMtimeMs: companionSig.dbMtimeMs,
           dbWalSize: companionSig.walSize,
           autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
@@ -19037,6 +19197,12 @@ async function runScanInternal(options) {
         subagentRole: meta.subagentRole,
         subagentType: meta.subagentType,
         runStatus: summaryRecord?.runStatus ?? "idle",
+        lifecycleStatus: resolveArchivedFlag(
+          item.conversationId,
+          item.surface,
+          antigravityRoots,
+          sidebarTitles
+        ) ? "archived" : "active",
         startedAtMs,
         endedAtMs,
         dbPath: item.dbPath,
@@ -19084,7 +19250,13 @@ async function runScanInternal(options) {
       childId
     ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
   }
-  let effectiveTitlesForSync = buildEffectiveSyncTitles(
+  runStatusUpdated += reconcileStaleRunningConversations(db, antigravityRoots);
+  let lifecycleStatusUpdated = reconcileLocalLifecycleStatuses(
+    db,
+    antigravityRoots,
+    sidebarTitles,
+    discoveredOnDiskIds
+  ), effectiveTitlesForSync = buildEffectiveSyncTitles(
     sidebarTitles,
     antigravityRoots,
     subagentLinks
@@ -19104,6 +19276,7 @@ async function runScanInternal(options) {
     titlesUpdated,
     projectsUpdated,
     runStatusUpdated,
+    lifecycleStatusUpdated,
     remoteSnapshotsImported: remoteStats.snapshotsImported,
     remoteConversationsImported: remoteStats.conversationsImported,
     remoteHostsRemoved: remoteStats.hostsRemoved
@@ -25753,7 +25926,7 @@ function createTrackerAppService(ctx) {
     async rescanAll(input = {}) {
       let stats = await scanNow(), scannedAtMs = Date.now(), currentStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir), statusChanged = currentStatusMtimeMs !== lastRemoteSyncStatusMtimeMs;
       lastRemoteSyncStatusMtimeMs = currentStatusMtimeMs;
-      let changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0 || statusChanged;
+      let changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.lifecycleStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0 || statusChanged;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -26011,8 +26184,8 @@ function createTrackerAppService(ctx) {
 }
 
 // src/server/tools.ts
-function formatConversationLink(title, conversationId, hostId) {
-  return isRemoteHost(hostId) ? `**${title}**` : `[${title.replace(/[\[\]]/g, (ch) => `\\${ch}`)}](conversation://${conversationId})`;
+function formatConversationLink(title, conversationId, hostId, lifecycleStatus) {
+  return isRemoteHost(hostId) || lifecycleStatus === "deleted" ? `**${title}**` : `[${title.replace(/[\[\]]/g, (ch) => `\\${ch}`)}](conversation://${conversationId})`;
 }
 function fmtK(n) {
   return n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
@@ -26050,6 +26223,9 @@ function fmtContextHealth(ch) {
 }
 function fmtRunStatusTag(runStatus) {
   return runStatus === "running" ? " [Running]" : runStatus === "killed" ? " [Killed]" : "";
+}
+function fmtLifecycleTag(lifecycleStatus) {
+  return lifecycleStatus === "archived" ? " [Archived]" : lifecycleStatus === "deleted" ? " [Deleted]" : "";
 }
 function fmtSignedPct(ratio) {
   if (ratio === null || !Number.isFinite(ratio)) return null;
@@ -26224,7 +26400,7 @@ Open dashboard in side panel: [Flight Recorder](${sidecarLink})` }],
       }
       let lines2 = list.map((p) => {
         let sc = p.swarmCount ?? 0, swarmStr = sc > 0 ? `, ${sc} swarm${sc === 1 ? "" : "s"}` : "", hostTag = isRemoteHost(p.hostId) ? ` [SSH: ${p.hostId}]` : "", locationLabel = isStandaloneConversationsProject(p.projectPath) ? "standalone chats, no project" : isUnassignedProject(p.projectPath) ? "no workspace path" : `\`${p.projectPath}\``, runningKey = `${p.hostId ?? LOCAL_HOST_ID}::${p.projectPath}`, runningCount = runningByProject.get(runningKey) ?? 0, runningTag = runningCount === 1 ? " [Running]" : runningCount > 1 ? ` [Running] (${runningCount})` : "", pTok = p.tokens.inputTokens + p.tokens.cacheReadTokens + p.tokens.outputTokens, pFreshOut = p.tokens.inputTokens + p.tokens.outputTokens, costOrShare = quotaMode ? p.tokens.hasTokenTelemetry ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)` : "N/A (legacy)" : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
-        return `- **${p.projectName}**${hostTag} (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        return `- **${p.projectName}**${hostTag} (${locationLabel})${runningTag}${fmtLifecycleTag(p.lifecycleStatus)}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       }), orderedPluginSkills = orderPluginSkillMetricsForPlan(
         dash.pluginSkillMetrics,
         quotaMode
@@ -26292,9 +26468,11 @@ ${lines2.join(`
       let billingPlan = ctx.db.getBillingPlan(), quotaMode = isQuotaBillingPlan(billingPlan), activePlan = getBillingPlanOption(billingPlan), s = detail.summary, totalTok = s.tokens.inputTokens + s.tokens.cacheReadTokens + s.tokens.outputTokens, topMetrics = detail.skillToolMetrics.slice(0, 10).map(
         (m) => `  - ${m.category} \`${m.name}\`: ${m.calls} calls, ${fmtDur(m.totalDurationMs)}, +${fmtK(m.directTokens)} direct / +${fmtK(m.compoundedCacheTokens)} cache carry`
       ), topChats = detail.chats.slice(0, 10).map((c) => {
-        let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "", cTok = c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens, sharePart = quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0 ? `, ${formatTokenSharePct(cTok, totalTok)} project share` : "";
-        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId, c.hostId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
-      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", projectHeading = isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)`, hostLine = isRemoteHost(s.hostId) ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`] : [], orderedPluginSkills = orderPluginSkillMetricsForPlan(
+        let statusTag = c.runStatus === "running" ? "[Running] " : c.runStatus === "killed" ? "[Killed] " : "", lifecycleTag = c.lifecycleStatus === "archived" ? "[Archived] " : c.lifecycleStatus === "deleted" ? "[Deleted] " : "", modeTag = c.swarmRole === "coordinator" ? "[Swarm] " : c.swarmRole === "worker" || c.subagentType === "swarm" ? `[Swarm Worker: ${c.subagentRole || "worker"}] ` : "", cTok = c.tokens.inputTokens + c.tokens.cacheReadTokens + c.tokens.outputTokens, sharePart = quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0 ? `, ${formatTokenSharePct(cTok, totalTok)} project share` : "";
+        return `  - ${statusTag}${lifecycleTag}${modeTag}${formatConversationLink(c.title, c.conversationId, c.hostId, c.lifecycleStatus)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+      }), ctxSummary = fmtContextHealth(s.contextHealth), cmpSummary = fmtPeriodComparison(detail.periodComparison, quotaMode), projSwarmCount = s.swarmCount ?? 0, projThinkingPart = s.tokens.hasThinkingTelemetry && s.tokens.outputTokens > 0 ? ` (${fmtK(s.tokens.thinkingTokens ?? 0)} thinking / ${fmtK(s.tokens.responseTokens ?? 0)} reply)` : "", projectHeading = isStandaloneConversationsProject(s.projectPath) ? `# ${s.projectName} (outside of project)` : `# Project: ${s.projectName} (\`${s.projectPath}\`)${fmtLifecycleTag(s.lifecycleStatus)}`, hostLine = isRemoteHost(s.hostId) ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`] : [], missingFolderLine = s.isPathMissing ? [
+        "- **Note**: Project folder no longer exists on disk \u2014 recorded telemetry is preserved as read-only history."
+      ] : [], orderedPluginSkills = orderPluginSkillMetricsForPlan(
         detail.pluginSkillMetrics,
         quotaMode
       ), billingLines = quotaMode ? [
@@ -26307,6 +26485,7 @@ ${lines2.join(`
         content: [{ type: "text", text: [
           projectHeading,
           ...hostLine,
+          ...missingFolderLine,
           `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
           ...projSwarmCount > 0 ? [`- **Swarm Runs**: ${projSwarmCount}`] : [],
           `- **Model Mix**: ${fmtModelMix(s.modelBreakdown, 6)}`,
@@ -26378,7 +26557,7 @@ ${lines2.join(`
       ), isSwarmCoordinator = s.swarmRole === "coordinator", isSwarmWorker = s.swarmRole === "worker" || s.subagentType === "swarm", hasSwarmWorkers = detail.subagents.some(
         (sub) => sub.swarmRole === "worker" || sub.subagentType === "swarm"
       ), isSwarmParent = isSwarmCoordinator || hasSwarmWorkers, subagentLines = detail.subagents.slice(0, 20).map((sub) => {
-        let subTok = sub.tokens.inputTokens + sub.tokens.cacheReadTokens + sub.tokens.outputTokens, subLabel = sub.subagentRole || (sub.subagentType === "swarm" ? "worker" : sub.subagentType) || sub.title, subModels = fmtModelMix(sub.modelBreakdown, 3), tokPart = sub.tokens.hasTokenTelemetry ? fmtK(subTok) : "N/A (legacy)", swarmTag = sub.swarmRole === "worker" || sub.subagentType === "swarm" ? " `[swarm]`" : "", subStatusTag = fmtRunStatusTag(sub.runStatus), taskDesc = sub.subagentRole ? detail.swarmTasks?.[sub.subagentRole] : void 0, taskPart = taskDesc ? ` \u2014 ${taskDesc}` : "";
+        let subTok = sub.tokens.inputTokens + sub.tokens.cacheReadTokens + sub.tokens.outputTokens, subLabel = sub.subagentRole || (sub.subagentType === "swarm" ? "worker" : sub.subagentType) || sub.title, subModels = fmtModelMix(sub.modelBreakdown, 3), tokPart = sub.tokens.hasTokenTelemetry ? fmtK(subTok) : "N/A (legacy)", swarmTag = sub.swarmRole === "worker" || sub.subagentType === "swarm" ? " `[swarm]`" : "", subStatusTag = `${fmtRunStatusTag(sub.runStatus)}${fmtLifecycleTag(sub.lifecycleStatus)}`, taskDesc = sub.subagentRole ? detail.swarmTasks?.[sub.subagentRole] : void 0, taskPart = taskDesc ? ` \u2014 ${taskDesc}` : "";
         return `  - **${subLabel}**${swarmTag}${subStatusTag} (\`${sub.conversationId.slice(0, 8)}\`): ${subModels} \xB7 ${tokPart} tok \xB7 ${fmtDur(sub.time.activeMs)}${taskPart}`;
       }), modeLine = isSwarmCoordinator ? `- **Mode**: Swarm coordinator${s.swarmTitle ? ` ("${s.swarmTitle}")` : ""}` : isSwarmWorker ? `- **Mode**: Swarm worker (${s.subagentRole ?? "worker"}${s.parentConversationId ? `, parent \`${s.parentConversationId.slice(0, 8)}\`` : ""})` : null, combinedSwarmLines = [];
       if (isSwarmParent && detail.subagents.length > 0 && detail.combinedTokens) {
@@ -26403,7 +26582,7 @@ ${lines2.join(`
       ];
       return {
         content: [{ type: "text", text: [
-          `# Chat: ${formatConversationLink(s.title, s.conversationId, s.hostId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
+          `# Chat: ${formatConversationLink(s.title, s.conversationId, s.hostId, s.lifecycleStatus)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}${fmtLifecycleTag(s.lifecycleStatus)}`,
           ...isRemoteHost(s.hostId) ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`] : [],
           scopeLine,
           ...dbOnlyNoteLine ? [dbOnlyNoteLine] : [],

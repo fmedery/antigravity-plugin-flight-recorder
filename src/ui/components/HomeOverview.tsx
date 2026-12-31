@@ -38,7 +38,12 @@ import { buildModelColorMap } from "../modelColors";
 import { CostCell } from "./CostCell";
 import { KpiInfoTip } from "./KpiInfoTip";
 import { KpiStatusPill } from "./KpiStatusPill";
-import { RunStatusBadge } from "./RunStatusBadge";
+import {
+  LifecycleFilterBar,
+  matchesLifecycleFilter,
+  RunStatusBadge,
+  type ChatLifecycleFilter
+} from "./RunStatusBadge";
 import { TokenActivityRibbon } from "./TokenActivityRibbon";
 
 export type OverviewListMode = "projects" | "chats" | "outside";
@@ -177,6 +182,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     range: TimeRangePreset;
     mode: OverviewListMode;
   } | null>(null);
+  const [chatLifecycleFilter, setChatLifecycleFilter] =
+    useState<ChatLifecycleFilter>("all");
+  const [projectLifecycleFilter, setProjectLifecycleFilter] =
+    useState<ChatLifecycleFilter>("all");
   const effectiveListMode = resolveOverviewListMode({
     manualSelection,
     timeRange,
@@ -218,12 +227,53 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
     return items.slice(0, 6);
   }, [dashboard.pluginSkillMetrics, quotaMode]);
 
-  const displayedProjects =
-    effectiveListMode === "outside" ? outsideBuckets : realProjects.slice(0, 8);
-  const displayedChats = dashboard.recentChats.slice(0, 8);
+  const { activeChatCount, inactiveChatCount, filteredRecentChats } = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const c of dashboard.recentChats) {
+      if (c.lifecycleStatus === "archived" || c.lifecycleStatus === "deleted") {
+        inactive += 1;
+      } else {
+        active += 1;
+      }
+    }
+    const filtered = dashboard.recentChats.filter((c) =>
+      matchesLifecycleFilter(c.lifecycleStatus, chatLifecycleFilter)
+    );
+    return {
+      activeChatCount: active,
+      inactiveChatCount: inactive,
+      filteredRecentChats: filtered
+    };
+  }, [dashboard.recentChats, chatLifecycleFilter]);
 
-  const hasMoreProjects = effectiveListMode === "projects" && realProjects.length > 8;
-  const hasMoreChats = effectiveListMode === "chats" && dashboard.recentChats.length > 8;
+  const { activeProjectCount, inactiveProjectCount, filteredProjects } = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const p of realProjects) {
+      if (p.lifecycleStatus === "archived" || p.lifecycleStatus === "deleted") {
+        inactive += 1;
+      } else {
+        active += 1;
+      }
+    }
+    const filtered = realProjects.filter((p) =>
+      matchesLifecycleFilter(p.lifecycleStatus, projectLifecycleFilter)
+    );
+    return {
+      activeProjectCount: active,
+      inactiveProjectCount: inactive,
+      filteredProjects: filtered
+    };
+  }, [realProjects, projectLifecycleFilter]);
+
+  const displayedProjects =
+    effectiveListMode === "outside" ? outsideBuckets : filteredProjects.slice(0, 8);
+  const displayedChats = filteredRecentChats.slice(0, 8);
+
+  const hasMoreProjects =
+    effectiveListMode === "projects" && filteredProjects.length > 8;
+  const hasMoreChats = effectiveListMode === "chats" && filteredRecentChats.length > 8;
 
   const subagentCount = totals.subagentCount ?? 0;
   const swarmCount = totals.swarmCount ?? 0;
@@ -884,23 +934,59 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           </button>
         </div>
 
+        {effectiveListMode === "chats" && inactiveChatCount > 0 && (
+          <div style={{ margin: "0 0 8px" }}>
+            <LifecycleFilterBar
+              value={chatLifecycleFilter}
+              onChange={setChatLifecycleFilter}
+              activeCount={activeChatCount}
+              inactiveCount={inactiveChatCount}
+            />
+          </div>
+        )}
+
+        {effectiveListMode === "projects" && inactiveProjectCount > 0 && (
+          <div style={{ margin: "0 0 8px" }}>
+            <LifecycleFilterBar
+              value={projectLifecycleFilter}
+              onChange={setProjectLifecycleFilter}
+              activeCount={activeProjectCount}
+              inactiveCount={inactiveProjectCount}
+              entityLabel="projects"
+            />
+          </div>
+        )}
+
         <div className="home-glance-list">
           {effectiveListMode === "chats" ? (
             displayedChats.length === 0 ? (
               <div className="home-glance-empty">
                 <span>
-                  {timeRange !== "all"
-                    ? `No chats recorded in ${rangeLabel.toLowerCase()}.`
-                    : "No chats recorded yet."}
+                  {chatLifecycleFilter !== "all"
+                    ? `No ${chatLifecycleFilter} chats in this window.`
+                    : timeRange !== "all"
+                      ? `No chats recorded in ${rangeLabel.toLowerCase()}.`
+                      : "No chats recorded yet."}
                 </span>
-                {timeRange !== "all" && onSelectTimeRange && (
+                {chatLifecycleFilter !== "all" ? (
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => onSelectTimeRange("all")}
+                    onClick={() => setChatLifecycleFilter("all")}
                   >
-                    Show all time
+                    Show all
                   </button>
+                ) : (
+                  timeRange !== "all" &&
+                  onSelectTimeRange && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onSelectTimeRange("all")}
+                    >
+                      Show all time
+                    </button>
+                  )
                 )}
               </div>
             ) : (
@@ -918,7 +1004,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                   <button
                     key={c.conversationId}
                     type="button"
-                    className="home-glance-row"
+                    className={`home-glance-row${c.lifecycleStatus === "deleted" ? " chat-row-deleted" : ""}`}
                     onClick={() => onSelectChat(c.conversationId)}
                   >
                     <span className="home-glance-main">
@@ -938,7 +1024,10 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                               SSH · {c.hostId}
                             </span>
                           )}
-                          <RunStatusBadge runStatus={c.runStatus} />
+                          <RunStatusBadge
+                            runStatus={c.runStatus}
+                            lifecycleStatus={c.lifecycleStatus}
+                          />
                         </span>
                         <span className="home-glance-sub truncate">
                           {c.projectName}
@@ -993,18 +1082,31 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
           ) : displayedProjects.length === 0 ? (
             <div className="home-glance-empty">
               <span>
-                {timeRange !== "all"
-                  ? `No projects active in ${rangeLabel.toLowerCase()}.`
-                  : "No tracked projects recorded yet."}
+                {effectiveListMode === "projects" && projectLifecycleFilter !== "all"
+                  ? `No ${projectLifecycleFilter} projects in this window.`
+                  : timeRange !== "all"
+                    ? `No projects active in ${rangeLabel.toLowerCase()}.`
+                    : "No tracked projects recorded yet."}
               </span>
-              {timeRange !== "all" && onSelectTimeRange && (
+              {effectiveListMode === "projects" && projectLifecycleFilter !== "all" ? (
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => onSelectTimeRange("all")}
+                  onClick={() => setProjectLifecycleFilter("all")}
                 >
-                  Show all time
+                  Show all
                 </button>
+              ) : (
+                timeRange !== "all" &&
+                onSelectTimeRange && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onSelectTimeRange("all")}
+                  >
+                    Show all time
+                  </button>
+                )
               )}
             </div>
           ) : (
@@ -1021,7 +1123,7 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                 <button
                   key={makeProjectKey(p.projectPath, p.hostId)}
                   type="button"
-                  className="home-glance-row"
+                  className={`home-glance-row${p.lifecycleStatus === "deleted" ? " chat-row-deleted" : ""}`}
                   onClick={() => onSelectProject(p.projectPath, p.hostId)}
                 >
                   <span className="home-glance-main">
@@ -1041,6 +1143,15 @@ export const HomeOverview: React.FC<HomeOverviewProps> = ({
                             SSH · {p.hostId}
                           </span>
                         )}
+                        <RunStatusBadge
+                          lifecycleStatus={p.lifecycleStatus}
+                          archivedTitle="All chats in this project are archived"
+                          deletedTitle={
+                            p.isPathMissing
+                              ? "Project folder deleted from disk — historical telemetry preserved"
+                              : "All chats in this project were deleted in Antigravity — historical telemetry preserved"
+                          }
+                        />
                         {isStandaloneConversationsProject(p.projectPath) && (
                           <span className="badge badge-neutral">Standalone</span>
                         )}

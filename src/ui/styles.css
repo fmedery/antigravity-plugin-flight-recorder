@@ -2724,6 +2724,11 @@ tr.pricing-row-retired td {
   flex-shrink: 0;
 }
 
+.chat-open-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .chat-first-prompt {
   margin-top: 2px;
   font-size: 12px;
@@ -2887,6 +2892,68 @@ tr.pricing-row-retired td {
   flex-shrink: 0;
 }
 
+.badge.status-pill-archived {
+  background: var(--bg-tertiary);
+  color: var(--txt-secondary);
+  border: 1px solid var(--bdr-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.badge.status-pill-deleted {
+  background: var(--bg-tertiary);
+  color: var(--txt-tertiary);
+  border: 1px dashed var(--bdr-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.chat-row-deleted .chat-title-text,
+.home-glance-row.chat-row-deleted .home-glance-name {
+  color: var(--txt-secondary);
+}
+
+.lifecycle-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--bdr-secondary);
+  border-radius: 999px;
+}
+
+.lifecycle-filter-btn {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--txt-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lifecycle-filter-btn:hover {
+  color: var(--txt-primary);
+}
+
+.lifecycle-filter-btn.active {
+  background: var(--bg-primary);
+  color: var(--txt-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.lifecycle-filter-btn:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
 .db-only-notice {
   padding: 8px 12px;
   font-size: 12px;
@@ -2897,7 +2964,9 @@ tr.pricing-row-retired td {
 
 @media (forced-colors: active) {
   .badge.status-pill-running,
-  .badge.status-pill-killed {
+  .badge.status-pill-killed,
+  .badge.status-pill-archived,
+  .badge.status-pill-deleted {
     border-color: CanvasText;
   }
 

@@ -14,6 +14,7 @@ import {
   isVirtualProjectPath
 } from "../shared/projects.js";
 import type {
+  ChatLifecycleStatus,
   ContextHealthSummary,
   DiagnosticFinding,
   ModelUsageMetric,
@@ -44,9 +45,10 @@ export type { TrackerServerContext };
 function formatConversationLink(
   title: string,
   conversationId: string,
-  hostId?: string
+  hostId?: string,
+  lifecycleStatus?: ChatLifecycleStatus
 ): string {
-  if (isRemoteHost(hostId)) {
+  if (isRemoteHost(hostId) || lifecycleStatus === "deleted") {
     return `**${title}**`;
   }
   const safeTitle = title.replace(/[\[\]]/g, (ch) => `\\${ch}`);
@@ -123,6 +125,12 @@ function fmtContextHealth(ch: ContextHealthSummary): string | null {
 function fmtRunStatusTag(runStatus: string | undefined): string {
   if (runStatus === "running") return " [Running]";
   if (runStatus === "killed") return " [Killed]";
+  return "";
+}
+
+function fmtLifecycleTag(lifecycleStatus?: ChatLifecycleStatus): string {
+  if (lifecycleStatus === "archived") return " [Archived]";
+  if (lifecycleStatus === "deleted") return " [Deleted]";
   return "";
 }
 
@@ -489,7 +497,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             ? `${formatTokenSharePct(pTok, grandTokens)} window share (${fmtK(pFreshOut)} fresh+out)`
             : "N/A (legacy)"
           : fmtCost(p.tokens.estimatedCostUsd, p.tokens.unpricedModels);
-        return `- **${p.projectName}**${hostTag} (${locationLabel})${runningTag}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
+        return `- **${p.projectName}**${hostTag} (${locationLabel})${runningTag}${fmtLifecycleTag(p.lifecycleStatus)}: ${p.chatCount} chats (+${p.subagentCount} subagents${swarmStr}), ${fmtTokenTotal(p.tokens)}, ${fmtDur(p.time.activeMs)} active, ${costOrShare}, models: [${fmtModelMix(p.modelBreakdown, 3)}], plugins/skills: [${p.topPluginsSkills.join(", ") || "none"}]`;
       });
 
       const orderedPluginSkills = orderPluginSkillMetricsForPlan(
@@ -593,6 +601,12 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             : c.runStatus === "killed"
               ? "[Killed] "
               : "";
+        const lifecycleTag =
+          c.lifecycleStatus === "archived"
+            ? "[Archived] "
+            : c.lifecycleStatus === "deleted"
+              ? "[Deleted] "
+              : "";
         const modeTag =
           c.swarmRole === "coordinator"
             ? "[Swarm] "
@@ -605,7 +619,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           quotaMode && c.tokens.hasTokenTelemetry && totalTok > 0
             ? `, ${formatTokenSharePct(cTok, totalTok)} project share`
             : "";
-        return `  - ${statusTag}${modeTag}${formatConversationLink(c.title, c.conversationId, c.hostId)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
+        return `  - ${statusTag}${lifecycleTag}${modeTag}${formatConversationLink(c.title, c.conversationId, c.hostId, c.lifecycleStatus)} (\`${c.conversationId}\`): ${c.tokens.hasTokenTelemetry ? `${fmtK(cTok)} tok (${Math.round(c.tokens.cacheHitRatio * 100)}% cache)${sharePart}` : "N/A (legacy)"}, ${fmtDur(c.time.activeMs)} active`;
       });
 
       const ctxSummary = fmtContextHealth(s.contextHealth);
@@ -617,9 +631,14 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
           : "";
       const projectHeading = isStandaloneConversationsProject(s.projectPath)
         ? `# ${s.projectName} (outside of project)`
-        : `# Project: ${s.projectName} (\`${s.projectPath}\`)`;
+        : `# Project: ${s.projectName} (\`${s.projectPath}\`)${fmtLifecycleTag(s.lifecycleStatus)}`;
       const hostLine = isRemoteHost(s.hostId)
         ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`]
+        : [];
+      const missingFolderLine = s.isPathMissing
+        ? [
+            `- **Note**: Project folder no longer exists on disk — recorded telemetry is preserved as read-only history.`
+          ]
         : [];
       const orderedPluginSkills = orderPluginSkillMetricsForPlan(
         detail.pluginSkillMetrics,
@@ -636,6 +655,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
       const text = [
         projectHeading,
         ...hostLine,
+        ...missingFolderLine,
         `- **Chats**: ${s.chatCount} top-level, ${s.subagentCount} subagents${projSwarmCount > 0 ? ` (${projSwarmCount} swarm${projSwarmCount === 1 ? "" : "s"})` : ""}`,
         ...(projSwarmCount > 0
           ? [`- **Swarm Runs**: ${projSwarmCount}`]
@@ -761,7 +781,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
         const isSwarmChild =
           sub.swarmRole === "worker" || sub.subagentType === "swarm";
         const swarmTag = isSwarmChild ? " `[swarm]`" : "";
-        const subStatusTag = fmtRunStatusTag(sub.runStatus);
+        const subStatusTag = `${fmtRunStatusTag(sub.runStatus)}${fmtLifecycleTag(sub.lifecycleStatus)}`;
         const taskDesc = sub.subagentRole
           ? detail.swarmTasks?.[sub.subagentRole]
           : undefined;
@@ -838,7 +858,7 @@ export function createTrackerMcpServer(ctx: TrackerServerContext): McpServer {
             `- **Estimated Cost**: ${fmtCost(s.tokens.estimatedCostUsd, s.tokens.unpricedModels)}`
           ];
       const textParts = [
-        `# Chat: ${formatConversationLink(s.title, s.conversationId, s.hostId)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}`,
+        `# Chat: ${formatConversationLink(s.title, s.conversationId, s.hostId, s.lifecycleStatus)} (\`${s.conversationId}\`)${fmtRunStatusTag(s.runStatus)}${fmtLifecycleTag(s.lifecycleStatus)}`,
         ...(isRemoteHost(s.hostId)
           ? [`- **Host**: ${s.hostId} (remote SSH snapshot)`]
           : []),

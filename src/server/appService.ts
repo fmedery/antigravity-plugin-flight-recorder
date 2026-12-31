@@ -590,6 +590,7 @@ export function createTrackerAppService(
         (stats.titlesUpdated ?? 0) > 0 ||
         (stats.projectsUpdated ?? 0) > 0 ||
         (stats.runStatusUpdated ?? 0) > 0 ||
+        (stats.lifecycleStatusUpdated ?? 0) > 0 ||
         (stats.remoteSnapshotsImported ?? 0) > 0 ||
         (stats.remoteHostsRemoved ?? 0) > 0 ||
         statusChanged;

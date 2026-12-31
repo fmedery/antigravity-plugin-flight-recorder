@@ -10,7 +10,7 @@ var __export = (target, all) => {
 import crypto2 from "node:crypto";
 import http from "node:http";
 import net from "node:net";
-import os5 from "node:os";
+import os6 from "node:os";
 import path11 from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -3466,6 +3466,7 @@ function isVirtualProjectPath(projectPath) {
 
 // src/server/analytics.ts
 import fs4 from "node:fs";
+import os2 from "node:os";
 import path3 from "node:path";
 
 // src/shared/paths.ts
@@ -5133,38 +5134,69 @@ var SUMMARY_COLUMNS = [
   "status",
   "not_fully_idle",
   "killed"
-];
-function readConversationSummaries(antigravityRootDir, normalizeWorkspacePath) {
-  let dbPath = path.join(antigravityRootDir, "conversation_summaries.db");
-  return withReadOnlyDb(dbPath, /* @__PURE__ */ new Map(), (db) => {
-    let existingCols = getTableColumns(db, "conversation_summaries");
-    if (!existingCols.has("conversation_id"))
-      return /* @__PURE__ */ new Map();
-    let selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col)), rows = db.prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`).all(), result = /* @__PURE__ */ new Map();
-    for (let row of rows) {
-      let conversationId = optionalTrimmedString(row.conversation_id);
-      if (!conversationId) continue;
-      let isKilled = Number(row.killed) === 1, isRunning = row.status === "CASCADE_RUN_STATUS_RUNNING" || Number(row.not_fully_idle) === 1, runStatus = isKilled ? "killed" : isRunning ? "running" : "idle", rawSummary = row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
-      result.set(conversationId, {
-        conversationId,
-        title: typeof row.title == "string" ? row.title : "",
-        preview: typeof row.preview == "string" ? row.preview : "",
-        stepCount: typeof row.step_count == "number" && Number.isFinite(row.step_count) ? row.step_count : 0,
-        lastModifiedMs: parseTimestampMs2(row.last_modified_time),
-        workspacePaths: parseWorkspaceUrisColumn(
-          row.workspace_uris,
-          normalizeWorkspacePath
-        ),
-        projectId: typeof row.project_id == "string" ? row.project_id : "",
-        parentConversationId: optionalTrimmedString(row.parent_conversation_id),
-        nestingDepth: typeof row.nesting_depth == "number" && Number.isFinite(row.nesting_depth) ? row.nesting_depth : 0,
-        agentName: optionalTrimmedString(row.agent_name),
-        subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
-        runStatus
-      });
+], MAX_ANNOTATION_BYTES = 65536, ARCHIVED_PBTXT_RE = /\barchived\s*:\s*(true|false)\b/;
+function readConversationAnnotations(antigravityRootDir) {
+  let annotationsDir = path.join(antigravityRootDir, "annotations"), entries;
+  try {
+    entries = fs2.readdirSync(annotationsDir, { withFileTypes: !0 });
+  } catch {
+    return { archivedById: /* @__PURE__ */ new Map(), dirExists: !1 };
+  }
+  let archivedById = /* @__PURE__ */ new Map();
+  for (let entry of entries) {
+    if (entry.name.startsWith(".") || !entry.name.toLowerCase().endsWith(".pbtxt"))
+      continue;
+    let convId = entry.name.slice(0, -6).trim();
+    if (!convId) continue;
+    let fullPath = path.join(annotationsDir, entry.name);
+    try {
+      let stat = fs2.statSync(fullPath);
+      if (!stat.isFile() || stat.size > MAX_ANNOTATION_BYTES) continue;
+      let unquoted = fs2.readFileSync(fullPath, "utf8").replace(/"(?:\\.|[^"\\])*"/g, '""'), match = ARCHIVED_PBTXT_RE.exec(unquoted);
+      match && archivedById.set(convId, match[1] === "true");
+    } catch {
     }
-    return result;
-  });
+  }
+  return { archivedById, dirExists: !0 };
+}
+function readConversationSummariesWithStatus(antigravityRootDir, normalizeWorkspacePath) {
+  let dbPath = path.join(antigravityRootDir, "conversation_summaries.db");
+  if (!(!!dbPath && fs2.existsSync(dbPath)))
+    return { summaries: /* @__PURE__ */ new Map(), dbExists: !1, dbReadable: !1 };
+  let summaries = withReadOnlyDb(
+    dbPath,
+    null,
+    (db) => {
+      let existingCols = getTableColumns(db, "conversation_summaries");
+      if (!existingCols.has("conversation_id"))
+        return null;
+      let selectCols = SUMMARY_COLUMNS.filter((col) => existingCols.has(col)), rows = db.prepare(`SELECT ${selectCols.join(", ")} FROM conversation_summaries`).all(), result = /* @__PURE__ */ new Map();
+      for (let row of rows) {
+        let conversationId = optionalTrimmedString(row.conversation_id);
+        if (!conversationId) continue;
+        let isKilled = Number(row.killed) === 1, isRunning = row.status === "CASCADE_RUN_STATUS_RUNNING" || Number(row.not_fully_idle) === 1, runStatus = isKilled ? "killed" : isRunning ? "running" : "idle", rawSummary = row.raw_summary instanceof Uint8Array ? row.raw_summary : null;
+        result.set(conversationId, {
+          conversationId,
+          title: typeof row.title == "string" ? row.title : "",
+          preview: typeof row.preview == "string" ? row.preview : "",
+          stepCount: typeof row.step_count == "number" && Number.isFinite(row.step_count) ? row.step_count : 0,
+          lastModifiedMs: parseTimestampMs2(row.last_modified_time),
+          workspacePaths: parseWorkspaceUrisColumn(
+            row.workspace_uris,
+            normalizeWorkspacePath
+          ),
+          projectId: typeof row.project_id == "string" ? row.project_id : "",
+          parentConversationId: optionalTrimmedString(row.parent_conversation_id),
+          nestingDepth: typeof row.nesting_depth == "number" && Number.isFinite(row.nesting_depth) ? row.nesting_depth : 0,
+          agentName: optionalTrimmedString(row.agent_name),
+          subagentRole: extractSubagentRoleFromRawSummary(rawSummary),
+          runStatus
+        });
+      }
+      return result;
+    }
+  );
+  return summaries === null ? { summaries: /* @__PURE__ */ new Map(), dbExists: !0, dbReadable: !1 } : { summaries, dbExists: !0, dbReadable: !0 };
 }
 function readConversationGenMetadata(dbPath) {
   return withReadOnlyDb(dbPath, [], (db) => {
@@ -6935,6 +6967,7 @@ function analyzeConversation(parsed, hookEvents, meta) {
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: meta.runStatus ?? "idle",
+    lifecycleStatus: meta.lifecycleStatus ?? "active",
     dbMtimeMs: meta.dbMtimeMs ?? 0,
     dbWalSize: meta.dbWalSize ?? 0,
     activeMs,
@@ -7052,6 +7085,7 @@ function analyzeDbOnlyConversation(input) {
     responseTokens: stepMetrics.responseTokens,
     compactionCount: stepMetrics.compactionCount,
     runStatus: input.runStatus,
+    lifecycleStatus: input.lifecycleStatus ?? "active",
     dbMtimeMs: input.dbMtimeMs,
     dbWalSize: input.dbWalSize,
     activeMs,
@@ -7632,6 +7666,7 @@ function buildConversationSummary(row, plannerSteps, toolCalls, turnCount, prici
     hasLiveHooks: row.hasLiveHooks,
     telemetrySource: row.telemetrySource,
     runStatus: row.runStatus,
+    lifecycleStatus: row.lifecycleStatus,
     compactionCount: Math.max(
       row.compactionCount ?? 0,
       countCompactionEvents(plannerSteps)
@@ -7993,6 +8028,31 @@ function emptyTimeSummary() {
     wallClockMs: 0
   };
 }
+function isLocalProjectPathMissing(projectPath, hostId) {
+  if (isRemoteHost(hostId) || isVirtualProjectPath(projectPath) || isUnsafeRemotePath(projectPath))
+    return !1;
+  try {
+    if (fs4.existsSync(projectPath))
+      return !1;
+    let parentDir = path3.dirname(projectPath);
+    if (parentDir && parentDir !== projectPath && fs4.existsSync(parentDir))
+      return !0;
+    let home = os2.homedir();
+    if (home && fs4.existsSync(home)) {
+      let normTarget = path3.resolve(projectPath), normHome = path3.resolve(home), prefix = normHome.endsWith(path3.sep) ? normHome : `${normHome}${path3.sep}`;
+      if (normTarget.startsWith(prefix))
+        return !0;
+    }
+    return !1;
+  } catch {
+    return !1;
+  }
+}
+function deriveProjectLifecycleStatus(projectPath, _hostId, rootChats, isPathMissing) {
+  return isVirtualProjectPath(projectPath) ? "active" : isPathMissing ? "deleted" : rootChats.length === 0 ? "active" : rootChats.every((c) => c.lifecycleStatus === "deleted") ? "deleted" : rootChats.every(
+    (c) => c.lifecycleStatus === "archived" || c.lifecycleStatus === "deleted"
+  ) ? "archived" : "active";
+}
 function buildProjectDetail(db, projectPath, options, internalOpts) {
   let bounds = resolveTimeRangeBounds(options), matchingProjectRows = (internalOpts?.allRows ?? db.getAllConversationRecords()).filter((r) => r.projectPath === projectPath);
   if (matchingProjectRows.length === 0) return null;
@@ -8161,7 +8221,12 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     citation: `${r.title.slice(0, 32)} \xB7 ${d.citation}`
   }))).sort((a, b) => (b.impactTokens ?? 0) - (a.impactTokens ?? 0)).slice(0, 12), swarmCount = projectRows.filter(
     (r) => r.swarmRole === "coordinator"
-  ).length, summary = {
+  ).length, isPathMissing = isLocalProjectPathMissing(projectPath, effectiveHostId), lifecycleSource = topLevel.length > 0 ? topLevel : summaries, lifecycleStatus = deriveProjectLifecycleStatus(
+    projectPath,
+    effectiveHostId,
+    lifecycleSource,
+    isPathMissing
+  ), summary = {
     projectPath,
     hostId: effectiveHostId,
     projectName: resolvedProjectName,
@@ -8180,7 +8245,9 @@ function buildProjectDetail(db, projectPath, options, internalOpts) {
     tokens,
     time,
     contextHealth,
-    errorCount
+    errorCount,
+    lifecycleStatus,
+    isPathMissing
   }, periodComparison = computeProjectPeriodComparison({
     chatCount: topLevel.length,
     totalTokens: tokens.inputTokens + tokens.cacheReadTokens + tokens.outputTokens,
@@ -8461,11 +8528,12 @@ async function fetchSidebarConversationTitles(options = {}) {
         if (!item || typeof item != "object") continue;
         let conv = item, id = typeof conv.id == "string" ? conv.id.trim() : "";
         if (!id) continue;
-        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawProjectId = typeof conv.metadata?.projectId == "string" ? conv.metadata.projectId.trim() : "", rawTitle = customTitle || summaryTitle, cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
-        if (!cleanTitle && !rawProjectId) continue;
+        let customTitle = typeof conv.annotations?.title == "string" ? conv.annotations.title.trim() : "", summaryTitle = typeof conv.state?.summary == "string" ? conv.state.summary.trim() : "", rawProjectId = typeof conv.metadata?.projectId == "string" ? conv.metadata.projectId.trim() : "", isArchived = conv.annotations?.archived === !0, rawTitle = customTitle || summaryTitle, cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
+        if (!cleanTitle && !rawProjectId && !isArchived) continue;
         let entry = {
           title: cleanTitle,
-          isCustomTitle: !!(customTitle && cleanTitle)
+          isCustomTitle: !!(customTitle && cleanTitle),
+          archived: isArchived
         };
         rawProjectId && (entry.projectId = rawProjectId), result.set(id, entry);
       }
@@ -8685,6 +8753,7 @@ var TrackerDatabase = class {
         response_tokens INTEGER,
         compaction_count INTEGER NOT NULL DEFAULT 0,
         run_status TEXT NOT NULL DEFAULT 'idle',
+        lifecycle_status TEXT NOT NULL DEFAULT 'active',
         db_mtime_ms REAL NOT NULL DEFAULT 0,
         db_wal_size INTEGER NOT NULL DEFAULT 0,
         active_ms INTEGER NOT NULL DEFAULT 0,
@@ -8909,6 +8978,7 @@ var TrackerDatabase = class {
       ["response_tokens", "INTEGER"],
       ["compaction_count", "INTEGER NOT NULL DEFAULT 0"],
       ["run_status", "TEXT NOT NULL DEFAULT 'idle'"],
+      ["lifecycle_status", "TEXT NOT NULL DEFAULT 'active'"],
       ["db_mtime_ms", "REAL NOT NULL DEFAULT 0"],
       ["db_wal_size", "INTEGER NOT NULL DEFAULT 0"]
     ])
@@ -9305,6 +9375,27 @@ var TrackerDatabase = class {
   updateConversationRunStatus(conversationId, runStatus) {
     this.db.prepare("UPDATE conversations SET run_status = ? WHERE conversation_id = ?").run(runStatus, conversationId);
   }
+  getLocalRunningConversations() {
+    return this.db.prepare(
+      "SELECT conversation_id, surface, run_status FROM conversations WHERE host_id = ? AND run_status = 'running'"
+    ).all(LOCAL_HOST_ID).map((row) => ({
+      conversationId: row.conversation_id,
+      surface: row.surface === "antigravity" || row.surface === "cli" || row.surface === "ide" || row.surface === "unknown" ? row.surface : "unknown",
+      runStatus: "running"
+    }));
+  }
+  updateConversationLifecycleStatus(conversationId, lifecycleStatus) {
+    this.db.prepare("UPDATE conversations SET lifecycle_status = ? WHERE conversation_id = ?").run(lifecycleStatus, conversationId);
+  }
+  getLocalLifecycleSnapshot() {
+    return this.db.prepare(
+      "SELECT conversation_id, surface, lifecycle_status FROM conversations WHERE host_id = ?"
+    ).all(LOCAL_HOST_ID).map((row) => ({
+      conversationId: row.conversation_id,
+      surface: row.surface === "antigravity" || row.surface === "cli" || row.surface === "ide" || row.surface === "unknown" ? row.surface : "unknown",
+      lifecycleStatus: row.lifecycle_status === "archived" || row.lifecycle_status === "deleted" ? row.lifecycle_status : "active"
+    }));
+  }
   upsertConversation(input) {
     let hostId = input.hostId?.trim() || LOCAL_HOST_ID, remoteProjectName = typeof input.remoteProjectName == "string" && input.remoteProjectName.trim() ? input.remoteProjectName.trim() : null;
     this.db.exec("BEGIN");
@@ -9318,10 +9409,10 @@ var TrackerDatabase = class {
             models_json, slash_commands_json, skills_used_json, has_live_hooks, has_token_telemetry,
             input_tokens, cache_read_tokens, output_tokens, peak_context_tokens,
             telemetry_source, context_limit_tokens, peak_live_context_tokens, peak_fill_ratio,
-            thinking_tokens, response_tokens, compaction_count, run_status, db_mtime_ms, db_wal_size,
+            thinking_tokens, response_tokens, compaction_count, run_status, lifecycle_status, db_mtime_ms, db_wal_size,
             active_ms, model_ms, tool_wall_ms, tool_sum_ms, user_idle_ms, wall_clock_ms,
             error_count, diagnostics_json, files_touched_json, indexed_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(conversation_id) DO UPDATE SET
             host_id = excluded.host_id,
             project_name = COALESCE(excluded.project_name, conversations.project_name),
@@ -9358,6 +9449,7 @@ var TrackerDatabase = class {
             response_tokens = excluded.response_tokens,
             compaction_count = excluded.compaction_count,
             run_status = excluded.run_status,
+            lifecycle_status = excluded.lifecycle_status,
             db_mtime_ms = excluded.db_mtime_ms,
             db_wal_size = excluded.db_wal_size,
             active_ms = excluded.active_ms,
@@ -9407,6 +9499,7 @@ var TrackerDatabase = class {
         input.responseTokens ?? null,
         input.compactionCount ?? 0,
         input.runStatus ?? "idle",
+        input.lifecycleStatus ?? "active",
         input.dbMtimeMs ?? 0,
         input.dbWalSize ?? 0,
         input.activeMs,
@@ -9992,6 +10085,7 @@ function mapStoredConversationRow(r) {
     responseTokens: r.response_tokens !== null && r.response_tokens !== void 0 ? Number(r.response_tokens) : null,
     compactionCount: Number(r.compaction_count ?? 0),
     runStatus: r.run_status === "running" || r.run_status === "killed" ? r.run_status : "idle",
+    lifecycleStatus: r.lifecycle_status === "archived" || r.lifecycle_status === "deleted" ? r.lifecycle_status : "active",
     dbMtimeMs: Number(r.db_mtime_ms ?? 0),
     dbWalSize: Number(r.db_wal_size ?? 0),
     activeMs: Number(r.active_ms),
@@ -10017,7 +10111,7 @@ function safeJsonParse(value, fallback) {
 
 // src/server/scanner.ts
 import fs7 from "node:fs";
-import os2 from "node:os";
+import os3 from "node:os";
 import path5 from "node:path";
 
 // src/server/hookIngestor.ts
@@ -10130,7 +10224,7 @@ var EMPTY_COMPANION_DB_SIG = {
   "pom.xml"
 ];
 function defaultBrainRoots() {
-  let home = os2.homedir();
+  let home = os3.homedir();
   return [
     { surface: "antigravity", dir: path5.join(home, ".gemini", "antigravity", "brain") },
     { surface: "cli", dir: path5.join(home, ".gemini", "antigravity-cli", "brain") },
@@ -10143,9 +10237,9 @@ function inferSurfaceFromPath(filePath) {
 }
 function isIgnoredSystemPath(p, homeOverride) {
   if (!p || isUnsafeRemotePath(p)) return !0;
-  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os2.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
+  let norm = p.replace(/\\/g, "/"), lower = norm.toLowerCase(), homeLower = (homeOverride || os3.homedir()).replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), geminiLower = `${homeLower}/.gemini`;
   if (lower === geminiLower || lower.startsWith(`${geminiLower}/`) || norm === "/tmp" || lower === homeLower) return !0;
-  let tmpDirNorm = os2.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  let tmpDirNorm = os3.tmpdir().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
   return tmpDirNorm && (lower === tmpDirNorm || lower.startsWith(`${tmpDirNorm}/`)) || /^[a-z]:\/(?:windows|program files|program files \(x86\)|programdata|perflogs|\$recycle\.bin)(?:\/|$)/i.test(
     norm
   ) || lower.includes("/appdata/local/temp/") || lower.endsWith("/appdata/local/temp") ? !0 : IGNORED_PATH_PREFIXES.some((prefix) => norm.startsWith(prefix));
@@ -10195,7 +10289,7 @@ function findProjectRootForPath(rawCandidatePath, options = {}) {
   let candidatePath = unwrapFileUri(rawCandidatePath);
   if (!candidatePath || isUnsafeRemotePath(candidatePath) || !isAbsoluteLocalPath(candidatePath))
     return null;
-  let home = options.homeDir ?? os2.homedir();
+  let home = options.homeDir ?? os3.homedir();
   if (isIgnoredSystemPath(candidatePath, home)) return null;
   let existsFn = options.existsFn ?? ((p) => fs7.existsSync(p)), isFileFn = options.isFileFn ?? ((p) => {
     try {
@@ -10444,11 +10538,18 @@ function deriveAntigravityRoots(brainRoots, options) {
     let cleanDir = root.dir.replace(/[\\/]+$/, "");
     if (path5.basename(cleanDir) !== "brain") continue;
     let rootDir = path5.dirname(cleanDir), dedupKey = path5.resolve(rootDir);
-    seenKeys.has(dedupKey) || (seenKeys.add(dedupKey), roots.push({
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+    let res = readConversationSummariesWithStatus(rootDir, normalizeWorkspacePath), annRes = readConversationAnnotations(rootDir);
+    roots.push({
       surface: root.surface,
       rootDir,
-      summaries: readConversationSummaries(rootDir, normalizeWorkspacePath)
-    }));
+      brainDirExists: fs7.existsSync(cleanDir),
+      summaries: res.summaries,
+      summariesDbExists: res.dbExists,
+      summariesReadable: res.dbReadable,
+      archivedById: annRes.archivedById
+    });
   }
   return roots;
 }
@@ -10488,8 +10589,54 @@ function canSkipByCommonSignals(db, conversationId, existingConv, companionSig, 
   let override = db.getProjectOverride(conversationId);
   return !override || override.updatedAtMs <= existingConv.indexedAtMs;
 }
-function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord) {
-  return existingConv.hostId !== LOCAL_HOST_ID ? !1 : summaryRecord && existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1;
+function isSurfaceSummaryAuthoritative(roots, surface) {
+  if (surface !== "unknown") {
+    let matching = roots.filter((r) => r.surface === surface);
+    return matching.length > 0 && matching.every((r) => r.summariesReadable);
+  }
+  return roots.some((r) => r.summariesReadable) && roots.every((r) => !r.summariesDbExists || r.summariesReadable);
+}
+function isSurfaceDeletionAuthoritative(roots, surface) {
+  if (surface !== "unknown") {
+    let matching = roots.filter((r) => r.surface === surface);
+    return matching.length > 0 && matching.every((r) => r.summariesReadable && r.brainDirExists);
+  }
+  return roots.some((r) => r.summariesReadable && r.brainDirExists) && roots.every(
+    (r) => !r.summariesDbExists || r.summariesReadable && r.brainDirExists
+  );
+}
+function resolveArchivedFlag(conversationId, preferredSurface, roots, sidebarTitles) {
+  let sidebar = sidebarTitles.get(conversationId);
+  return sidebar && typeof sidebar.archived == "boolean" ? sidebar.archived : findInRoots(
+    roots,
+    preferredSurface,
+    (root) => root.archivedById.has(conversationId) ? root.archivedById.get(conversationId) : null
+  ) ?? !1;
+}
+function reconcileLocalLifecycleStatuses(db, roots, sidebarTitles, discoveredOnDiskIds) {
+  let updated = 0;
+  for (let row of db.getLocalLifecycleSnapshot())
+    if (discoveredOnDiskIds.has(row.conversationId) || findSummaryRecord(roots, row.conversationId, row.surface) !== null || sidebarTitles.has(row.conversationId)) {
+      let target = resolveArchivedFlag(
+        row.conversationId,
+        row.surface,
+        roots,
+        sidebarTitles
+      ) ? "archived" : "active";
+      target !== row.lifecycleStatus && (db.updateConversationLifecycleStatus(row.conversationId, target), updated += 1);
+    } else isSurfaceDeletionAuthoritative(roots, row.surface) && row.lifecycleStatus !== "deleted" && (db.updateConversationLifecycleStatus(row.conversationId, "deleted"), updated += 1);
+  return updated;
+}
+function maybeSyncSkippedRunStatus(db, conversationId, existingConv, summaryRecord, roots) {
+  return existingConv.hostId !== LOCAL_HOST_ID ? !1 : summaryRecord ? existingConv.runStatus !== summaryRecord.runStatus ? (db.updateConversationRunStatus(conversationId, summaryRecord.runStatus), !0) : !1 : existingConv.runStatus === "running" && isSurfaceSummaryAuthoritative(roots, existingConv.surface) ? (db.updateConversationRunStatus(conversationId, "idle"), !0) : !1;
+}
+function reconcileStaleRunningConversations(db, roots) {
+  let updated = 0;
+  for (let row of db.getLocalRunningConversations()) {
+    let summaryRecord = findSummaryRecord(roots, row.conversationId, row.surface);
+    summaryRecord ? summaryRecord.runStatus !== "running" && (db.updateConversationRunStatus(row.conversationId, summaryRecord.runStatus), updated += 1) : isSurfaceSummaryAuthoritative(roots, row.surface) && (db.updateConversationRunStatus(row.conversationId, "idle"), updated += 1);
+  }
+  return updated;
 }
 function mergeSummarySubagentLinks(roots, subagentLinks) {
   for (let root of roots)
@@ -10694,13 +10841,14 @@ async function runScanInternal(options) {
         db,
         item.conversationId,
         existingConv,
-        findSummaryRecord(antigravityRoots, item.conversationId, item.surface)
+        findSummaryRecord(antigravityRoots, item.conversationId, item.surface),
+        antigravityRoots
       ) && (runStatusUpdated += 1), skipped += 1;
       continue;
     }
     toProcess.push(item);
   }
-  let transcriptConvIds = new Set(discovered.map((d) => d.conversationId)), seenDbOnlyIds = /* @__PURE__ */ new Set(), dbOnlyToProcess = [], dbOnlyDiscoveredCount = 0;
+  let transcriptConvIds = new Set(discovered.map((d) => d.conversationId)), discoveredOnDiskIds = new Set(transcriptConvIds), seenDbOnlyIds = /* @__PURE__ */ new Set(), dbOnlyToProcess = [], dbOnlyDiscoveredCount = 0;
   for (let root of antigravityRoots) {
     let convDbDir = path5.join(root.rootDir, "conversations");
     if (!fs7.existsSync(convDbDir)) continue;
@@ -10718,6 +10866,7 @@ async function runScanInternal(options) {
       seenDbOnlyIds.add(convId);
       let dbPath = path5.join(convDbDir, entry.name), companionSig = getCompanionDbSignature(dbPath);
       if (!companionSig.exists) continue;
+      discoveredOnDiskIds.add(convId);
       let existingConv = db.getConversationRecord(convId);
       if (canSkipByCommonSignals(
         db,
@@ -10731,7 +10880,8 @@ async function runScanInternal(options) {
           db,
           convId,
           existingConv,
-          findSummaryRecord(antigravityRoots, convId, root.surface)
+          findSummaryRecord(antigravityRoots, convId, root.surface),
+          antigravityRoots
         ) && (runStatusUpdated += 1), dbOnlyDiscoveredCount += 1, skipped += 1;
         continue;
       }
@@ -10838,6 +10988,12 @@ async function runScanInternal(options) {
           genMetadata,
           telemetrySource: "transcript",
           runStatus: summaryRecord?.runStatus ?? "idle",
+          lifecycleStatus: resolveArchivedFlag(
+            item.conversationId,
+            item.surface,
+            antigravityRoots,
+            sidebarTitles
+          ) ? "archived" : "active",
           dbMtimeMs: companionSig.dbMtimeMs,
           dbWalSize: companionSig.walSize,
           autoCompactOverride: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE
@@ -10910,6 +11066,12 @@ async function runScanInternal(options) {
         subagentRole: meta.subagentRole,
         subagentType: meta.subagentType,
         runStatus: summaryRecord?.runStatus ?? "idle",
+        lifecycleStatus: resolveArchivedFlag(
+          item.conversationId,
+          item.surface,
+          antigravityRoots,
+          sidebarTitles
+        ) ? "archived" : "active",
         startedAtMs,
         endedAtMs,
         dbPath: item.dbPath,
@@ -10957,7 +11119,13 @@ async function runScanInternal(options) {
       childId
     ), link.typeName === "swarm" && !parentRow.swarmRole && db.db.prepare("UPDATE conversations SET swarm_role = 'coordinator' WHERE conversation_id = ?").run(parentRow.conversationId);
   }
-  let effectiveTitlesForSync = buildEffectiveSyncTitles(
+  runStatusUpdated += reconcileStaleRunningConversations(db, antigravityRoots);
+  let lifecycleStatusUpdated = reconcileLocalLifecycleStatuses(
+    db,
+    antigravityRoots,
+    sidebarTitles,
+    discoveredOnDiskIds
+  ), effectiveTitlesForSync = buildEffectiveSyncTitles(
     sidebarTitles,
     antigravityRoots,
     subagentLinks
@@ -10977,6 +11145,7 @@ async function runScanInternal(options) {
     titlesUpdated,
     projectsUpdated,
     runStatusUpdated,
+    lifecycleStatusUpdated,
     remoteSnapshotsImported: remoteStats.snapshotsImported,
     remoteConversationsImported: remoteStats.conversationsImported,
     remoteHostsRemoved: remoteStats.hostsRemoved
@@ -11304,6 +11473,9 @@ function parseProjectSource(val) {
 function parseRunStatus(val, isStaleSnapshot) {
   return val === "killed" ? "killed" : val === "running" ? isStaleSnapshot ? "idle" : "running" : "idle";
 }
+function parseLifecycleStatus(val) {
+  return val === "archived" || val === "deleted" ? val : "active";
+}
 function parseSwarmRole(val) {
   return val === "coordinator" || val === "worker" ? val : null;
 }
@@ -11474,6 +11646,7 @@ function importSingleSnapshot(localDb, hostId, displayName, fileName, filePath, 
         responseTokens: toNullableNumber(r.response_tokens),
         compactionCount: toFiniteNumber(r.compaction_count),
         runStatus: parseRunStatus(r.run_status, isStaleSnapshot),
+        lifecycleStatus: parseLifecycleStatus(r.lifecycle_status),
         dbMtimeMs: toFiniteNumber(r.db_mtime_ms),
         dbWalSize: toFiniteNumber(r.db_wal_size),
         activeMs: toFiniteNumber(r.active_ms),
@@ -12191,7 +12364,7 @@ function createTrackerAppService(ctx) {
     async rescanAll(input = {}) {
       let stats = await scanNow(), scannedAtMs = Date.now(), currentStatusMtimeMs = getRemoteSyncStatusMtimeMs(ctx.dataDir), statusChanged = currentStatusMtimeMs !== lastRemoteSyncStatusMtimeMs;
       lastRemoteSyncStatusMtimeMs = currentStatusMtimeMs;
-      let changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0 || statusChanged;
+      let changed = stats.transcriptsIndexed > 0 || stats.hookEventsIngested > 0 || (stats.titlesUpdated ?? 0) > 0 || (stats.projectsUpdated ?? 0) > 0 || (stats.runStatusUpdated ?? 0) > 0 || (stats.lifecycleStatusUpdated ?? 0) > 0 || (stats.remoteSnapshotsImported ?? 0) > 0 || (stats.remoteHostsRemoved ?? 0) > 0 || statusChanged;
       if (input.onlyIfChanged && !changed)
         return {
           stats,
@@ -12451,7 +12624,7 @@ function createTrackerAppService(ctx) {
 // src/server/dataDir.ts
 import fs11 from "node:fs";
 import { createRequire as createRequire4 } from "node:module";
-import os3 from "node:os";
+import os4 from "node:os";
 import path9 from "node:path";
 var CANONICAL_DATA_DIR_NAME = "flight-recorder", UNEXPANDED_TEMPLATE_RE = /\$\{[A-Za-z0-9_.:-]+\}/, DEFAULT_LOCK_STALE_MS = 3e4, DEFAULT_LOCK_WAIT_TIMEOUT_MS = 3e3, LOCK_POLL_INTERVAL_MS = 50;
 function loadDatabaseSync4() {
@@ -12486,7 +12659,7 @@ function parseCliDataDir(argv) {
   return null;
 }
 function getOsUserDataDir(options = {}) {
-  let platform = options.platform ?? process.platform, env = options.env ?? process.env, homeDir = options.homeDir ?? os3.homedir();
+  let platform = options.platform ?? process.platform, env = options.env ?? process.env, homeDir = options.homeDir ?? os4.homedir();
   if (platform === "darwin")
     return path9.posix.join(
       homeDir,
@@ -12524,7 +12697,7 @@ function deriveAppDataRootFromSidecarDir(sidecarDataDir) {
   return idx <= 0 ? null : sidecarDataDir.slice(0, idx);
 }
 function discoverLegacyDataDirs(options = {}) {
-  let env = options.env ?? process.env, homeDir = options.homeDir ?? os3.homedir(), pluginNames = [
+  let env = options.env ?? process.env, homeDir = options.homeDir ?? os4.homedir(), pluginNames = [
     CANONICAL_DATA_DIR_NAME,
     "antigravity-plugin-flight-recorder",
     "antigravity-plugin-tracker"
@@ -12805,7 +12978,7 @@ function resolveAndPrepareDataDir(options = {}) {
 
 // src/server/hostTheme.ts
 import fs12 from "node:fs";
-import os4 from "node:os";
+import os5 from "node:os";
 import path10 from "node:path";
 var BUILT_IN_THEMES = {
   light: {
@@ -12835,7 +13008,7 @@ var BUILT_IN_THEMES = {
     Vesper: { background: "#101010", foreground: "#FFFFFF", primary: "#FFC799" }
   }
 };
-function defaultAppStoragePath(platform = process.platform, homeDir = os4.homedir(), env = process.env) {
+function defaultAppStoragePath(platform = process.platform, homeDir = os5.homedir(), env = process.env) {
   if (platform === "darwin")
     return path10.join(
       homeDir,
@@ -12939,7 +13112,7 @@ function resolvePaletteForMode(mode, userSettings, storage, highContrast) {
   } : { presetName: presetName || null, cssVariables: {} };
 }
 function resolveHostTheme(options = {}) {
-  let homeDir = options.homeDir ?? os4.homedir(), configPath = options.configJsonPath ?? path10.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
+  let homeDir = options.homeDir ?? os5.homedir(), configPath = options.configJsonPath ?? path10.join(homeDir, ".gemini", "config", "config.json"), storagePath = options.appStoragePath ?? defaultAppStoragePath(options.platform, homeDir, options.env), cfg = readJsonFileSafe(configPath), storage = readJsonFileSafe(storagePath), userSettings = cfg?.userSettings && typeof cfg.userSettings == "object" && !Array.isArray(cfg.userSettings) ? cfg.userSettings : cfg ?? {}, rawMode = userSettings.themeMode, mode = "system";
   rawMode === 1 || rawMode === "1" || rawMode === "THEME_MODE_LIGHT" || rawMode === "light" || rawMode === "hcLight" ? mode = "light" : (rawMode === 2 || rawMode === "2" || rawMode === "THEME_MODE_DARK" || rawMode === "dark" || rawMode === "hcDark") && (mode = "dark");
   let rawContrast = userSettings.contrast ?? storage?.["jetski.contrast"], highContrast = rawContrast === 2 || rawContrast === "2" || rawContrast === "CONTRAST_HIGH" || rawMode === "hcDark" || rawMode === "hcLight", darkPalette = resolvePaletteForMode("dark", userSettings, storage, highContrast), lightPalette = resolvePaletteForMode("light", userSettings, storage, highContrast);
   return mode === "dark" ? {
@@ -13048,7 +13221,7 @@ function verifySidecarToken(provided, expected2) {
   let a = Buffer.from(provided, "utf8"), b = Buffer.from(expected2, "utf8");
   return a.length !== b.length ? !1 : crypto2.timingSafeEqual(a, b);
 }
-function resolveInitialHostTheme(configJsonPath = path11.join(os5.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
+function resolveInitialHostTheme(configJsonPath = path11.join(os6.homedir(), ".gemini", "config", "config.json"), appStoragePath) {
   return resolveHostTheme({ configJsonPath, appStoragePath }).mode;
 }
 function serializeCssVars(vars) {

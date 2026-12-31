@@ -17,6 +17,8 @@ export type TelemetrySource = "transcript" | "db_only";
 
 export type RunStatus = "running" | "killed" | "idle";
 
+export type ChatLifecycleStatus = "active" | "archived" | "deleted";
+
 export type ProjectSource =
   | "manual"
   | "hook"
@@ -355,6 +357,7 @@ export interface ConversationSummary {
   hasLiveHooks: boolean;
   telemetrySource?: TelemetrySource;
   runStatus?: RunStatus;
+  lifecycleStatus?: ChatLifecycleStatus;
   compactionCount?: number;
 }
 
@@ -431,6 +434,8 @@ export interface ProjectSummary {
   time: TimeSummary;
   contextHealth: ContextHealthSummary;
   errorCount: number;
+  lifecycleStatus?: ChatLifecycleStatus;
+  isPathMissing?: boolean;
 }
 
 export type BillingPlanId = "payg" | "google_ai" | "enterprise";

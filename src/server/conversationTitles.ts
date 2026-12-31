@@ -5,6 +5,7 @@ export interface SidebarConversationTitle {
   title: string;
   isCustomTitle: boolean;
   projectId?: string;
+  archived?: boolean;
 }
 
 export interface FetchConversationTitlesOptions {
@@ -172,7 +173,7 @@ export async function fetchSidebarConversationTitles(
         const conv = item as {
           id?: unknown;
           metadata?: { projectId?: unknown };
-          annotations?: { title?: unknown };
+          annotations?: { title?: unknown; archived?: unknown };
           state?: { summary?: unknown };
         };
         const id = typeof conv.id === "string" ? conv.id.trim() : "";
@@ -186,14 +187,16 @@ export async function fetchSidebarConversationTitles(
           typeof conv.metadata?.projectId === "string"
             ? conv.metadata.projectId.trim()
             : "";
+        const isArchived = conv.annotations?.archived === true;
 
         const rawTitle = customTitle || summaryTitle;
         const cleanTitle = rawTitle ? sanitizePreviewText(rawTitle, 120) : "";
-        if (!cleanTitle && !rawProjectId) continue;
+        if (!cleanTitle && !rawProjectId && !isArchived) continue;
 
         const entry: SidebarConversationTitle = {
           title: cleanTitle,
-          isCustomTitle: Boolean(customTitle && cleanTitle)
+          isCustomTitle: Boolean(customTitle && cleanTitle),
+          archived: isArchived
         };
         if (rawProjectId) {
           entry.projectId = rawProjectId;

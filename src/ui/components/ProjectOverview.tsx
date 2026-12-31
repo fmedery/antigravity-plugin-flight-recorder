@@ -57,7 +57,12 @@ import {
 } from "./ModelBreakdown";
 import { OpenChatIcon } from "./OpenChatIcon";
 import { PluginSkillLeaderboard } from "./PluginSkillLeaderboard";
-import { RunStatusBadge } from "./RunStatusBadge";
+import {
+  LifecycleFilterBar,
+  matchesLifecycleFilter,
+  RunStatusBadge,
+  type ChatLifecycleFilter
+} from "./RunStatusBadge";
 
 function chatRowTitleTooltip(chat: ConversationSummary): string {
   if (
@@ -695,6 +700,10 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<ProjectSort>("lastActivityMs");
   const [modelBasis, setModelBasis] = useState<ModelShareBasis>("tokens");
+  const [chatLifecycleFilter, setChatLifecycleFilter] =
+    useState<ChatLifecycleFilter>("all");
+  const [projectLifecycleFilter, setProjectLifecycleFilter] =
+    useState<ChatLifecycleFilter>("all");
 
   const effectivePlan = billingPlan ?? dashboard.billingPlan ?? "payg";
   const quotaMode = isQuotaBillingPlan(effectivePlan);
@@ -704,6 +713,26 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
   const tabIdPrefix = `home-tab-${rawTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const projectsTitleId = `${tabIdPrefix}-projects-title`;
   const outsideTitleId = `${tabIdPrefix}-outside-title`;
+
+  const { activeRecentChatCount, inactiveRecentChatCount, filteredRecentChats } =
+    useMemo(() => {
+      let active = 0;
+      let inactive = 0;
+      for (const c of dashboard.recentChats) {
+        if (c.lifecycleStatus === "archived" || c.lifecycleStatus === "deleted") {
+          inactive += 1;
+        } else {
+          active += 1;
+        }
+      }
+      return {
+        activeRecentChatCount: active,
+        inactiveRecentChatCount: inactive,
+        filteredRecentChats: dashboard.recentChats.filter((c) =>
+          matchesLifecycleFilter(c.lifecycleStatus, chatLifecycleFilter)
+        )
+      };
+    }, [dashboard.recentChats, chatLifecycleFilter]);
 
   const workspaceProjects = useMemo(
     () => dashboard.projects.filter((p) => !isVirtualProjectPath(p.projectPath)),
@@ -733,11 +762,27 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
     p.topTools.some((t) => t.toLowerCase().includes(q)) ||
     ((p.swarmCount ?? 0) > 0 && q.length >= 2 && "swarm".includes(q));
 
+  const { activeWorkspaceCount, inactiveWorkspaceCount } = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const p of workspaceProjects) {
+      if (p.lifecycleStatus === "archived" || p.lifecycleStatus === "deleted") {
+        inactive += 1;
+      } else {
+        active += 1;
+      }
+    }
+    return { activeWorkspaceCount: active, inactiveWorkspaceCount: inactive };
+  }, [workspaceProjects]);
+
   const filteredProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const byLifecycle = workspaceProjects.filter((p) =>
+      matchesLifecycleFilter(p.lifecycleStatus, projectLifecycleFilter)
+    );
     const list = q
-      ? workspaceProjects.filter((p) => matchesProjectQuery(p, q))
-      : workspaceProjects;
+      ? byLifecycle.filter((p) => matchesProjectQuery(p, q))
+      : byLifecycle;
 
     return [...list].sort((a, b) => {
       if (sortBy === "cost") {
@@ -762,7 +807,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
       if (sortBy === "chats") return b.chatCount - a.chatCount;
       return b.lastActivityMs - a.lastActivityMs;
     });
-  }, [workspaceProjects, query, sortBy, quotaMode]);
+  }, [workspaceProjects, query, sortBy, quotaMode, projectLifecycleFilter]);
 
   const filteredNonProjects = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -885,7 +930,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
     return (
       <tr
         key={makeProjectKey(p.projectPath, p.hostId)}
-        className="clickable"
+        className={`clickable${p.lifecycleStatus === "deleted" ? " chat-row-deleted" : ""}`}
         onClick={() => onSelectProject(p.projectPath, p.hostId)}
       >
         <td>
@@ -894,16 +939,26 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
               fontWeight: 600,
               display: "flex",
               alignItems: "center",
-              gap: 6
+              gap: 6,
+              flexWrap: "wrap"
             }}
           >
-            <span>{p.projectName}</span>
+            <span className="chat-title-text">{p.projectName}</span>
             {isRemoteHost(p.hostId) && (
               <span className="badge badge-host">
                 {renderHostDot(p.hostId)}
                 SSH · {p.hostId}
               </span>
             )}
+            <RunStatusBadge
+              lifecycleStatus={p.lifecycleStatus}
+              archivedTitle="All chats in this project are archived"
+              deletedTitle={
+                p.isPathMissing
+                  ? "Project folder deleted from disk — historical telemetry preserved"
+                  : "All chats in this project were deleted in Antigravity — historical telemetry preserved"
+              }
+            />
             {isStandaloneConversationsProject(p.projectPath) && (
               <BadgeInfoTip
                 idPrefix={`proj-standalone-${p.hostId ?? "local"}`}
@@ -1287,6 +1342,13 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                   All Tracked Projects
                 </span>
                 <div className="panel-controls">
+                  <LifecycleFilterBar
+                    value={projectLifecycleFilter}
+                    onChange={setProjectLifecycleFilter}
+                    activeCount={activeWorkspaceCount}
+                    inactiveCount={inactiveWorkspaceCount}
+                    entityLabel="projects"
+                  />
                   <input
                     type="text"
                     className="input-field input-field-sm"
@@ -1359,6 +1421,19 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                             </span>
                           ) : workspaceProjects.length === 0 ? (
                             "No workspace projects found."
+                          ) : projectLifecycleFilter !== "all" ? (
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                              <span>
+                                No {projectLifecycleFilter} workspace projects match.
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setProjectLifecycleFilter("all")}
+                              >
+                                Show all
+                              </button>
+                            </span>
                           ) : (
                             "No matching projects found."
                           )}
@@ -1489,6 +1564,12 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
           <div className="panel">
             <div className="panel-header">
               <span className="panel-title">Recent Chats Across All Projects</span>
+              <LifecycleFilterBar
+                value={chatLifecycleFilter}
+                onChange={setChatLifecycleFilter}
+                activeCount={activeRecentChatCount}
+                inactiveCount={inactiveRecentChatCount}
+              />
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -1512,10 +1593,21 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {dashboard.recentChats.length === 0 ? (
+                  {filteredRecentChats.length === 0 ? (
                     <tr>
                       <td colSpan={5} style={{ color: "var(--txt-tertiary)", padding: 14 }}>
-                        {timeRange !== "all" ? (
+                        {chatLifecycleFilter !== "all" ? (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <span>No {chatLifecycleFilter} chats in this window.</span>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setChatLifecycleFilter("all")}
+                            >
+                              Show all
+                            </button>
+                          </span>
+                        ) : timeRange !== "all" ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                             <span>No chats recorded in {activeRangeLabel.toLowerCase()}.</span>
                             {onTimeRangeChange && (
@@ -1534,7 +1626,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    dashboard.recentChats.slice(0, 20).map((c: ConversationSummary) => {
+                    filteredRecentChats.slice(0, 20).map((c: ConversationSummary) => {
                       const cTok =
                         c.tokens.inputTokens +
                         c.tokens.cacheReadTokens +
@@ -1545,7 +1637,7 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                       return (
                         <tr
                           key={c.conversationId}
-                          className="clickable"
+                          className={`clickable${c.lifecycleStatus === "deleted" ? " chat-row-deleted" : ""}`}
                           onClick={() => onSelectChat(c.conversationId)}
                         >
                           <td>
@@ -1590,8 +1682,13 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
                                 )}
                                 {c.title}
                               </div>
-                              <RunStatusBadge runStatus={c.runStatus} />
-                              {onOpenConversation && !isRemoteHost(c.hostId) && (
+                              <RunStatusBadge
+                                runStatus={c.runStatus}
+                                lifecycleStatus={c.lifecycleStatus}
+                              />
+                              {onOpenConversation &&
+                                !isRemoteHost(c.hostId) &&
+                                c.lifecycleStatus !== "deleted" && (
                                 <button
                                   type="button"
                                   className="chat-jump-btn"
@@ -1744,7 +1841,7 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
 
   return (
     <tr
-      className={isSubagent ? "clickable subagent-row" : "clickable"}
+      className={`${isSubagent ? "clickable subagent-row" : "clickable"}${chat.lifecycleStatus === "deleted" ? " chat-row-deleted" : ""}`}
       onClick={() => onSelect(chat.conversationId)}
     >
       <td style={isSubagent ? { paddingLeft: 22 } : undefined}>
@@ -1783,8 +1880,13 @@ const ProjectChatRow: React.FC<ProjectChatRowProps> = ({
             )}
             {chat.title}
           </div>
-          <RunStatusBadge runStatus={chat.runStatus} />
-          {onOpenConversation && !isRemoteHost(chat.hostId) && (
+          <RunStatusBadge
+            runStatus={chat.runStatus}
+            lifecycleStatus={chat.lifecycleStatus}
+          />
+          {onOpenConversation &&
+            !isRemoteHost(chat.hostId) &&
+            chat.lifecycleStatus !== "deleted" && (
             <button
               type="button"
               className="chat-jump-btn"
@@ -2027,6 +2129,8 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   const [expandedChatIds, setExpandedChatIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [chatLifecycleFilter, setChatLifecycleFilter] =
+    useState<ChatLifecycleFilter>("all");
   const rawTabId = useId();
   const tabIdPrefix = `proj-tab-${rawTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
@@ -2060,12 +2164,34 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
     [detail.chats]
   );
 
+  const { activeRootCount, inactiveRootCount, filteredGroupedChats } = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const g of groupedChats) {
+      if (
+        g.root.lifecycleStatus === "archived" ||
+        g.root.lifecycleStatus === "deleted"
+      ) {
+        inactive += 1;
+      } else {
+        active += 1;
+      }
+    }
+    return {
+      activeRootCount: active,
+      inactiveRootCount: inactive,
+      filteredGroupedChats: groupedChats.filter((g) =>
+        matchesLifecycleFilter(g.root.lifecycleStatus, chatLifecycleFilter)
+      )
+    };
+  }, [groupedChats, chatLifecycleFilter]);
+
   const expandableIds = useMemo(
     () =>
-      groupedChats
+      filteredGroupedChats
         .filter((g) => g.subagents.length > 0)
         .map((g) => g.root.conversationId),
-    [groupedChats]
+    [filteredGroupedChats]
   );
   const allSubagentsExpanded =
     expandableIds.length > 0 &&
@@ -2109,6 +2235,15 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
           {isRemoteProject && (
             <span className="badge badge-host">SSH · {s.hostId}</span>
           )}
+          <RunStatusBadge
+            lifecycleStatus={s.lifecycleStatus}
+            archivedTitle="All chats in this project are archived"
+            deletedTitle={
+              s.isPathMissing
+                ? "Project folder deleted from disk — historical telemetry preserved"
+                : "All chats in this project were deleted in Antigravity — historical telemetry preserved"
+            }
+          />
           {isStandaloneConversationsProject(s.projectPath) && (
             <BadgeInfoTip
               idPrefix="proj-detail-standalone"
@@ -2125,6 +2260,13 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
         <div style={{ fontSize: 12, color: "var(--txt-tertiary)" }}>
           {projectSubtitle(s.projectPath)}
         </div>
+        {(s.isPathMissing || s.lifecycleStatus === "deleted") && (
+          <div className="panel db-only-notice" style={{ marginTop: 10 }}>
+            {s.isPathMissing
+              ? "Project folder no longer exists on disk. Recorded telemetry is preserved here as read-only history."
+              : "All conversations in this project were deleted in Antigravity. Recorded telemetry is preserved here as read-only history."}
+          </div>
+        )}
       </div>
 
       <TimeRangeBar
@@ -2599,10 +2741,14 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
               />
             )}
 
-            {usageSubtab === "files" && (
+            {usageSubtab === "files" && (() => {
+              const canOpenLocalFiles = Boolean(
+                onOpenFile && !isRemoteProject && !s.isPathMissing
+              );
+              return (
               <div className="panel">
                 <div className="panel-caption">
-                  Files touched in this project (<code>r</code> read · <code>e</code> edit · <code>c</code> create) — Context Carry is total tokens added and re-read in later steps.{onOpenFile && !isRemoteProject ? " Click a path to open it." : ""}
+                  Files touched in this project (<code>r</code> read · <code>e</code> edit · <code>c</code> create) — Context Carry is total tokens added and re-read in later steps.{canOpenLocalFiles ? " Click a path to open it." : s.isPathMissing ? " Project folder no longer exists on disk — file links are disabled." : ""}
                 </div>
                 <div className="table-wrap">
                   <table className="data-table">
@@ -2646,7 +2792,7 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                         detail.filesTouched.map((f) => (
                           <tr key={f.path}>
                             <td>
-                              {onOpenFile && !isRemoteProject ? (
+                              {canOpenLocalFiles && onOpenFile ? (
                                 <button
                                   type="button"
                                   onClick={() => onOpenFile(f.path)}
@@ -2666,9 +2812,11 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                                 <span
                                   style={{ fontFamily: "monospace" }}
                                   title={
-                                    isRemoteProject
-                                      ? "Remote host path — cannot open in local file viewer"
-                                      : undefined
+                                    s.isPathMissing
+                                      ? "Project folder no longer exists on disk"
+                                      : isRemoteProject
+                                        ? "Remote host path — cannot open in local file viewer"
+                                        : undefined
                                   }
                                 >
                                   {f.path}
@@ -2697,7 +2845,8 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         )}
 
@@ -2713,23 +2862,33 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
                     color: "var(--txt-tertiary)"
                   }}
                 >
-                  {groupedChats.length} root · {s.subagentCount} subagents
+                  {chatLifecycleFilter === "all"
+                    ? `${groupedChats.length} root · ${s.subagentCount} subagents`
+                    : `Showing ${filteredGroupedChats.length} of ${groupedChats.length} root`}
                 </span>
               </div>
-              {s.subagentCount > 0 && expandableIds.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={toggleAllSubagents}
-                >
-                  {allSubagentsExpanded
-                    ? "Collapse all subagents"
-                    : `Expand all subagents (${s.subagentCount})`}
-                </button>
-              )}
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <LifecycleFilterBar
+                  value={chatLifecycleFilter}
+                  onChange={setChatLifecycleFilter}
+                  activeCount={activeRootCount}
+                  inactiveCount={inactiveRootCount}
+                />
+                {s.subagentCount > 0 && expandableIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={toggleAllSubagents}
+                  >
+                    {allSubagentsExpanded
+                      ? "Collapse all subagents"
+                      : `Expand all subagents (${s.subagentCount})`}
+                  </button>
+                )}
+              </div>
             </div>
             <ProjectChatsTable
-              groups={groupedChats}
+              groups={filteredGroupedChats}
               pricingRules={pricingRules}
               billingPlan={billingPlan}
               scopeTotalTokens={totalTokens}

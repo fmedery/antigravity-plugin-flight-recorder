@@ -12,6 +12,7 @@ import {
 import { pathBaseName } from "../shared/paths.js";
 import { isVirtualProjectPath, UNASSIGNED_PROJECT_PATH } from "../shared/projects.js";
 import type {
+  ChatLifecycleStatus,
   ChildConversationLink,
   ConversationTitleSource,
   DiagnosticFinding,
@@ -584,6 +585,11 @@ function parseRunStatus(val: unknown, isStaleSnapshot: boolean): RunStatus {
   return "idle";
 }
 
+function parseLifecycleStatus(val: unknown): ChatLifecycleStatus {
+  if (val === "archived" || val === "deleted") return val;
+  return "active";
+}
+
 function parseSwarmRole(val: unknown): SwarmRole | null {
   return val === "coordinator" || val === "worker" ? val : null;
 }
@@ -851,6 +857,7 @@ function importSingleSnapshot(
         responseTokens: toNullableNumber(r.response_tokens),
         compactionCount: toFiniteNumber(r.compaction_count),
         runStatus: parseRunStatus(r.run_status, isStaleSnapshot),
+        lifecycleStatus: parseLifecycleStatus(r.lifecycle_status),
         dbMtimeMs: toFiniteNumber(r.db_mtime_ms),
         dbWalSize: toFiniteNumber(r.db_wal_size),
         activeMs: toFiniteNumber(r.active_ms),
