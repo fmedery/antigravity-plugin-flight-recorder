@@ -14,6 +14,7 @@ import {
 } from "../../shared/pricing";
 import { isStandaloneConversationsProject } from "../../shared/projects";
 import { fmtDateSpan, fmtDuration, fmtK, fmtPct, fmtUsdCompact } from "../format";
+import { BadgeInfoTip } from "./BadgeInfoTip";
 import { KpiHelpTip } from "./KpiHelpTip";
 import { KpiInfoTip, type KpiInfoFact } from "./KpiInfoTip";
 import { KpiStatusPill } from "./KpiStatusPill";
@@ -201,21 +202,32 @@ export const ChatDetailView: React.FC<Props> = ({
             )}
             <RunStatusBadge runStatus={s.runStatus} />
             {isSwarmCoordinator && (
-              <span
-                className="badge badge-swarm"
+              <BadgeInfoTip
+                idPrefix="chat-hdr-swarm-coord"
+                badgeVariant="swarm"
+                label="Swarm Coordinator"
                 title={
                   s.swarmTitle
-                    ? `Swarm: ${s.swarmTitle}`
-                    : "Swarm coordinator session"
+                    ? `Swarm Coordinator · ${s.swarmTitle}`
+                    : "Swarm Coordinator"
                 }
-              >
-                Swarm Coordinator
-              </span>
+                meaning="Orchestrates parallel Swarm workers via the shared message board."
+                impactLead="Isolates worker context"
+                impactTone="positive"
+                impact="— heavy coding and research run in separate worker windows instead of bloating this chat."
+              />
             )}
             {isSwarmWorker && (
-              <span className="badge badge-swarm">
-                Swarm Worker{s.subagentRole ? ` · ${s.subagentRole}` : ""}
-              </span>
+              <BadgeInfoTip
+                idPrefix="chat-hdr-swarm-worker"
+                badgeVariant="swarm"
+                label={`Swarm Worker${s.subagentRole ? ` · ${s.subagentRole}` : ""}`}
+                title="Swarm Worker Session"
+                meaning="Child agent executing a scoped brief posted by a Swarm coordinator."
+                impactLead="Dedicated context window"
+                impactTone="positive"
+                impact="— keeps exploratory file reads and edits isolated from the coordinator and sibling workers."
+              />
             )}
             {isSwarmWorker && s.parentConversationId && (
               <button
@@ -232,7 +244,16 @@ export const ChatDetailView: React.FC<Props> = ({
               </span>
             ))}
             {s.hasLiveHooks && (
-              <span className="badge badge-success">Live Hooks</span>
+              <BadgeInfoTip
+                idPrefix="chat-hdr-live-hooks"
+                badgeVariant="success"
+                label="Live Hooks"
+                title="Live Lifecycle Hooks"
+                meaning="Captured real-time tool start/finish timestamps and status events from Antigravity lifecycle hooks."
+                impactLead="Higher timing precision"
+                impactTone="positive"
+                impact="— improves parallel tool overlap detection and active wall-time accuracy."
+              />
             )}
             {detail.subagents.length > 0 && (
               <button

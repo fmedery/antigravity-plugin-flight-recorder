@@ -346,7 +346,10 @@ select {
 
 .kpi-grid:has([interestfor]:is(:interest-source, .interest-source)) [interestfor],
 .home-stat-strip:has([interestfor]:is(:interest-source, .interest-source)) [interestfor],
-.insight-rows:has([interestfor]:is(:interest-source, .interest-source)) [interestfor] {
+.insight-rows:has([interestfor]:is(:interest-source, .interest-source)) [interestfor],
+.wf-turn-row:has([interestfor]:is(:interest-source, .interest-source)) [interestfor],
+.wf-turn-body:has([interestfor]:is(:interest-source, .interest-source)) [interestfor],
+table.data-table:has([interestfor]:is(:interest-source, .interest-source)) [interestfor] {
   --interest-delay-start: 0s;
 }
 
@@ -516,6 +519,18 @@ select {
 .kpi-help-row strong {
   color: var(--txt-primary);
   font-weight: 600;
+}
+
+.kpi-help-row strong.badge-tip-lead.is-positive {
+  color: var(--txt-success);
+}
+
+.kpi-help-row strong.badge-tip-lead.is-warning {
+  color: var(--txt-warning);
+}
+
+.kpi-help-row strong.badge-tip-lead.is-negative {
+  color: var(--txt-danger);
 }
 
 .kpi-help-impact {
@@ -1108,9 +1123,68 @@ select {
   outline-offset: 2px;
 }
 
+.badge.badge-info-tip {
+  font-family: inherit;
+  border: 1px solid color-mix(in oklab, currentColor 24%, transparent);
+  cursor: help;
+  transition: border-color 0.12s ease, filter 0.12s ease;
+  --interest-delay-start: 0.15s;
+  interest-delay-start: var(--interest-delay-start);
+  --interest-delay-end: 0.12s;
+  interest-delay-end: var(--interest-delay-end);
+}
+
+.badge-neutral.badge-info-tip {
+  border-color: var(--bdr-secondary);
+}
+
+.badge.badge-info-tip:hover {
+  border-color: color-mix(in oklab, currentColor 55%, transparent);
+  filter: brightness(1.06);
+}
+
+.badge.badge-info-tip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.wf-metric-tip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 0 1px;
+  margin: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px dashed color-mix(in oklab, currentColor 42%, var(--bdr-primary));
+  font: inherit;
+  color: inherit;
+  cursor: help;
+  transition: border-color 0.12s ease, color 0.12s ease;
+  --interest-delay-start: 0.15s;
+  interest-delay-start: var(--interest-delay-start);
+  --interest-delay-end: 0.12s;
+  interest-delay-end: var(--interest-delay-end);
+}
+
+.wf-metric-tip:hover {
+  border-bottom-color: currentColor;
+}
+
+.wf-metric-tip:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.wf-metric-tip-carry {
+  color: var(--txt-info);
+}
+
 @media (forced-colors: active) {
   .badge.kpi-status-pill,
-  .badge.kpi-delta-pill {
+  .badge.kpi-delta-pill,
+  .badge.badge-info-tip {
     border: 1px solid CanvasText;
   }
 }
@@ -1547,6 +1621,25 @@ table.data-table tbody tr.subagent-row:hover {
   min-width: 0;
 }
 
+.wf-row-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wf-row-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 .wf-track {
   flex: 1;
   min-width: 90px;
@@ -1960,6 +2053,23 @@ table.data-table tbody tr.err-detail-row:hover {
   flex: 1 1 240px;
 }
 
+.wf-turn-toggle {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wf-turn-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 .wf-turn-prompt {
   color: var(--txt-secondary);
   font-weight: 400;
@@ -2343,6 +2453,7 @@ table.data-table tbody tr.err-detail-row:hover {
 .wf-step-detail-metrics {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   font-size: 12px;
   flex-shrink: 0;

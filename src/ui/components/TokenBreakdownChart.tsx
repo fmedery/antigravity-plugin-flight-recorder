@@ -3,6 +3,7 @@ import type { BillingPlanId, PlannerStepRecord } from "../../shared/types";
 import { isQuotaBillingPlan } from "../../shared/pricing";
 import { fmtK, fmtPct, fmtUsd } from "../format";
 import { buildModelColorMap, getModelColor } from "../modelColors";
+import { BadgeInfoTip } from "./BadgeInfoTip";
 
 interface Props {
   plannerSteps: PlannerStepRecord[];
@@ -499,11 +500,30 @@ export const TokenBreakdownChart: React.FC<Props> = ({
             </strong>
             <span className="badge badge-neutral">{activeStep.model}</span>
             {activeStep.isCompaction && (activeStep.compactedTokens ?? 0) > 0 ? (
-              <span className="badge badge-danger">
-                Compacted -{fmtK(activeStep.compactedTokens!)}
-              </span>
+              <BadgeInfoTip
+                idPrefix={`tok-compact-${activeStep.stepIndex}`}
+                badgeVariant="danger"
+                label={`Compacted -${fmtK(activeStep.compactedTokens!)}`}
+                title="Context Window Compaction"
+                meaning={`Trimmed ~${fmtK(activeStep.compactedTokens!)} tokens when the conversation approached its context ceiling.`}
+                impactLead="Frees window space, resets cache"
+                impactTone="warning"
+                impact="— prevents context overflow, though re-reading trimmed files or skills costs fresh input tokens."
+              />
             ) : activeStep.isCacheMiss ? (
-              <span className="badge badge-warning">Cache Miss</span>
+              <BadgeInfoTip
+                idPrefix={`tok-miss-${activeStep.stepIndex}`}
+                badgeVariant="warning"
+                label="Cache Miss"
+                title="Prompt Cache Miss"
+                meaning={
+                  activeStep.cacheMissCause ||
+                  "Prior context expired (~4–5m idle), switched models, or reset on this step."
+                }
+                impactLead="Higher cost & latency"
+                impactTone="warning"
+                impact="— history was re-prefilled as uncached input rather than discounted cache reads."
+              />
             ) : null}
             <span style={{ color: "var(--txt-secondary)" }}>
               {activeStep.attributedSummary}
@@ -584,24 +604,42 @@ export const TokenBreakdownChart: React.FC<Props> = ({
             {layout.peakContext > 0 && (() => {
               const peakRatio = layout.peakContext / layout.ceilingTokens;
               const peakPct = Math.round(peakRatio * 100);
-              const peakBadgeTone =
+              const peakVariant =
                 peakRatio >= 0.95
-                  ? "badge-danger"
+                  ? "danger"
                   : peakRatio >= 0.8
-                    ? "badge-warning"
-                    : "badge-neutral";
+                    ? "warning"
+                    : "neutral";
+              const peakLabel = `Peak: ${fmtK(layout.peakContext)} (${peakPct}% of ${fmtK(layout.ceilingTokens)} ceiling${
+                layout.latestHeadroom !== null
+                  ? ` · ${fmtK(layout.latestHeadroom)} headroom`
+                  : ""
+              })`;
               return (
-                <span
-                  className={`badge ${peakBadgeTone}`}
-                  title={`Calibrated ceiling: ${fmtK(layout.ceilingTokens)} (80% warning at ${fmtK(layout.warningTokens)})`}
-                >
-                  Peak: {fmtK(layout.peakContext)} ({peakPct}% of{" "}
-                  {fmtK(layout.ceilingTokens)} ceiling
-                  {layout.latestHeadroom !== null
-                    ? ` · ${fmtK(layout.latestHeadroom)} headroom`
-                    : ""}
-                  )
-                </span>
+                <BadgeInfoTip
+                  idPrefix="tok-peak-ceiling"
+                  badgeVariant={peakVariant}
+                  label={peakLabel}
+                  title="Peak Context vs. Ceiling"
+                  meaning={`Reached ${fmtK(layout.peakContext)} against a calibrated ${fmtK(layout.ceilingTokens)} context ceiling (80% warning at ${fmtK(layout.warningTokens)}).`}
+                  impactLead={
+                    peakRatio >= 0.8
+                      ? "Near compaction threshold"
+                      : "Healthy context headroom"
+                  }
+                  impactTone={
+                    peakRatio >= 0.95
+                      ? "negative"
+                      : peakRatio >= 0.8
+                        ? "warning"
+                        : "positive"
+                  }
+                  impact={
+                    peakRatio >= 0.8
+                      ? "— crossing 80–95% degrades recall and risks context compaction."
+                      : "— staying below 80% preserves recall and avoids forced compaction."
+                  }
+                />
               );
             })()}
           </div>

@@ -11119,6 +11119,7 @@ function sanitizePreviewText(input, maxChars) {
 }
 
 // src/shared/errorTriage.ts
+var SANDBOX_EXPLANATION = "The command hit a Google Antigravity terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.";
 function explainToolError(errorText, _toolName) {
   let combined = (errorText || "").trim();
   return combined ? /plan mode is on|plan mode is read-only|exit_plan_mode/i.test(combined) ? {
@@ -11133,7 +11134,7 @@ function explainToolError(errorText, _toolName) {
     combined
   ) ? {
     title: "Blocked by sandbox",
-    explanation: "The command hit a terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.",
+    explanation: SANDBOX_EXPLANATION,
     isAntigravityInternal: !0
   } : /target.*not found|could not find.*target|no match found|multiple occurrences|file has been modified|whitespace mismatch/i.test(
     combined
@@ -11182,17 +11183,55 @@ function lines(text) {
 `).split(`
 `).map((l) => l.trim()).filter(Boolean);
 }
-function normalizeForSearch(message) {
-  return redactSecrets(message).replace(/\[REDACTED\]/g, " ").replace(/'[^']{0,200}'|"[^"]{0,200}"|`[^`]{0,200}`/g, " ").replace(/(?:[A-Za-z]:)?[\w.@~+-]*(?:[\\/][\w.@~+-]+)+[\\/]?(?::\d+)*/g, " ").replace(/\b[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|rb|json|md|css|html)\b/g, " ").replace(/\(\d+,\d+\)|:\d+:\d+|:\d+\b/g, " ").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, " ").replace(/\b0x[0-9a-f]+\b/gi, " ").replace(/[{}[\]()<>;,]+/g, " ").replace(/[.:!?]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+var MAX_SEARCH_QUERY_CHARS = 420;
+function clipSearchQuery(text, max = MAX_SEARCH_QUERY_CHARS) {
+  let t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  let sliced = t.slice(0, max), lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > max * 0.5 ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+function sanitizeErrorForSearch(message) {
+  let raw = (message || "").trim(), wasTruncated = /(?:\.{3}|…)$/.test(raw), cleaned = redactSecrets(raw).replace(/\[REDACTED\]+\]*/g, " ").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, " ").replace(
+    /(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]*?((?:\.git|node_modules)\/[^\s"'`<>:;,)]+)/g,
+    "$1"
+  ).replace(
+    /\b[A-Za-z]:\\[^\s"'`<>:;,)]*?((?:\.git|node_modules)\\[^\s"'`<>:;,)]+)/g,
+    "$1"
+  ).replace(/(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]+/g, " ").replace(/\b[A-Za-z]:\\[^\s"'`<>:;,)]+/g, " ").replace(/(['"`])\s*\1/g, " ").replace(/\s+/g, " ").trim();
+  if (wasTruncated) {
+    cleaned = cleaned.replace(/(?:\.{3}|…)+$/, "").trim();
+    let words = cleaned.split(/\s+/).filter(Boolean);
+    words.length >= 5 && (words.pop(), cleaned = words.join(" "));
+  }
+  return clipSearchQuery(cleaned, MAX_SEARCH_QUERY_CHARS);
+}
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function buildQuery(prefix, message) {
-  let body = normalizeForSearch(message);
-  return body.split(" ").filter((w) => /[a-z]{2,}/i.test(w)).length < 2 ? null : clip(`${prefix} ${body}`.trim(), 120).replace(/…$/, "");
+  let body = sanitizeErrorForSearch(message);
+  if (body.split(" ").filter((w) => /[a-z]{2,}/i.test(w)).length < 2) return null;
+  let p = prefix.trim(), combined = !p || !/\s/.test(p) && new RegExp(`\\b${escapeRegExp(p)}\\b`, "i").test(body) || new RegExp(`^${escapeRegExp(p)}\\b`, "i").test(body) ? body : `${p} ${body}`;
+  return clipSearchQuery(combined, MAX_SEARCH_QUERY_CHARS);
+}
+var ANTIGRAVITY_SEARCH_PREFIX = "Google Antigravity";
+function withAntigravitySearchContext(query, subContext) {
+  if (!query) return null;
+  let cleaned = query.trim();
+  if (!cleaned) return null;
+  /^antigravity\b/i.test(cleaned) && (cleaned = cleaned.replace(/^antigravity\s*/i, "").trim());
+  let hasGoogleAntigravity = /\bgoogle\s+antigravity\b/i.test(cleaned), parts = [];
+  return hasGoogleAntigravity || parts.push(ANTIGRAVITY_SEARCH_PREFIX), subContext && ((subContext === "sandbox" ? /\bsandbox\b/i : subContext === "MCP" ? /\bmcp\b/i : /\bpre-tool\s+hook\b/i).test(cleaned) || parts.push(subContext)), parts.length === 0 ? clipSearchQuery(cleaned, MAX_SEARCH_QUERY_CHARS) : clipSearchQuery(`${parts.join(" ")} ${cleaned}`, MAX_SEARCH_QUERY_CHARS);
 }
 function looksSearchable(line) {
   return /\b(?:E[A-Z]{3,}[A-Z0-9_]*|ERR_[A-Z0-9_]+|[A-Z]{2,5}-?\d{3,5}|[A-Z][a-zA-Z]+(?:Error|Exception))\b/.test(
     line
   ) || /^(?:fatal|panic|error):/i.test(line);
+}
+function looksSearchableToolError(text) {
+  return looksSearchable(text) || /\b(?:401|403|404|408|409|422|429|500|502|503|504|unauthorized|unauthenticated|forbidden|rate limit|quota exceeded|resource_exhausted|token expired|invalid[_\s]+(?:grant|token|api[_\s]*key)|transport closed|connection refused|timed out|timeout|permission denied|operation not permitted)\b/i.test(
+    text
+  );
 }
 var WRAPPERS = /* @__PURE__ */ new Set(["sudo", "time", "env", "nohup", "exec", "npx", "bunx", "pnpx", "xargs"]), PASS_THROUGH = /* @__PURE__ */ new Set([
   "head",
@@ -11297,6 +11336,11 @@ function parseCommandResult(body) {
   let idx = text.search(/Command output:\s*\n?/), output = idx >= 0 ? text.slice(idx).replace(/^Command output:\s*\n?/, "") : "";
   return { exitCode: Number(m[1]), output };
 }
+function hasCommandSandboxNotice(body) {
+  let text = (body || "").replace(/\r\n?/g, `
+`), idx = text.search(/Command output:\s*\n?/), preamble = idx >= 0 ? text.slice(0, idx) : text;
+  return /\bsandbox errors?\b|\bbypasssandbox\b/i.test(preamble);
+}
 function extractTypeScript(output) {
   let re = /^(.*?)(?:\s*[-:]\s*)?error (TS\d+):\s*(.+)$/gm, hits = [], m;
   for (; (m = re.exec(output)) && hits.length < 50; )
@@ -11308,7 +11352,7 @@ function extractTypeScript(output) {
     headline: `TypeScript ${h.code}: ${clip(h.msg, 130)}${more}`,
     detail: h.loc ? clip(h.loc, 160) : null,
     explanation: "The TypeScript compiler found type errors, so the build or test run stopped before running anything.",
-    searchQuery: buildQuery(`TypeScript ${h.code}`, h.msg)
+    searchQuery: buildQuery("TypeScript", `error ${h.code}: ${h.msg}`)
   };
 }
 function extractEslint(output) {
@@ -11320,19 +11364,21 @@ function extractEslint(output) {
     headline: `ESLint ${m[2]}: ${clip(m[1], 120)}`,
     detail: total ? `${total[1]} problem(s) reported` : null,
     explanation: "The linter reported rule violations and exited with a failure code.",
-    searchQuery: `eslint ${m[2]}`
+    searchQuery: buildQuery(`eslint ${m[2]}`, m[1]) ?? `eslint ${m[2]}`
   };
 }
 function extractNpm(output) {
   let code = output.match(/npm (?:ERR!|error) code (\S+)/);
   if (!code) return null;
-  let msg = lines(output).map((l) => l.match(/^npm (?:ERR!|error) (?!code\b)(.+)$/)?.[1]?.trim()).find((l) => !!(l && /[a-z]{3,}/i.test(l)));
+  let errLines = lines(output).map((l) => l.match(/^npm (?:ERR!|error)\s+(.+)$/)?.[1]?.trim()).filter(
+    (l) => !!(l && /[a-z]{3,}/i.test(l) && !/^A complete log of this run/i.test(l))
+  ), msg = errLines.find((l) => !/^code\b/i.test(l)), fullNpmMsg = errLines.slice(0, 4).join(" ");
   return {
     kind: "npm",
     headline: `npm error ${code[1]}${msg ? `: ${clip(msg, 120)}` : ""}`,
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`npm ${code[1]}`, msg ?? "") ?? `npm error ${code[1]}`
+    searchQuery: buildQuery("npm ERR!", fullNpmMsg || `code ${code[1]}`) ?? `npm error ${code[1]}`
   };
 }
 function extractPython(output) {
@@ -11341,13 +11387,13 @@ function extractPython(output) {
     (l) => /^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Warning)\b(?::|$)/.test(l)
   ), last = all[all.length - 1];
   if (!last) return null;
-  let [cls, ...rest] = last.split(":"), msg = rest.join(":").trim();
+  let [cls] = last.split(":");
   return {
     kind: "python",
     headline: clip(last, 150),
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`python ${cls}`, msg) ?? `python ${cls}`
+    searchQuery: buildQuery("python", last) ?? `python ${cls}`
   };
 }
 function extractNode(output) {
@@ -11355,13 +11401,13 @@ function extractNode(output) {
     /^(?:Uncaught\s+)?((?:[A-Z][a-zA-Z]*)?Error)(?: \[([A-Z0-9_]+)\])?:\s*(.+)$/m
   );
   if (!m) return null;
-  let code = m[2] ?? output.match(/code:\s*'([A-Z0-9_]{4,})'/)?.[1] ?? null;
+  let code = m[2] ?? output.match(/code:\s*'([A-Z0-9_]{4,})'/)?.[1] ?? null, fullLine = `${m[1]}${code ? ` [${code}]` : ""}: ${m[3]}`;
   return {
     kind: "runtime_error",
-    headline: clip(`${m[1]}${code ? ` [${code}]` : ""}: ${m[3]}`, 150),
+    headline: clip(fullLine, 150),
     detail: null,
     explanation: null,
-    searchQuery: code ? buildQuery(`node ${code}`, m[3]) ?? `node ${code}` : buildQuery(m[1], m[3])
+    searchQuery: buildQuery("node", fullLine) ?? (code ? `node ${code}` : null)
   };
 }
 function extractGit(output) {
@@ -11371,7 +11417,7 @@ function extractGit(output) {
     headline: `git ${m[1]}: ${clip(m[2], 130)}`,
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`git ${m[1]}`, m[2])
+    searchQuery: buildQuery("", `git ${m[1]}: ${m[2]}`)
   } : null;
 }
 var NODE_TEST_NAME = /^✖ (?!failing tests:)(.+?)(?: \([\d.]+m?s\))?$/, JEST_TEST_NAME = /^✕ (.+?)(?: \(\d+ ?m?s\))?$/, PYTEST_NAME = /^FAILED (\S+)/, GO_TEST_NAME = /^--- FAIL: (\S+)/;
@@ -11444,7 +11490,8 @@ var SHELL_EXIT = {
 function expected(kind, headline, explanation, detail = null) {
   return { verdict: "expected", kind, headline, detail, explanation, searchQuery: null };
 }
-function triageCommandFailure(commandLine, exitCode, output) {
+var SANDBOX_OUTPUT_SIGNAL = /\bsandbox(?:-exec)?\b|operation not permitted|\beperm\b|read-only file system|\berofs\b|\bbypasssandbox\b|network access.*disabled/i, PERMISSION_OUTPUT_SIGNAL = /\b(?:permission denied|eacces)\b/i, SANDBOX_RELATED_FAILURE_SIGNAL = /\b(?:permission denied|eacces|enotfound|eai_again|econnrefused|enetunreach|ehostunreach|could not resolve host|could not connect|unable to access|network is unreachable|temporary failure in name resolution|failed to connect|unable to create|cannot create|cannot open|access denied|forbidden)\b/i, ANTIGRAVITY_CLI_NAMES = /* @__PURE__ */ new Set(["agy", "antigravity", "gemini-api"]);
+function triageCommandFailure(commandLine, exitCode, output, options) {
   if (exitCode === 0) return null;
   let cmd = analyzeCommand(commandLine), out = (output || "").replace(/\r\n?/g, `
 `), hasOutput = out.trim().length > 0, name = cmd.name || "command", outputLooksBroken = lines(out).some((l) => SIGNAL_LINE.test(l) && !NOT_A_SIGNAL.test(l));
@@ -11470,39 +11517,57 @@ function triageCommandFailure(commandLine, exitCode, output) {
         "The agent was checking whether something exists or is running, and it was not. This is a normal answer to the check."
       );
   }
-  let shell = SHELL_EXIT[exitCode];
-  if (shell) {
-    let missing = exitCode === 127 ? out.match(/(\S+): (?:command )?not found/)?.[1] : null;
+  let explicitSandboxOutput = SANDBOX_OUTPUT_SIGNAL.test(out), isCurlNetworkExit = name === "curl" && (exitCode === 6 || exitCode === 7), isSandboxBlock = explicitSandboxOutput || !!options?.hasSandboxNotice && (exitCode === 126 || isCurlNetworkExit || SANDBOX_RELATED_FAILURE_SIGNAL.test(out)), isPermissionBlock = !isSandboxBlock && (exitCode === 126 || PERMISSION_OUTPUT_SIGNAL.test(out)), isAntigravityCli = ANTIGRAVITY_CLI_NAMES.has(name.toLowerCase()) || /\bantigravity\b/i.test(out), cleanedRawBody = !!(options?.rawBody && hasCommandSandboxNotice(options.rawBody)) ? sanitizeErrorForSearch(options.rawBody) : "", conciseFullBodyQuery = cleanedRawBody && cleanedRawBody.length <= 390 ? buildQuery(name, options.rawBody) : null, decorateCommandTriage = (result, fallbackSignal) => {
+    if (!isSandboxBlock && !isPermissionBlock && !isAntigravityCli)
+      return result;
+    let baseQuery = conciseFullBodyQuery ?? result.searchQuery ?? (fallbackSignal ? buildQuery(name, fallbackSignal) : null) ?? buildQuery(name, result.headline), searchQuery = withAntigravitySearchContext(
+      baseQuery,
+      isSandboxBlock ? "sandbox" : void 0
+    );
     return {
-      verdict: "error",
-      kind: `exit_${exitCode}`,
-      headline: missing ? `Command not found: ${missing}` : `${shell.headline} (${name})`,
-      detail: null,
-      explanation: shell.explanation,
-      searchQuery: null
+      ...result,
+      explanation: isSandboxBlock ? result.explanation ?? SANDBOX_EXPLANATION : result.explanation,
+      searchQuery
     };
+  }, shell = SHELL_EXIT[exitCode];
+  if (shell && !(explicitSandboxOutput && (exitCode === 126 || exitCode === 127))) {
+    let missing = exitCode === 127 ? out.match(/(\S+): (?:command )?not found/)?.[1] : null, signalLine = lines(out)[0];
+    return decorateCommandTriage(
+      {
+        verdict: "error",
+        kind: `exit_${exitCode}`,
+        headline: missing ? `Command not found: ${missing}` : `${shell.headline} (${name})`,
+        detail: null,
+        explanation: isSandboxBlock ? SANDBOX_EXPLANATION : shell.explanation,
+        searchQuery: null
+      },
+      signalLine
+    );
   }
   if (name === "curl" && CURL_EXIT[exitCode])
-    return {
+    return decorateCommandTriage({
       verdict: "error",
       kind: "curl",
       headline: `curl: ${CURL_EXIT[exitCode]}`,
       detail: null,
       explanation: null,
       searchQuery: null
-    };
+    });
   let extracted = extractTypeScript(out) ?? (isTestCommand(cmd) ? extractTestFailures(out) : null) ?? extractEslint(out) ?? extractNpm(out) ?? extractPython(out) ?? (name === "git" ? extractGit(out) : null) ?? extractNode(out) ?? extractGeneric(out, name);
   if (extracted)
-    return { verdict: "error", ...extracted };
+    return ["typescript", "eslint", "tests_failed"].includes(extracted.kind) && !explicitSandboxOutput && !PERMISSION_OUTPUT_SIGNAL.test(out) ? { verdict: "error", ...extracted } : decorateCommandTriage({ verdict: "error", ...extracted });
   let tail = lines(out).slice(-2).join(" \xB7 ");
-  return {
-    verdict: "error",
-    kind: "command_failed",
-    headline: `${name} exited with code ${exitCode}`,
-    detail: tail ? clip(tail, 200) : null,
-    explanation: null,
-    searchQuery: null
-  };
+  return decorateCommandTriage(
+    {
+      verdict: "error",
+      kind: "command_failed",
+      headline: `${name} exited with code ${exitCode}`,
+      detail: tail ? clip(tail, 200) : null,
+      explanation: null,
+      searchQuery: null
+    },
+    tail || void 0
+  );
 }
 function sentenceHead(text) {
   let m = text.match(/^(.{8,160}?[.!?])(?:\s|$)/);
@@ -11517,7 +11582,7 @@ function mcpErrorText(body) {
     return null;
   }
 }
-function triageToolFailure(toolName, body) {
+function triageToolFailure(toolName, body, options) {
   let text = (mcpErrorText(body) ?? body ?? "").replace(/\s+/g, " ").trim(), prev = "";
   for (; text !== prev; )
     prev = text, text = text.replace(/^encountered error in (?:step|tool) execution\s*:\s*/i, "").trim();
@@ -11530,25 +11595,39 @@ function triageToolFailure(toolName, body) {
       explanation: null,
       searchQuery: null
     };
-  let known = explainToolError(text, toolName), hook = text.match(/^tool call denied by pre-tool hook\s*:\s*/i), body2 = hook ? text.slice(hook[0].length) : text, { headline, rest } = sentenceHead(body2);
-  if (known?.isAntigravityInternal)
+  let known = explainToolError(text, toolName), hook = text.match(/^tool call denied by pre-tool hook\s*:\s*/i), body2 = hook ? text.slice(hook[0].length) : text, { headline, rest } = sentenceHead(body2), isMcpTool = !!options?.mcpServer || toolName.startsWith("mcp_") || toolName === "call_mcp_tool" || toolName === "list_resources" || toolName === "read_resource", rawServer = options?.mcpServer ?? (toolName.startsWith("mcp_") ? toolName.slice(4).split("_")[0] : ""), mcpServerLabel = rawServer && rawServer.toLowerCase() !== "mcp" ? rawServer.split("_")[0] : "";
+  if (known?.isAntigravityInternal) {
+    let internalSearchQuery = null;
+    if (known.title === "Blocked by sandbox") {
+      let toolPrefix = isMcpTool ? mcpServerLabel : toolName;
+      internalSearchQuery = withAntigravitySearchContext(
+        buildQuery(toolPrefix, text) ?? (`${toolPrefix} operation not permitted`.trim() || "operation not permitted"),
+        "sandbox"
+      );
+    } else known.title === "Blocked by pre-tool hook" ? internalSearchQuery = withAntigravitySearchContext(
+      buildQuery("", text) ?? "denied",
+      "pre-tool hook"
+    ) : known.title === "Blocked by Plan Mode" && (internalSearchQuery = withAntigravitySearchContext(
+      buildQuery("", text) ?? "Plan mode read-only"
+    ));
     return {
       verdict: "error",
       kind: `internal_${known.title.toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_|_$/g, "")}`,
       headline: hook ? `Blocked by hook: ${headline}` : headline,
       detail: rest ? clip(rest, 220) : null,
       explanation: known.explanation,
-      searchQuery: null,
+      searchQuery: internalSearchQuery,
       internal: !0
     };
-  let prefix = toolName.startsWith("mcp_") ? toolName.replace(/^mcp_/, "").split("_")[0] : toolName;
+  }
+  let isMissingLocalPath = !isMcpTool && known?.title === "File or path not found", prefix = isMcpTool ? mcpServerLabel : toolName, baseQuery = !isMissingLocalPath && looksSearchableToolError(text) ? buildQuery(prefix, text) : null;
   return {
     verdict: "error",
     kind: "tool_error",
     headline,
     detail: rest ? clip(rest, 220) : null,
     explanation: known?.explanation ?? null,
-    searchQuery: looksSearchable(text) ? buildQuery(prefix, headline) : null
+    searchQuery: withAntigravitySearchContext(baseQuery, isMcpTool ? "MCP" : void 0)
   };
 }
 var EXPECTED_FAILURE_TAKE = /\b(?:as expected|fails? as expected|expected (?:to )?fail(?:ure|ing|s)?|(?:this|that|the) (?:failure|error) is expected|red phase|failing test first|tests? (?:should|to) fail first)\b/i;
@@ -11989,13 +12068,20 @@ async function parseTranscriptFile(transcriptPath, conversationId) {
       let resultBytes = Buffer.byteLength(body, "utf8"), estResultTokens = Math.ceil(resultBytes / 4), { isError: baseIsError, errorPreview: basePreview } = detectToolError(
         raw.status,
         body
-      ), { exitCode, output: commandOutput } = parseCommandResult(body), errorTriage = null;
+      ), classified = classifyTool(pending.toolName, pending.args, body);
+      recordSwarmToolSignals(pending.toolName, pending.args, classified);
+      let { exitCode, output: commandOutput } = parseCommandResult(body), errorTriage = null;
       if (exitCode !== null && exitCode !== 0) {
         let commandLine = typeof pending.args.CommandLine == "string" ? pending.args.CommandLine : "";
-        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput);
-      } else baseIsError && (errorTriage = triageToolFailure(pending.toolName, body));
-      let isError = errorTriage ? errorTriage.verdict === "error" : baseIsError, errorPreview = errorTriage ? basePreview ?? makePreview(body, 500) : basePreview, classified = classifyTool(pending.toolName, pending.args, body);
-      recordSwarmToolSignals(pending.toolName, pending.args, classified), classified.targetPath && candidatePaths.push(classified.targetPath);
+        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput, {
+          hasSandboxNotice: hasCommandSandboxNotice(body),
+          rawBody: body
+        });
+      } else baseIsError && (errorTriage = triageToolFailure(pending.toolName, body, {
+        mcpServer: classified.mcpServer
+      }));
+      let isError = errorTriage ? errorTriage.verdict === "error" : baseIsError, errorPreview = errorTriage ? basePreview ?? makePreview(body, 500) : basePreview;
+      classified.targetPath && candidatePaths.push(classified.targetPath);
       for (let hint of classified.commandPathHints) candidatePaths.push(hint);
       toolCalls.push({
         stepIndex,
@@ -12081,7 +12167,7 @@ function loadDatabaseSync2() {
     process.emitWarning = origEmit;
   }
 }
-var DatabaseSync = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "4";
+var DatabaseSync = loadDatabaseSync2(), ENRICHMENT_SCHEMA_VERSION = "6";
 function parseErrorTriageJson(raw) {
   if (typeof raw != "string" || !raw) return null;
   try {

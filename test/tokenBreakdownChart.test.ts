@@ -354,7 +354,7 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
       compactionHtml,
       /badge badge-danger[^>]*>Peak: 504\.0k \(98% of 512\.0k ceiling · 469\.0k headroom\)</
     );
-    assert.match(compactionHtml, /badge badge-danger">Compacted -464\.0k</);
+    assert.match(compactionHtml, /badge badge-danger badge-info-tip"[^>]*>Compacted -464\.0k</);
     assert.match(compactionHtml, /fill="var\(--txt-danger\)"[^>]*>-464\.0k<\/text>/);
     assert.match(compactionHtml, /fill="var\(--txt-warning\)"[^>]*>Miss<\/text>/);
     assert.match(compactionHtml, /Output:\s*<strong>500<\/strong><\/span>/);
@@ -444,7 +444,7 @@ test("TokenBreakdownChart layout helpers and SSR keep fixed pixel height, pinned
         contextLimitTokens: 512_000
       })
     );
-    assert.match(missBeforeCompactionHtml, /badge badge-danger">Compacted -464\.0k</);
+    assert.match(missBeforeCompactionHtml, /badge badge-danger badge-info-tip"[^>]*>Compacted -464\.0k</);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

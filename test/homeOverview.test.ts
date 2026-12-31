@@ -1743,3 +1743,238 @@ test("computeActivityRibbonBars and TokenActivityRibbon SSR support multi-host s
     cleanup();
   }
 });
+
+test("TimelineWaterfall, TokenBreakdownChart, ChatDetailView, and PluginSkillLeaderboard render BadgeInfoTip popovers without nested buttons", async () => {
+  const { mod, cleanup } = await bundleUiModule(
+    [
+      'export { TimelineWaterfall } from "./src/ui/components/TimelineWaterfall.tsx";',
+      'export { TokenBreakdownChart } from "./src/ui/components/TokenBreakdownChart.tsx";',
+      'export { ChatDetailView } from "./src/ui/components/ChatDetail.tsx";',
+      'export { PluginSkillLeaderboard } from "./src/ui/components/PluginSkillLeaderboard.tsx";'
+    ],
+    "fr-badge-info-tips-"
+  );
+  try {
+    const React = (await import("react")).default;
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const TimelineWaterfall = mod.TimelineWaterfall as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const TokenBreakdownChart = mod.TokenBreakdownChart as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const ChatDetailView = mod.ChatDetailView as React.ComponentType<
+      Record<string, unknown>
+    >;
+    const PluginSkillLeaderboard = mod.PluginSkillLeaderboard as React.ComponentType<
+      Record<string, unknown>
+    >;
+
+    const wfHtml = renderToStaticMarkup(
+      React.createElement(TimelineWaterfall, {
+        highlightStepIndex: 3,
+        turns: [
+          {
+            turnIndex: 0,
+            promptPreview: "Search codebase in parallel",
+            slashCommand: null,
+            startedAtMs: 1000,
+            endedAtMs: 5000,
+            activeMs: 4000,
+            modelMs: 3000,
+            toolWallMs: 1000,
+            userIdleBeforeMs: 0,
+            inputTokens: 2200,
+            cacheReadTokens: 45000,
+            outputTokens: 300,
+            cacheHitRatio: 0.95
+          }
+        ],
+        plannerSteps: [
+          {
+            stepIndex: 1,
+            turnIndex: 0,
+            model: "gemini-4-carbon",
+            startedAtMs: 1000,
+            completedAtMs: 3000,
+            modelDurationMs: 2000,
+            inputTokens: 2200,
+            cacheReadTokens: 45000,
+            outputTokens: 300,
+            totalContextTokens: 47200,
+            cacheHitRatio: 0.95,
+            isCacheMiss: true,
+            cacheMissCause: "Idle pause >5m",
+            attributedSummary: "Parallel lookup"
+          },
+          {
+            stepIndex: 4,
+            turnIndex: 0,
+            model: "gemini-4-carbon",
+            startedAtMs: 4000,
+            completedAtMs: 4100,
+            modelDurationMs: 100,
+            inputTokens: 100,
+            cacheReadTokens: 47200,
+            outputTokens: 50,
+            totalContextTokens: 47300,
+            cacheHitRatio: 0.99,
+            isCacheMiss: false,
+            attributedSummary: "Follow-up command"
+          }
+        ],
+        toolCalls: [
+          {
+            id: "tc-1",
+            stepIndex: 2,
+            plannerStepIndex: 1,
+            turnIndex: 0,
+            toolName: "read_file",
+            category: "builtin",
+            skillName: null,
+            pluginName: null,
+            mcpServer: null,
+            targetPath: "src/ui/components/TimelineWaterfall.tsx",
+            argsPreview: "src/ui/components/TimelineWaterfall.tsx",
+            startedAtMs: 3000,
+            completedAtMs: 4000,
+            durationMs: 1000,
+            resultBytes: 4096,
+            estResultTokens: 1024,
+            attributedInputTokens: 1100,
+            compoundedCacheTokens: 2200,
+            isError: false,
+            errorPreview: null
+          },
+          {
+            id: "tc-2",
+            stepIndex: 3,
+            plannerStepIndex: 1,
+            turnIndex: 0,
+            toolName: "run_command",
+            category: "builtin",
+            skillName: null,
+            pluginName: null,
+            mcpServer: null,
+            targetPath: null,
+            argsPreview: 'grep -rn "searchQuery" src test',
+            startedAtMs: 3000,
+            completedAtMs: 4000,
+            durationMs: 1000,
+            resultBytes: 4800,
+            estResultTokens: 1200,
+            attributedInputTokens: 1100,
+            compoundedCacheTokens: 2100,
+            isError: false,
+            errorPreview: null
+          },
+          {
+            id: "tc-3",
+            stepIndex: 5,
+            plannerStepIndex: 4,
+            turnIndex: 0,
+            toolName: "run_command",
+            category: "builtin",
+            skillName: null,
+            pluginName: null,
+            mcpServer: null,
+            targetPath: null,
+            argsPreview: "false",
+            startedAtMs: 4000,
+            completedAtMs: 4200,
+            durationMs: 200,
+            resultBytes: 120,
+            estResultTokens: 30,
+            attributedInputTokens: 30,
+            compoundedCacheTokens: 60,
+            isError: true,
+            errorPreview: "Command exited with code 1"
+          }
+        ]
+      })
+    );
+
+    assert.match(wfHtml, /2x parallel/);
+    assert.match(wfHtml, /Parallel Tool Batch/);
+    assert.match(wfHtml, /Saves time &amp; cache reads/);
+    assert.match(wfHtml, /Prompt Cache Miss/);
+    assert.match(wfHtml, /Unrecovered Tool Error/);
+    assert.match(wfHtml, /Direct Tool Output Tokens/);
+    assert.match(wfHtml, /Compounded Cache Carry/);
+    // Ensure no <button> is nested inside another <button>
+    assert.equal(/<button\b[^>]*>(?:(?!<\/button>).)*<button\b/s.test(wfHtml), false);
+    assert.equal(wfHtml.includes("aria-describedby"), false);
+    assert.equal(/\p{Extended_Pictographic}/u.test(wfHtml), false);
+
+    const chartHtml = renderToStaticMarkup(
+      React.createElement(TokenBreakdownChart, {
+        plannerSteps: [
+          {
+            stepIndex: 1,
+            turnIndex: 0,
+            model: "gemini-4-carbon",
+            startedAtMs: 1000,
+            completedAtMs: 2000,
+            modelDurationMs: 1000,
+            inputTokens: 12000,
+            cacheReadTokens: 80000,
+            outputTokens: 500,
+            totalContextTokens: 92000,
+            cacheHitRatio: 0.87,
+            isCacheMiss: false,
+            isCompaction: true,
+            compactedTokens: 64000,
+            attributedSummary: "Context compacted"
+          }
+        ],
+        billingPlan: "google_ai"
+      })
+    );
+    assert.match(chartHtml, /Context Window Compaction/);
+    assert.match(chartHtml, /Frees window space, resets cache/);
+
+    const dash = makeHomeFixtureDashboard({ billingPlan: "google_ai" });
+    const swarmChatSummary = {
+      ...dash.recentChats[0],
+      swarmRole: "coordinator",
+      swarmTitle: "Feature Swarm",
+      hasLiveHooks: true
+    };
+    const chatHdrHtml = renderToStaticMarkup(
+      React.createElement(ChatDetailView, {
+        detail: {
+          summary: swarmChatSummary,
+          subagents: [],
+          turns: [],
+          plannerSteps: [],
+          modelSwitches: [],
+          toolCalls: [],
+          skillToolMetrics: [],
+          pluginSkillMetrics: [],
+          filesTouched: [],
+          diagnostics: []
+        },
+        billingPlan: "google_ai",
+        knownProjects: [],
+        canSendMessage: false,
+        onAssignProject: async () => {},
+        onSelectChat: () => {},
+        onOpenSettings: () => {}
+      })
+    );
+    assert.match(chatHdrHtml, /Live Lifecycle Hooks/);
+    assert.match(chatHdrHtml, /Isolates worker context/);
+    assert.equal(/<button\b[^>]*>(?:(?!<\/button>).)*<button\b/s.test(chatHdrHtml), false);
+
+    const plgHtml = renderToStaticMarkup(
+      React.createElement(PluginSkillLeaderboard, {
+        metrics: dash.pluginSkillMetrics,
+        billingPlan: "google_ai"
+      })
+    );
+    assert.match(plgHtml, /How to reduce carry:/);
+    assert.equal(/<button\b[^>]*>(?:(?!<\/button>).)*<button\b/s.test(plgHtml), false);
+  } finally {
+    cleanup();
+  }
+});

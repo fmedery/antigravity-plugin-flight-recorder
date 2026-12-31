@@ -17,6 +17,15 @@ import {
   summarizeToolError
 } from "../format";
 import { buildModelColorMap, getModelColor } from "../modelColors";
+import { BadgeInfoTip, type BadgeImpactTone } from "./BadgeInfoTip";
+
+interface BadgeTipMeta {
+  title: string;
+  meaning: string;
+  impactLead: string;
+  impact: string;
+  impactTone: BadgeImpactTone;
+}
 
 interface Props {
   turns: TurnRecord[];
@@ -58,6 +67,7 @@ interface WaterfallItem {
   agentTake?: string | null;
   isParallelBatch?: boolean;
   parallelFactor?: number;
+  badgeTip?: BadgeTipMeta;
 }
 
 /** Short neutral badge labels for results that exited non-zero but are not failures. */
@@ -167,15 +177,42 @@ export const TimelineWaterfall: React.FC<Props> = ({
 
         let badge = "Model";
         let badgeVariant: WaterfallItem["badgeVariant"] = "info";
+        let modelBadgeTip: BadgeTipMeta | undefined;
         if (isModelSwitch && ps.isCacheMiss) {
           badge = "Switch + Miss";
           badgeVariant = "warning";
+          modelBadgeTip = {
+            title: "Model Switch + Cache Miss",
+            meaning: `Switched from ${switchedFrom} to ${ps.model} and reset the prompt cache${ps.cacheMissCause ? ` (${ps.cacheMissCause})` : ""}.`,
+            impactLead: "Uncached full re-read",
+            impactTone: "warning",
+            impact:
+              "— prior conversation history was re-prefilled at uncached input rates on the new model."
+          };
         } else if (isModelSwitch) {
           badge = "Model Switch";
           badgeVariant = "info";
+          modelBadgeTip = {
+            title: "Mid-Chat Model Switch",
+            meaning: `Switched from ${switchedFrom} to ${ps.model} on Step ${ps.stepIndex}.`,
+            impactLead: "Changes model tier",
+            impactTone: "neutral",
+            impact:
+              "— shifts reasoning speed and token rates, and can start a separate model cache."
+          };
         } else if (ps.isCacheMiss) {
           badge = "Cache Miss";
           badgeVariant = "warning";
+          modelBadgeTip = {
+            title: "Prompt Cache Miss",
+            meaning:
+              ps.cacheMissCause ||
+              "Prior context expired (~4–5m idle), compacted, or reset on this step.",
+            impactLead: "Higher cost & latency",
+            impactTone: "warning",
+            impact:
+              "— full history was re-prefilled as uncached input instead of discounted cache reads."
+          };
         }
 
         const modelDur = Math.max(150, ps.modelDurationMs);
@@ -187,6 +224,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
           name: `Planner #${ps.stepIndex} (${ps.model})`,
           badge,
           badgeVariant,
+          badgeTip: modelBadgeTip,
           barColor: hasMultiModel
             ? (colorMap.get(cleanModel) ?? getModelColor(ps.model))
             : "var(--chart-model)",
@@ -254,6 +292,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
             let tBadge = "Tool";
             let tBadgeVariant: WaterfallItem["badgeVariant"] = "neutral";
             let barColor = "var(--chart-cache)";
+            let toolBadgeTip: BadgeTipMeta | undefined;
 
             if (tc.isError) {
               tBadge = "Error";
@@ -262,40 +301,117 @@ export const TimelineWaterfall: React.FC<Props> = ({
             } else if (tc.errorTriage?.verdict === "expected") {
               tBadge = EXPECTED_BADGE[tc.errorTriage.kind] ?? "Expected";
               tBadgeVariant = "neutral";
+              toolBadgeTip = {
+                title: "Expected Non-Zero Exit",
+                meaning:
+                  tc.errorTriage.headline ||
+                  "Command exited non-zero as a normal check signal rather than a failure.",
+                impactLead: "Not a failure",
+                impactTone: "positive",
+                impact: "— excluded from error counts and needs no retry or fix."
+              };
             } else if (tc.category === "skill") {
               tBadge = "Skill";
               tBadgeVariant = "warning";
               barColor = "var(--chart-skill)";
+              toolBadgeTip = {
+                title: "Skill Instructions Loaded",
+                meaning: `Read ${tc.skillName ? `"${tc.skillName}" ` : ""}SKILL.md guidance into conversation context.`,
+                impactLead: "Guides workflow, carries in cache",
+                impactTone: "neutral",
+                impact:
+                  "— improves accuracy, though large skill files get re-read on subsequent steps."
+              };
             } else if (tc.toolName === "swarm" && tc.category === "subagent") {
               tBadge = "Swarm Spawn";
               tBadgeVariant = "info";
               barColor = "var(--chart-subagent)";
+              toolBadgeTip = {
+                title: "Swarm Worker Spawned",
+                meaning:
+                  "Launched an isolated Swarm worker with its own separate context window.",
+                impactLead: "Protects main context",
+                impactTone: "positive",
+                impact:
+                  "— heavy searches and edits stay out of this coordinator's prompt cache."
+              };
             } else if (tc.toolName === "swarm") {
               tBadge = "Swarm";
               tBadgeVariant = "info";
               barColor = "var(--chart-subagent)";
+              toolBadgeTip = {
+                title: "Swarm Coordination",
+                meaning:
+                  "Managed worker roster, model assignment, or status across the Swarm.",
+                impactLead: "Lightweight handoff",
+                impactTone: "neutral",
+                impact:
+                  "— keeps multi-agent coordination compact inside the coordinator chat."
+              };
             } else if (isSwarmWait) {
               tBadge = "Swarm Wait";
               tBadgeVariant = "neutral";
               barColor = "var(--bdr-primary)";
+              toolBadgeTip = {
+                title: "Swarm Board Wait",
+                meaning: `Parked ${fmtDuration(tc.durationMs)} waiting for Swarm workers to post results.`,
+                impactLead: "Excluded from Active Time",
+                impactTone: "positive",
+                impact:
+                  "— idle board parking does not inflate agent execution speed metrics."
+              };
             } else if (isSwarmBoard) {
               tBadge = "Board";
               tBadgeVariant = "info";
               barColor = "var(--chart-subagent)";
+              toolBadgeTip = {
+                title: "Swarm Message Board",
+                meaning:
+                  "Read or posted shared assignment updates on the Swarm board.",
+                impactLead: "Compact coordination",
+                impactTone: "neutral",
+                impact:
+                  "— exchanges brief status summaries instead of full worker transcripts."
+              };
             } else if (tc.category === "subagent") {
               tBadge = "Subagent";
               tBadgeVariant = "info";
               barColor = "var(--chart-subagent)";
+              toolBadgeTip = {
+                title: "Delegated Subagent",
+                meaning:
+                  "Delegated task to a child agent running in an isolated context window.",
+                impactLead: "Protects main context",
+                impactTone: "positive",
+                impact:
+                  "— exploratory file reads and retries do not bloat this chat's prompt cache."
+              };
             } else if (tc.category === "mcp") {
               tBadge = tc.mcpServer ? `MCP:${tc.mcpServer}` : "MCP";
               tBadgeVariant = "info";
               barColor = "var(--chart-output)";
+              toolBadgeTip = {
+                title: "MCP Server Tool Call",
+                meaning: `Invoked external MCP tool${tc.mcpServer ? ` on "${tc.mcpServer}"` : ""}.`,
+                impactLead: "Live context payload",
+                impactTone: "neutral",
+                impact:
+                  "— returned data enters context and carries across later cached steps."
+              };
             } else if (
               idx === batchTools.length - 1 &&
               parallelRatio >= 1.3
             ) {
               tBadge = `${parallelRatio}x parallel`;
               tBadgeVariant = "success";
+              toolBadgeTip = {
+                title: "Parallel Tool Batch",
+                meaning: `${batchTools.length} tools ran concurrently in one step (${fmtDuration(sumDur)} of work in ${fmtDuration(batchWall)}).`,
+                impactLead: "Saves time & cache reads",
+                impactTone: "positive",
+                impact:
+                  "— skips intermediate model turns and full-context cache re-reads; direct output tokens unchanged."
+              };
             }
 
             let toolLabel = tc.skillName
@@ -323,6 +439,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
               name: toolLabel,
               badge: tBadge,
               badgeVariant: tBadgeVariant,
+              badgeTip: toolBadgeTip,
               barColor,
               activeOffsetMs: turnCursorMs + relStart,
               durationMs: dur,
@@ -618,13 +735,19 @@ export const TimelineWaterfall: React.FC<Props> = ({
                   </div>
                 )}
 
-                <button
-                  type="button"
+                <div
                   className={`wf-turn-row ${errorCount > 0 ? "has-errors" : ""}`}
-                  aria-expanded={isTurnOpen}
                   onClick={() => toggleTurn(turn.turnIndex)}
                 >
-                  <span className="wf-turn-main">
+                  <button
+                    type="button"
+                    className="wf-turn-main wf-turn-toggle"
+                    aria-expanded={isTurnOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleTurn(turn.turnIndex);
+                    }}
+                  >
                     <span className="diag-chevron" aria-hidden="true">
                       {isTurnOpen ? "▾" : "▸"}
                     </span>
@@ -637,29 +760,48 @@ export const TimelineWaterfall: React.FC<Props> = ({
                     <span className="truncate wf-turn-prompt" title={turn.promptPreview}>
                       {turn.promptPreview}
                     </span>
-                  </span>
+                  </button>
 
                   <span className="wf-turn-meta tabular">
                     {attentionItems.length > 0 && (
-                      <span
-                        className="badge badge-danger"
-                        title={`Not followed by a successful retry: ${stepList(attentionItems)}`}
-                      >
-                        {attentionItems.length === 1
-                          ? `Step ${attentionItems[0].stepIndex} needs attention`
-                          : `${attentionItems.length} need attention`}
-                      </span>
+                      <BadgeInfoTip
+                        idPrefix={`wf-turn-attn-${turn.turnIndex}`}
+                        badgeVariant="danger"
+                        label={
+                          attentionItems.length === 1
+                            ? `Step ${attentionItems[0].stepIndex} needs attention`
+                            : `${attentionItems.length} need attention`
+                        }
+                        title="Unrecovered Step Errors"
+                        meaning={`Not followed by a successful retry: ${stepList(attentionItems)}.`}
+                        impactLead="Wasted turn & error tokens"
+                        impactTone="negative"
+                        impact="— expand the turn to inspect the error and remediation."
+                      />
                     )}
                     {recoveredCount > 0 && (
-                      <span
-                        className="badge badge-neutral"
-                        title={`Retried successfully: ${stepList(errorItems.filter(isRecovered))}`}
-                      >
-                        {recoveredCount} recovered
-                      </span>
+                      <BadgeInfoTip
+                        idPrefix={`wf-turn-rec-${turn.turnIndex}`}
+                        badgeVariant="neutral"
+                        label={`${recoveredCount} recovered`}
+                        title="Recovered Step Errors"
+                        meaning={`Failed initially, then retried successfully: ${stepList(errorItems.filter(isRecovered))}.`}
+                        impactLead="Self-healed with retry cost"
+                        impactTone="neutral"
+                        impact="— task recovered, though failed attempts still added context tokens."
+                      />
                     )}
                     {cacheMissCount > 0 && (
-                      <span className="badge badge-warning">Cache miss</span>
+                      <BadgeInfoTip
+                        idPrefix={`wf-turn-miss-${turn.turnIndex}`}
+                        badgeVariant="warning"
+                        label="Cache miss"
+                        title="Turn Had Cache Miss"
+                        meaning={`${cacheMissCount} model step${cacheMissCount === 1 ? "" : "s"} in this turn re-prefilled context without prompt cache reuse.`}
+                        impactLead="Higher cost & latency"
+                        impactTone="warning"
+                        impact="— often triggered by >4–5m idle pauses, model switches, or compaction."
+                      />
                     )}
                     <span style={{ color: "var(--txt-tertiary)" }}>
                       {items.length} step{items.length === 1 ? "" : "s"}
@@ -671,7 +813,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
                     )}
                     <strong title={activeSub}>{fmtDuration(turn.activeMs)}</strong>
                   </span>
-                </button>
+                </div>
 
                 {isTurnOpen && (
                   <div className="wf-turn-body">
@@ -812,9 +954,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
 
                         return (
                           <React.Fragment key={item.id}>
-                            <button
-                              type="button"
-                              aria-expanded={isSelected}
+                            <div
                               onClick={() =>
                                 setSelectedId((prev) =>
                                   prev === item.id ? null : item.id
@@ -823,26 +963,62 @@ export const TimelineWaterfall: React.FC<Props> = ({
                               className={`wf-row ${isSelected ? "selected" : ""} ${item.isError ? "is-error" : ""} ${recovered ? "is-recovered" : ""}`}
                             >
                               <div className="wf-label">
-                                <span
-                                  className={`truncate ${item.isError && !recovered ? "wf-label-name-error" : ""}`}
+                                <button
+                                  type="button"
+                                  aria-expanded={isSelected}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedId((prev) =>
+                                      prev === item.id ? null : item.id
+                                    );
+                                  }}
+                                  className={`wf-row-toggle truncate ${item.isError && !recovered ? "wf-label-name-error" : ""}`}
                                   style={{
                                     fontWeight: isSelected || (item.isError && !recovered) ? 600 : 400
                                   }}
                                   title={item.name}
                                 >
                                   {item.name}
-                                </span>
+                                </button>
                                 {item.isError ? (
-                                  <span
-                                    className={`badge ${recovered ? "badge-neutral" : "badge-danger wf-badge-attention"}`}
+                                  <BadgeInfoTip
+                                    idPrefix={`wf-err-badge-${item.id}`}
+                                    badgeVariant={recovered ? "neutral" : "danger"}
+                                    extraTriggerClassName={recovered ? undefined : "wf-badge-attention"}
+                                    label={recovered ? "Recovered" : "Needs attention"}
                                     title={
                                       recovered
-                                        ? "Failed, then the agent retried successfully"
-                                        : "Failed and was not followed by a successful retry"
+                                        ? "Recovered Tool Error"
+                                        : "Unrecovered Tool Error"
                                     }
-                                  >
-                                    {recovered ? "Recovered" : "Needs attention"}
-                                  </span>
+                                    meaning={
+                                      recovered
+                                        ? "Failed on this step, then the agent retried and succeeded later."
+                                        : "Failed on this step and was not followed by a successful retry."
+                                    }
+                                    impactLead={
+                                      recovered
+                                        ? "Self-healed with retry cost"
+                                        : "Wasted turn & error tokens"
+                                    }
+                                    impactTone={recovered ? "neutral" : "negative"}
+                                    impact={
+                                      recovered
+                                        ? "— workflow recovered, though failed attempt output stayed in context."
+                                        : "— error output entered context and may leave the action unfinished."
+                                    }
+                                  />
+                                ) : item.badgeTip ? (
+                                  <BadgeInfoTip
+                                    idPrefix={`wf-badge-${item.id}`}
+                                    badgeVariant={item.badgeVariant}
+                                    label={item.badge}
+                                    title={item.badgeTip.title}
+                                    meaning={item.badgeTip.meaning}
+                                    impactLead={item.badgeTip.impactLead}
+                                    impactTone={item.badgeTip.impactTone}
+                                    impact={item.badgeTip.impact}
+                                  />
                                 ) : (
                                   <span className={`badge badge-${item.badgeVariant}`}>
                                     {item.badge}
@@ -865,7 +1041,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
                               >
                                 {fmtDuration(item.displayDurationMs ?? item.durationMs)}
                               </div>
-                            </button>
+                            </div>
 
                             {isSelected && (() => {
                               const metrics = (
@@ -876,14 +1052,47 @@ export const TimelineWaterfall: React.FC<Props> = ({
                                   <span>
                                     Size: <strong>{item.outputLabel}</strong>
                                   </span>
-                                  <span>
-                                    Direct: <strong>+{fmtK(item.directTokens)}</strong>
-                                  </span>
+                                  <BadgeInfoTip
+                                    idPrefix={`wf-direct-${item.id}`}
+                                    triggerVariant="metric"
+                                    ariaLabel={`Direct +${fmtK(item.directTokens)} tokens — Direct New Input`}
+                                    label={
+                                      <>
+                                        Direct: <strong>+{fmtK(item.directTokens)}</strong>
+                                      </>
+                                    }
+                                    title={
+                                      item.kind === "model"
+                                        ? "Uncached Step Input"
+                                        : "Direct Tool Output Tokens"
+                                    }
+                                    meaning={
+                                      item.kind === "model"
+                                        ? "Uncached new input tokens processed on this planning step."
+                                        : `Estimated new input tokens added directly by this tool result (${item.outputLabel}).`
+                                    }
+                                    impactLead="Counted once as fresh input"
+                                    impactTone="neutral"
+                                    impact="— billed as uncached input on entry, then carried in prompt cache."
+                                  />
                                   {item.compoundedTokens > 0 && (
-                                    <span style={{ color: "var(--txt-info)" }}>
-                                      Cache Carry:{" "}
-                                      <strong>+{fmtK(item.compoundedTokens)}</strong>
-                                    </span>
+                                    <BadgeInfoTip
+                                      idPrefix={`wf-carry-${item.id}`}
+                                      triggerVariant="metric"
+                                      extraTriggerClassName="wf-metric-tip-carry"
+                                      ariaLabel={`Cache Carry +${fmtK(item.compoundedTokens)} tokens — Compounded Cache Carry`}
+                                      label={
+                                        <>
+                                          Cache Carry:{" "}
+                                          <strong>+{fmtK(item.compoundedTokens)}</strong>
+                                        </>
+                                      }
+                                      title="Compounded Cache Carry"
+                                      meaning={`This step's +${fmtK(item.directTokens)} new tokens re-read from prompt cache across remaining steps in this chat.`}
+                                      impactLead="Early outputs compound"
+                                      impactTone="warning"
+                                      impact="— large reads early in a long chat add far more total cache reads than late ones."
+                                    />
                                   )}
                                 </div>
                               );
@@ -1103,7 +1312,7 @@ export const TimelineWaterfall: React.FC<Props> = ({
                                               onOpenExternalUrl!(buildGoogleSearchUrl(searchQuery));
                                             }}
                                           >
-                                            Search the web for “{searchQuery}”
+                                            Search the web
                                           </button>
                                         )}
                                         {onCopyText && (

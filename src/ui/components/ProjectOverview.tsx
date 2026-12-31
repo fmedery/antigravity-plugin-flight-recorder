@@ -42,6 +42,7 @@ import {
   type GroupedProjectChat
 } from "../format";
 import { CostCell } from "./CostCell";
+import { BadgeInfoTip } from "./BadgeInfoTip";
 import { HomeOverview } from "./HomeOverview";
 import { HostFilterBar } from "./HostFilterBar";
 import { KpiHelpTip } from "./KpiHelpTip";
@@ -904,7 +905,16 @@ export const AllProjectsView: React.FC<AllProjectsProps> = ({
               </span>
             )}
             {isStandaloneConversationsProject(p.projectPath) && (
-              <span className="badge badge-info">Standalone</span>
+              <BadgeInfoTip
+                idPrefix={`proj-standalone-${p.hostId ?? "local"}`}
+                badgeVariant="info"
+                label="Standalone"
+                title="Standalone Conversations"
+                meaning="Chats started without an attached workspace folder (Hub or scratch sessions)."
+                impactLead="Grouped separately"
+                impactTone="neutral"
+                impact="— individual chats can be reassigned to a project from their chat header."
+              />
             )}
           </div>
           <div
@@ -2087,23 +2097,31 @@ export const ProjectDetailView: React.FC<ProjectDetailProps> = ({
   return (
     <div>
       <div style={{ marginTop: 10 }}>
-        <h2
+        <div
           style={{
-            margin: 0,
-            fontSize: 16,
             display: "flex",
             alignItems: "center",
-            gap: 8
+            gap: 8,
+            flexWrap: "wrap"
           }}
         >
-          <span>{s.projectName}</span>
+          <h2 style={{ margin: 0, fontSize: 16 }}>{s.projectName}</h2>
           {isRemoteProject && (
             <span className="badge badge-host">SSH · {s.hostId}</span>
           )}
           {isStandaloneConversationsProject(s.projectPath) && (
-            <span className="badge badge-info">Standalone</span>
+            <BadgeInfoTip
+              idPrefix="proj-detail-standalone"
+              badgeVariant="info"
+              label="Standalone"
+              title="Standalone Conversations"
+              meaning="Chats started without an attached workspace folder (Hub or scratch sessions)."
+              impactLead="Grouped separately"
+              impactTone="neutral"
+              impact="— individual chats can be reassigned to a project from their chat header."
+            />
           )}
-        </h2>
+        </div>
         <div style={{ fontSize: 12, color: "var(--txt-tertiary)" }}>
           {projectSubtitle(s.projectPath)}
         </div>

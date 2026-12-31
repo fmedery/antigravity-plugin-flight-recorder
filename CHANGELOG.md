@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **triage:** Preserved full searchable error signatures in `errorTriage` and `buildErrorSearchQuery`, automatically adding `Google Antigravity` sandbox, pre-tool hook, and MCP server search context while stripping local home/temp paths and secrets (schema enrichment v6).
+- **ui:** Added compact 2-line hover/focus explanation bubbles (`BadgeInfoTip` on `KpiPopover` with `popover="hint"`) explaining what each signal means and its time/token impact across **Conversation Timeline** (`Nx parallel`, `Cache Miss`, `Model Switch`, `Switch + Miss`, `Needs attention`, `Recovered`, expected non-zero exits, `Skill`, `MCP`, `Subagent`, `Swarm`, and `Direct` / `Cache Carry` metrics), **Token Breakdown Chart** (`Compacted -Xk`, `Cache Miss`, `Peak` ceiling), **Chat & Project headers** (`Live Hooks`, `Swarm Coordinator`, `Swarm Worker`, `Standalone`), and **Plugins & Skills** warning pills.
+
 ## [0.16.0] - 2026-12-30
 
 ### Added

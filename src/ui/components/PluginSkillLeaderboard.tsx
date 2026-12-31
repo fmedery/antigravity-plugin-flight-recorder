@@ -15,6 +15,7 @@ import {
   fmtUsdCompact,
   formatPluginOriginScope
 } from "../format";
+import { BadgeInfoTip } from "./BadgeInfoTip";
 import { CostCell } from "./CostCell";
 import { ErrorGuidanceBlock } from "./ErrorGuidanceBlock";
 
@@ -359,22 +360,30 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                               {originMeta.badgeText}
                             </span>
                           )}
-                          {m.warningCount > 0 && (
-                            <span
-                              className="badge badge-warning"
-                              title={`${m.warnings
-                                .map((w) => {
-                                  const info = describePluginWarning(w);
-                                  return `${w}: ${info.meaning} (${info.remediation})`;
-                                })
-                                .join(" | ")} — Click row for breakdown and details`}
-                            >
-                              {m.warnings[0]}
-                              {m.warningCount > 1
-                                ? ` +${m.warningCount - 1}`
-                                : ""}
-                            </span>
-                          )}
+                          {m.warningCount > 0 && (() => {
+                            const primaryWarn = m.warnings[0];
+                            const primaryInfo = describePluginWarning(primaryWarn);
+                            const extraWarnings =
+                              m.warningCount > 1
+                                ? ` Also flagged: ${m.warnings.slice(1).join(", ")}.`
+                                : "";
+                            return (
+                              <BadgeInfoTip
+                                idPrefix={`plg-warn-${m.id}`}
+                                badgeVariant="warning"
+                                label={`${primaryWarn}${m.warningCount > 1 ? ` +${m.warningCount - 1}` : ""}`}
+                                title={
+                                  m.warningCount > 1
+                                    ? `${primaryWarn} (+${m.warningCount - 1} more)`
+                                    : primaryWarn
+                                }
+                                meaning={`${primaryInfo.meaning}${extraWarnings}`}
+                                impactLead="How to reduce carry:"
+                                impactTone="warning"
+                                impact={primaryInfo.remediation}
+                              />
+                            );
+                          })()}
                           {m.errors > 0 && (() => {
                             const parentErrGuidance = describeErrorBadge(
                               m.kind,
@@ -632,30 +641,43 @@ export const PluginSkillLeaderboard: React.FC<Props> = ({
                                       <React.Fragment key={ch.key}>
                                         <tr>
                                           <td>
-                                            <div>
+                                            <div
+                                              style={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                gap: 6,
+                                                flexWrap: "wrap"
+                                              }}
+                                            >
                                               <strong>{ch.name}</strong>
                                               {ch.isUnusedLoad && (() => {
                                                 const info = describePluginWarning("Unused load");
                                                 return (
-                                                  <span
-                                                    className="badge badge-warning"
-                                                    style={{ marginLeft: 6 }}
-                                                    title={`${info.meaning} (${info.remediation})`}
-                                                  >
-                                                    Unused load
-                                                  </span>
+                                                  <BadgeInfoTip
+                                                    idPrefix={`plg-ch-unused-${m.id}-${ch.id}`}
+                                                    badgeVariant="warning"
+                                                    label="Unused load"
+                                                    title="Unused Skill Load"
+                                                    meaning={info.meaning}
+                                                    impactLead="Wasted context carry:"
+                                                    impactTone="warning"
+                                                    impact={info.remediation}
+                                                  />
                                                 );
                                               })()}
                                               {ch.duplicateReads > 0 && (() => {
                                                 const info = describePluginWarning("Duplicate read");
                                                 return (
-                                                  <span
-                                                    className="badge badge-warning"
-                                                    style={{ marginLeft: 6 }}
-                                                    title={`${info.meaning} (${info.remediation})`}
-                                                  >
-                                                    {ch.duplicateReads + 1}× read
-                                                  </span>
+                                                  <BadgeInfoTip
+                                                    idPrefix={`plg-ch-dup-${m.id}-${ch.id}`}
+                                                    badgeVariant="warning"
+                                                    label={`${ch.duplicateReads + 1}× read`}
+                                                    title="Duplicate Skill Read"
+                                                    meaning={info.meaning}
+                                                    impactLead="Repeated fresh + cache tokens:"
+                                                    impactTone="warning"
+                                                    impact={info.remediation}
+                                                  />
                                                 );
                                               })()}
                                               {ch.errors > 0 && (() => {
