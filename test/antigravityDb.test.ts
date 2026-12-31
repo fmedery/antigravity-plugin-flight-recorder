@@ -863,12 +863,12 @@ test("TrackerDatabase getAppMeta and setAppMeta round-trip enrichment_version cl
   withTempDir((dir) => {
     const trackerDb = new TrackerDatabase(dir);
     try {
-      assert.equal(ENRICHMENT_SCHEMA_VERSION, "4");
+      assert.equal(ENRICHMENT_SCHEMA_VERSION, "6");
       assert.equal(trackerDb.getAppMeta("enrichment_version"), null);
       trackerDb.setAppMeta("enrichment_version", ENRICHMENT_SCHEMA_VERSION);
-      assert.equal(trackerDb.getAppMeta("enrichment_version"), "4");
-      trackerDb.setAppMeta("enrichment_version", "5");
-      assert.equal(trackerDb.getAppMeta("enrichment_version"), "5");
+      assert.equal(trackerDb.getAppMeta("enrichment_version"), "6");
+      trackerDb.setAppMeta("enrichment_version", "7");
+      assert.equal(trackerDb.getAppMeta("enrichment_version"), "7");
     } finally {
       trackerDb.close();
     }

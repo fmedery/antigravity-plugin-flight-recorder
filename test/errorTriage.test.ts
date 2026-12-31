@@ -3,10 +3,13 @@ import test from "node:test";
 import {
   analyzeCommand,
   applyAgentTake,
+  hasCommandSandboxNotice,
   normalizeForSearch,
   parseCommandResult,
+  sanitizeErrorForSearch,
   triageCommandFailure,
-  triageToolFailure
+  triageToolFailure,
+  withAntigravitySearchContext
 } from "../src/shared/errorTriage.js";
 
 test("analyzeCommand finds the primary command through wrappers, chains, and pass-through pipes", () => {
@@ -73,7 +76,10 @@ test("triageCommandFailure explains shell exit codes and extracts real error lin
   assert.match(ts?.headline ?? "", /^TypeScript TS2741: Property 'target' is missing/);
   assert.match(ts?.headline ?? "", /\(\+1 more\)$/);
   assert.equal(ts?.detail, "test/a.test.ts:1081:5");
-  assert.equal(ts?.searchQuery, "TypeScript TS2741 Property is missing in type but required in type");
+  assert.equal(
+    ts?.searchQuery,
+    "TypeScript error TS2741: Property 'target' is missing in type '{ message: string; }' but required in type 'ToolErrorSample'."
+  );
 
   const tests = triageCommandFailure(
     "npm test",
@@ -91,7 +97,10 @@ test("triageCommandFailure explains shell exit codes and extracts real error lin
     "npm ERR! code ERESOLVE\nnpm ERR! ERESOLVE unable to resolve dependency tree\n"
   );
   assert.equal(npm?.kind, "npm");
-  assert.match(npm?.searchQuery ?? "", /^npm ERESOLVE/);
+  assert.equal(
+    npm?.searchQuery,
+    "npm ERR! code ERESOLVE ERESOLVE unable to resolve dependency tree"
+  );
 
   const py = triageCommandFailure(
     "python app.py",
@@ -99,32 +108,164 @@ test("triageCommandFailure explains shell exit codes and extracts real error lin
     "Traceback (most recent call last):\n  File \"app.py\", line 1, in <module>\nModuleNotFoundError: No module named 'requests'\n"
   );
   assert.equal(py?.headline, "ModuleNotFoundError: No module named 'requests'");
-  assert.equal(py?.searchQuery, "python ModuleNotFoundError No module named");
+  assert.equal(py?.searchQuery, "python ModuleNotFoundError: No module named 'requests'");
 
   const git = triageCommandFailure("git status", 128, "fatal: not a git repository (or any of the parent directories): .git");
   assert.equal(git?.kind, "git");
-  assert.match(git?.searchQuery ?? "", /^git fatal not a git repository/);
+  assert.equal(
+    git?.searchQuery,
+    "git fatal: not a git repository (or any of the parent directories): .git"
+  );
+
+  const gitSandbox = triageCommandFailure(
+    "git checkout -- test/updateCheck.test.ts",
+    128,
+    "fatal: Unable to create '/Users/frederic/git/antigravity-plugin-tracker/.git/index.lock': Operation not permitted"
+  );
+  assert.equal(gitSandbox?.kind, "git");
+  assert.match(gitSandbox?.explanation ?? "", /Google Antigravity terminal sandbox/);
+  assert.equal(
+    gitSandbox?.searchQuery,
+    "Google Antigravity sandbox git fatal: Unable to create '.git/index.lock': Operation not permitted"
+  );
+
+  const rgFullBody =
+    "Command exited with code 127.\n\nThere were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission.\n\nCommand output:\nzsh:1: operation not permitted: rg";
+  const rgSandbox = triageCommandFailure(
+    'rg -n "Search the web"',
+    127,
+    "zsh:1: operation not permitted: rg",
+    { hasSandboxNotice: true, rawBody: rgFullBody }
+  );
+  assert.match(rgSandbox?.headline ?? "", /operation not permitted/);
+  assert.match(rgSandbox?.explanation ?? "", /Google Antigravity terminal sandbox/);
+  assert.equal(
+    rgSandbox?.searchQuery,
+    "Google Antigravity Command exited with code 127. There were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission. Command output: zsh:1: operation not permitted: rg"
+  );
+
+  const curlSandbox = triageCommandFailure("curl -sf https://api.github.com", 6, "", {
+    hasSandboxNotice: true
+  });
+  assert.equal(curlSandbox?.headline, "curl: Could not resolve host");
+  assert.match(curlSandbox?.explanation ?? "", /Google Antigravity terminal sandbox/);
+  assert.equal(
+    curlSandbox?.searchQuery,
+    "Google Antigravity sandbox curl: Could not resolve host"
+  );
+
+  // Incidental macOS sandbox trace on a pure TypeScript error must stay generic.
+  const tsWithIncidentalNotice = triageCommandFailure(
+    "npm test",
+    2,
+    "src/a.ts:3:1 - error TS2304: Cannot find name 'foo'.\n",
+    { hasSandboxNotice: true, rawBody: rgFullBody }
+  );
+  assert.equal(
+    tsWithIncidentalNotice?.searchQuery,
+    "TypeScript error TS2304: Cannot find name 'foo'."
+  );
 
   const vague = triageCommandFailure("./scripts/check.sh", 3, "checking...\nstep 2 done\n");
   assert.equal(vague?.headline, "check.sh exited with code 3");
   assert.equal(vague?.searchQuery, null);
 });
 
-test("triageToolFailure flags Antigravity-internal blocks without web search", () => {
+test("triageToolFailure preserves full error messages with Google Antigravity context", () => {
   const plan = triageToolFailure(
     "write_file",
     "Encountered error in step execution: tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace. Plan mode is read-only."
   );
   assert.equal(plan.internal, true);
-  assert.equal(plan.searchQuery, null);
+  assert.equal(
+    plan.searchQuery,
+    "Google Antigravity tool call denied by pre-tool hook: Plan mode is on, and write_file changes the workspace. Plan mode is read-only."
+  );
   assert.equal(plan.headline, "Blocked by hook: Plan mode is on, and write_file changes the workspace.");
+
+  const hook = triageToolFailure(
+    "run_command",
+    "tool call denied by pre-tool hook: forbidden command in production repo"
+  );
+  assert.equal(hook.internal, true);
+  assert.equal(
+    hook.searchQuery,
+    "Google Antigravity tool call denied by pre-tool hook: forbidden command in production repo"
+  );
+
+  const sandboxTool = triageToolFailure(
+    "write_file",
+    "Error: EPERM: operation not permitted, open '/etc/hosts'"
+  );
+  assert.equal(sandboxTool.internal, true);
+  assert.equal(
+    sandboxTool.searchQuery,
+    "Google Antigravity sandbox write_file Error: EPERM: operation not permitted, open '/etc/hosts'"
+  );
+
+  const editMismatch = triageToolFailure(
+    "edit_file",
+    "Target string not found in file contents"
+  );
+  assert.equal(editMismatch.internal, true);
+  assert.equal(editMismatch.searchQuery, null);
 
   const mcp = triageToolFailure(
     "mcp_github_create_issue",
     '{"content":[{"type":"text","text":"HttpError: Bad credentials. Check your token."}],"isError":true}'
   );
   assert.equal(mcp.headline, "HttpError: Bad credentials.");
-  assert.match(mcp.searchQuery ?? "", /^github HttpError Bad credentials/);
+  assert.equal(
+    mcp.searchQuery,
+    "Google Antigravity MCP github HttpError: Bad credentials. Check your token."
+  );
+
+  const lazyMcp = triageToolFailure(
+    "call_mcp_tool",
+    "HTTP 401 Unauthorized: token expired",
+    { mcpServer: "stitch" }
+  );
+  assert.equal(
+    lazyMcp.searchQuery,
+    "Google Antigravity MCP stitch HTTP 401 Unauthorized: token expired"
+  );
+
+  const quota = triageToolFailure(
+    "invoke_subagent",
+    "429 resource_exhausted: model quota exceeded"
+  );
+  assert.equal(
+    quota.searchQuery,
+    "Google Antigravity invoke_subagent 429 resource_exhausted: model quota exceeded"
+  );
+
+  const missingFile = triageToolFailure(
+    "read_file",
+    "ENOENT: no such file or directory, open '/Users/me/repo/missing.ts'"
+  );
+  assert.equal(missingFile.searchQuery, null);
+
+  assert.equal(
+    sanitizeErrorForSearch(
+      "fatal: Unable to create '/Users/frederic/git/repo/.git/index.lock': Operation not permitted token=sk-ant-abcdefghijklmnop12"
+    ),
+    "fatal: Unable to create '.git/index.lock': Operation not permitted token="
+  );
+
+  assert.equal(
+    hasCommandSandboxNotice(
+      "Command exited with code 128.\n\nThere were sandbox errors that may or may not be related to the failure.\n\nCommand output:\nfatal: boom"
+    ),
+    true
+  );
+  assert.equal(
+    hasCommandSandboxNotice("Command exited with code 1.\n\nCommand output:\nsandbox word in output only"),
+    false
+  );
+  assert.equal(
+    withAntigravitySearchContext("Antigravity sidecar failed"),
+    "Google Antigravity sidecar failed"
+  );
 });
 
 test("applyAgentTake downgrades failures the agent called expected", () => {

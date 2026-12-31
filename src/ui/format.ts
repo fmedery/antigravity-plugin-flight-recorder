@@ -151,10 +151,12 @@ import type {
   ToolErrorSample
 } from "../shared/types.js";
 import { redactSecrets } from "../shared/redact.js";
-export {
+import {
   explainToolError,
+  withAntigravitySearchContext,
   type ToolErrorExplanation
 } from "../shared/errorTriage.js";
+export { explainToolError, withAntigravitySearchContext, type ToolErrorExplanation };
 export {
   formatPluginOriginScope,
   type PluginOriginScopeMeta
@@ -638,9 +640,18 @@ export function buildErrorSearchQuery(
       /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
       " "
     )
+    .replace(
+      /(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]*?((?:\.git|node_modules)\/[^\s"'`<>:;,)]+)/g,
+      "$1"
+    )
+    .replace(
+      /\b[A-Za-z]:\\[^\s"'`<>:;,)]*?((?:\.git|node_modules)\\[^\s"'`<>:;,)]+)/g,
+      "$1"
+    )
     .replace(/(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]+/g, " ")
     .replace(/\b[A-Za-z]:\\[^\s"'`<>:;,)]+/g, " ")
-    .replace(/\[REDACTED\]/g, " ")
+    .replace(/\[REDACTED\]+\]*/g, " ")
+    .replace(/(['"`])\s*\1/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -653,28 +664,36 @@ export function buildErrorSearchQuery(
     }
   }
 
-  if (cleaned.length > 130) {
-    const sliced = cleaned.slice(0, 130);
+  if (cleaned.length > 420) {
+    const sliced = cleaned.slice(0, 420);
     const lastSpace = sliced.lastIndexOf(" ");
-    cleaned = (lastSpace > 40 ? sliced.slice(0, lastSpace) : sliced).trim();
+    cleaned = (lastSpace > 120 ? sliced.slice(0, lastSpace) : sliced).trim();
   }
 
   const toolName = options?.toolName?.trim();
+  const isMcp = Boolean(
+    toolName &&
+      (toolName.startsWith("mcp_") ||
+        toolName === "call_mcp_tool" ||
+        toolName === "list_resources" ||
+        toolName === "read_resource")
+  );
+  const isSandbox =
+    /\bsandbox(?:-exec)?\b|operation not permitted|\beperm\b|read-only file system|\berofs\b|\bbypasssandbox\b/i.test(
+      cleaned
+    );
+  const isHook = /\bpre-tool\s+hook\b/i.test(cleaned);
   const needsAntigravity =
     Boolean(options?.includeAntigravityContext) ||
-    /\b(?:pre-tool hook|plan mode|exit_plan_mode|antigravity|sidecar)\b/i.test(
+    isMcp ||
+    isSandbox ||
+    isHook ||
+    /\b(?:plan mode|exit_plan_mode|antigravity|sidecar|permission denied|eacces)\b/i.test(
       cleaned
     );
 
   if (!cleaned) {
-    return `${toolName || "Antigravity"} error`;
-  }
-
-  if (needsAntigravity) {
-    if (!/\bantigravity\b/i.test(cleaned)) {
-      return `Antigravity ${cleaned}`;
-    }
-    return cleaned;
+    return `${toolName || "Google Antigravity"} error`;
   }
 
   if (
@@ -682,7 +701,16 @@ export function buildErrorSearchQuery(
     !GENERIC_BUILTIN_TOOLS.has(toolName.toLowerCase()) &&
     !cleaned.toLowerCase().includes(toolName.toLowerCase())
   ) {
-    return `${toolName} ${cleaned}`;
+    cleaned = `${toolName} ${cleaned}`;
+  }
+
+  if (needsAntigravity) {
+    return (
+      withAntigravitySearchContext(
+        cleaned,
+        isSandbox ? "sandbox" : isMcp ? "MCP" : isHook ? "pre-tool hook" : undefined
+      ) ?? `Google Antigravity ${cleaned}`
+    );
   }
 
   return cleaned;

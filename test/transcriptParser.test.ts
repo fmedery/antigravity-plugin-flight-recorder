@@ -1049,7 +1049,10 @@ test("parseTranscriptFile triages non-zero exits, attaches the agent's take, and
     assert.equal(tsc.isError, true);
     assert.equal(tsc.errorTriage?.kind, "typescript");
     assert.equal(tsc.errorTriage?.headline, "TypeScript TS2304: Cannot find name 'feature'.");
-    assert.equal(tsc.errorTriage?.searchQuery, "TypeScript TS2304 Cannot find name");
+    assert.equal(
+      tsc.errorTriage?.searchQuery,
+      "TypeScript error TS2304: Cannot find name 'feature'."
+    );
     assert.equal(tsc.agentTake, "I forgot to export the helper; fixing that now.");
     assert.match(tsc.errorPreview ?? "", /TS2304/);
   } finally {

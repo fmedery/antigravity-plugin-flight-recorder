@@ -1172,7 +1172,7 @@ test("explainToolError, buildErrorSearchQuery, buildGoogleSearchUrl, and buildSt
     toolName: "write_file",
     includeAntigravityContext: true
   });
-  assert.ok(cleanedPlanQuery.startsWith("Antigravity "));
+  assert.ok(cleanedPlanQuery.startsWith("Google Antigravity "));
   assert.equal(/Encountered error in step execution/i.test(cleanedPlanQuery), false);
   assert.equal(cleanedPlanQuery.endsWith("call e"), false);
   assert.equal(cleanedPlanQuery.includes("..."), false);

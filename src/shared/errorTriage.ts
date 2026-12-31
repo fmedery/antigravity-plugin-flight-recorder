@@ -32,6 +32,9 @@ export interface ToolErrorExplanation {
   isAntigravityInternal?: boolean;
 }
 
+const SANDBOX_EXPLANATION =
+  "The command hit a Google Antigravity terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.";
+
 export function explainToolError(
   errorText: string,
   _toolName?: string
@@ -62,8 +65,7 @@ export function explainToolError(
   ) {
     return {
       title: "Blocked by sandbox",
-      explanation:
-        "The command hit a terminal sandbox filesystem or network boundary. Retry with BypassSandbox or adjust sandbox permissions if the access is intended.",
+      explanation: SANDBOX_EXPLANATION,
       isAntigravityInternal: true
     };
   }
@@ -180,10 +182,107 @@ export function normalizeForSearch(message: string): string {
     .trim();
 }
 
+const MAX_SEARCH_QUERY_CHARS = 420;
+
+function clipSearchQuery(text: string, max = MAX_SEARCH_QUERY_CHARS): string {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (t.length <= max) return t;
+  const sliced = t.slice(0, max);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > max * 0.5 ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+
+/**
+ * Scrubs secrets, session UUIDs, and private local home/temp paths while
+ * preserving the full verbatim error text (quotes, identifiers, flags,
+ * `.git/...` or `node_modules/...` subpaths, and punctuation) so web search
+ * engines match the exact error message.
+ */
+export function sanitizeErrorForSearch(message: string): string {
+  const raw = (message || "").trim();
+  const wasTruncated = /(?:\.{3}|…)$/.test(raw);
+  let cleaned = redactSecrets(raw)
+    .replace(/\[REDACTED\]+\]*/g, " ")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, " ")
+    .replace(
+      /(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]*?((?:\.git|node_modules)\/[^\s"'`<>:;,)]+)/g,
+      "$1"
+    )
+    .replace(
+      /\b[A-Za-z]:\\[^\s"'`<>:;,)]*?((?:\.git|node_modules)\\[^\s"'`<>:;,)]+)/g,
+      "$1"
+    )
+    .replace(/(?:\/Users\/|\/home\/|\/private\/|\/var\/|\/tmp\/)[^\s"'`<>:;,)]+/g, " ")
+    .replace(/\b[A-Za-z]:\\[^\s"'`<>:;,)]+/g, " ")
+    .replace(/(['"`])\s*\1/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (wasTruncated) {
+    cleaned = cleaned.replace(/(?:\.{3}|…)+$/, "").trim();
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    if (words.length >= 5) {
+      words.pop();
+      cleaned = words.join(" ");
+    }
+  }
+
+  return clipSearchQuery(cleaned, MAX_SEARCH_QUERY_CHARS);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function buildQuery(prefix: string, message: string): string | null {
-  const body = normalizeForSearch(message);
+  const body = sanitizeErrorForSearch(message);
   if (body.split(" ").filter((w) => /[a-z]{2,}/i.test(w)).length < 2) return null;
-  return clip(`${prefix} ${body}`.trim(), 120).replace(/…$/, "");
+  const p = prefix.trim();
+  const skipPrefix =
+    !p ||
+    (!/\s/.test(p) && new RegExp(`\\b${escapeRegExp(p)}\\b`, "i").test(body)) ||
+    new RegExp(`^${escapeRegExp(p)}\\b`, "i").test(body);
+  const combined = skipPrefix ? body : `${p} ${body}`;
+  return clipSearchQuery(combined, MAX_SEARCH_QUERY_CHARS);
+}
+
+const ANTIGRAVITY_SEARCH_PREFIX = "Google Antigravity";
+
+/**
+ * Prefixes an error search query with "Google Antigravity" (and an optional
+ * subsystem tag such as "sandbox", "MCP", or "pre-tool hook") without
+ * duplicating terms already present in the query.
+ */
+export function withAntigravitySearchContext(
+  query: string | null,
+  subContext?: "sandbox" | "MCP" | "pre-tool hook"
+): string | null {
+  if (!query) return null;
+  let cleaned = query.trim();
+  if (!cleaned) return null;
+
+  if (/^antigravity\b/i.test(cleaned)) {
+    cleaned = cleaned.replace(/^antigravity\s*/i, "").trim();
+  }
+
+  const hasGoogleAntigravity = /\bgoogle\s+antigravity\b/i.test(cleaned);
+  const parts: string[] = [];
+  if (!hasGoogleAntigravity) {
+    parts.push(ANTIGRAVITY_SEARCH_PREFIX);
+  }
+  if (subContext) {
+    const subPattern =
+      subContext === "sandbox"
+        ? /\bsandbox\b/i
+        : subContext === "MCP"
+          ? /\bmcp\b/i
+          : /\bpre-tool\s+hook\b/i;
+    if (!subPattern.test(cleaned)) {
+      parts.push(subContext);
+    }
+  }
+  if (parts.length === 0) return clipSearchQuery(cleaned, MAX_SEARCH_QUERY_CHARS);
+  return clipSearchQuery(`${parts.join(" ")} ${cleaned}`, MAX_SEARCH_QUERY_CHARS);
 }
 
 /** Looks like a recognizable, web-searchable error signature (error code or error class). */
@@ -192,6 +291,16 @@ function looksSearchable(line: string): boolean {
     /\b(?:E[A-Z]{3,}[A-Z0-9_]*|ERR_[A-Z0-9_]+|[A-Z]{2,5}-?\d{3,5}|[A-Z][a-zA-Z]+(?:Error|Exception))\b/.test(
       line
     ) || /^(?:fatal|panic|error):/i.test(line)
+  );
+}
+
+/** Broader searchability check for MCP, plugin, and Antigravity tool errors. */
+function looksSearchableToolError(text: string): boolean {
+  return (
+    looksSearchable(text) ||
+    /\b(?:401|403|404|408|409|422|429|500|502|503|504|unauthorized|unauthenticated|forbidden|rate limit|quota exceeded|resource_exhausted|token expired|invalid[_\s]+(?:grant|token|api[_\s]*key)|transport closed|connection refused|timed out|timeout|permission denied|operation not permitted)\b/i.test(
+      text
+    )
   );
 }
 
@@ -322,6 +431,14 @@ export function parseCommandResult(body: string): { exitCode: number | null; out
   return { exitCode: Number(m[1]), output };
 }
 
+/** True when a run_command result preamble reports Antigravity sandbox errors. */
+export function hasCommandSandboxNotice(body: string): boolean {
+  const text = (body || "").replace(/\r\n?/g, "\n");
+  const idx = text.search(/Command output:\s*\n?/);
+  const preamble = idx >= 0 ? text.slice(0, idx) : text;
+  return /\bsandbox errors?\b|\bbypasssandbox\b/i.test(preamble);
+}
+
 // ---------------------------------------------------------------------------
 // Output signal extractors
 // ---------------------------------------------------------------------------
@@ -350,7 +467,7 @@ function extractTypeScript(output: string): Extracted | null {
     detail: h.loc ? clip(h.loc, 160) : null,
     explanation:
       "The TypeScript compiler found type errors, so the build or test run stopped before running anything.",
-    searchQuery: buildQuery(`TypeScript ${h.code}`, h.msg)
+    searchQuery: buildQuery("TypeScript", `error ${h.code}: ${h.msg}`)
   };
 }
 
@@ -363,22 +480,27 @@ function extractEslint(output: string): Extracted | null {
     headline: `ESLint ${m[2]}: ${clip(m[1], 120)}`,
     detail: total ? `${total[1]} problem(s) reported` : null,
     explanation: "The linter reported rule violations and exited with a failure code.",
-    searchQuery: `eslint ${m[2]}`
+    searchQuery: buildQuery(`eslint ${m[2]}`, m[1]) ?? `eslint ${m[2]}`
   };
 }
 
 function extractNpm(output: string): Extracted | null {
   const code = output.match(/npm (?:ERR!|error) code (\S+)/);
   if (!code) return null;
-  const msg = lines(output)
-    .map((l) => l.match(/^npm (?:ERR!|error) (?!code\b)(.+)$/)?.[1]?.trim())
-    .find((l): l is string => Boolean(l && /[a-z]{3,}/i.test(l)));
+  const errLines = lines(output)
+    .map((l) => l.match(/^npm (?:ERR!|error)\s+(.+)$/)?.[1]?.trim())
+    .filter((l): l is string =>
+      Boolean(l && /[a-z]{3,}/i.test(l) && !/^A complete log of this run/i.test(l))
+    );
+  const msg = errLines.find((l) => !/^code\b/i.test(l));
+  const fullNpmMsg = errLines.slice(0, 4).join(" ");
   return {
     kind: "npm",
     headline: `npm error ${code[1]}${msg ? `: ${clip(msg, 120)}` : ""}`,
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`npm ${code[1]}`, msg ?? "") ?? `npm error ${code[1]}`
+    searchQuery:
+      buildQuery("npm ERR!", fullNpmMsg || `code ${code[1]}`) ?? `npm error ${code[1]}`
   };
 }
 
@@ -389,14 +511,13 @@ function extractPython(output: string): Extracted | null {
   );
   const last = all[all.length - 1];
   if (!last) return null;
-  const [cls, ...rest] = last.split(":");
-  const msg = rest.join(":").trim();
+  const [cls] = last.split(":");
   return {
     kind: "python",
     headline: clip(last, 150),
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`python ${cls}`, msg) ?? `python ${cls}`
+    searchQuery: buildQuery("python", last) ?? `python ${cls}`
   };
 }
 
@@ -406,14 +527,13 @@ function extractNode(output: string): Extracted | null {
   );
   if (!m) return null;
   const code = m[2] ?? output.match(/code:\s*'([A-Z0-9_]{4,})'/)?.[1] ?? null;
+  const fullLine = `${m[1]}${code ? ` [${code}]` : ""}: ${m[3]}`;
   return {
     kind: "runtime_error",
-    headline: clip(`${m[1]}${code ? ` [${code}]` : ""}: ${m[3]}`, 150),
+    headline: clip(fullLine, 150),
     detail: null,
     explanation: null,
-    searchQuery: code
-      ? buildQuery(`node ${code}`, m[3]) ?? `node ${code}`
-      : buildQuery(m[1], m[3])
+    searchQuery: buildQuery("node", fullLine) ?? (code ? `node ${code}` : null)
   };
 }
 
@@ -425,7 +545,7 @@ function extractGit(output: string): Extracted | null {
     headline: `git ${m[1]}: ${clip(m[2], 130)}`,
     detail: null,
     explanation: null,
-    searchQuery: buildQuery(`git ${m[1]}`, m[2])
+    searchQuery: buildQuery("", `git ${m[1]}: ${m[2]}`)
   };
 }
 
@@ -536,11 +656,26 @@ function expected(kind: string, headline: string, explanation: string, detail: s
   return { verdict: "expected", kind, headline, detail, explanation, searchQuery: null };
 }
 
+const SANDBOX_OUTPUT_SIGNAL =
+  /\bsandbox(?:-exec)?\b|operation not permitted|\beperm\b|read-only file system|\berofs\b|\bbypasssandbox\b|network access.*disabled/i;
+const PERMISSION_OUTPUT_SIGNAL = /\b(?:permission denied|eacces)\b/i;
+const SANDBOX_RELATED_FAILURE_SIGNAL =
+  /\b(?:permission denied|eacces|enotfound|eai_again|econnrefused|enetunreach|ehostunreach|could not resolve host|could not connect|unable to access|network is unreachable|temporary failure in name resolution|failed to connect|unable to create|cannot create|cannot open|access denied|forbidden)\b/i;
+const ANTIGRAVITY_CLI_NAMES = new Set(["agy", "antigravity", "gemini-api"]);
+
+export interface CommandTriageOptions {
+  /** True when the run_command wrapper noted sandbox restrictions on this call. */
+  hasSandboxNotice?: boolean;
+  /** Full raw tool result body (including any Antigravity sandbox preamble). */
+  rawBody?: string;
+}
+
 /** Triage for a shell command that exited with a non-zero code. Returns null for exit code 0. */
 export function triageCommandFailure(
   commandLine: string,
   exitCode: number,
-  output: string
+  output: string,
+  options?: CommandTriageOptions
 ): ErrorTriage | null {
   if (exitCode === 0) return null;
   const cmd = analyzeCommand(commandLine);
@@ -581,30 +716,81 @@ export function triageCommandFailure(
     }
   }
 
-  // 2. Shell-level / signal exit codes.
-  const shell = SHELL_EXIT[exitCode];
-  if (shell) {
-    const missing = exitCode === 127 ? out.match(/(\S+): (?:command )?not found/)?.[1] : null;
+  const explicitSandboxOutput = SANDBOX_OUTPUT_SIGNAL.test(out);
+  const isCurlNetworkExit = name === "curl" && (exitCode === 6 || exitCode === 7);
+  const isSandboxBlock =
+    explicitSandboxOutput ||
+    (Boolean(options?.hasSandboxNotice) &&
+      (exitCode === 126 || isCurlNetworkExit || SANDBOX_RELATED_FAILURE_SIGNAL.test(out)));
+  const isPermissionBlock =
+    !isSandboxBlock && (exitCode === 126 || PERMISSION_OUTPUT_SIGNAL.test(out));
+  const isAntigravityCli =
+    ANTIGRAVITY_CLI_NAMES.has(name.toLowerCase()) || /\bantigravity\b/i.test(out);
+
+  // When Antigravity's run_command wrapper included a sandbox preamble and the
+  // full error output is concise, sending the full verbatim error message
+  // produces far better web search results than an isolated line.
+  const hasNoticeInBody = Boolean(options?.rawBody && hasCommandSandboxNotice(options.rawBody));
+  const cleanedRawBody = hasNoticeInBody ? sanitizeErrorForSearch(options!.rawBody!) : "";
+  const conciseFullBodyQuery =
+    cleanedRawBody && cleanedRawBody.length <= 390
+      ? buildQuery(name, options!.rawBody!)
+      : null;
+
+  const decorateCommandTriage = (
+    result: ErrorTriage,
+    fallbackSignal?: string
+  ): ErrorTriage => {
+    if (!isSandboxBlock && !isPermissionBlock && !isAntigravityCli) {
+      return result;
+    }
+    const baseQuery =
+      conciseFullBodyQuery ??
+      result.searchQuery ??
+      (fallbackSignal ? buildQuery(name, fallbackSignal) : null) ??
+      buildQuery(name, result.headline);
+    const searchQuery = withAntigravitySearchContext(
+      baseQuery,
+      isSandboxBlock ? "sandbox" : undefined
+    );
     return {
-      verdict: "error",
-      kind: `exit_${exitCode}`,
-      headline: missing ? `Command not found: ${missing}` : `${shell.headline} (${name})`,
-      detail: null,
-      explanation: shell.explanation,
-      searchQuery: null
+      ...result,
+      explanation: isSandboxBlock ? (result.explanation ?? SANDBOX_EXPLANATION) : result.explanation,
+      searchQuery
     };
+  };
+
+  // 2. Shell-level / signal exit codes (skip 126/127 when the shell actually
+  //    printed an explicit sandbox "operation not permitted" denial).
+  const shell = SHELL_EXIT[exitCode];
+  const shellIsActuallySandbox =
+    explicitSandboxOutput && (exitCode === 126 || exitCode === 127);
+  if (shell && !shellIsActuallySandbox) {
+    const missing = exitCode === 127 ? out.match(/(\S+): (?:command )?not found/)?.[1] : null;
+    const signalLine = lines(out)[0];
+    return decorateCommandTriage(
+      {
+        verdict: "error",
+        kind: `exit_${exitCode}`,
+        headline: missing ? `Command not found: ${missing}` : `${shell.headline} (${name})`,
+        detail: null,
+        explanation: isSandboxBlock ? SANDBOX_EXPLANATION : shell.explanation,
+        searchQuery: null
+      },
+      signalLine
+    );
   }
 
   // 3. Known tools with recognizable output.
   if (name === "curl" && CURL_EXIT[exitCode]) {
-    return {
+    return decorateCommandTriage({
       verdict: "error",
       kind: "curl",
       headline: `curl: ${CURL_EXIT[exitCode]}`,
       detail: null,
       explanation: null,
       searchQuery: null
-    };
+    });
   }
 
   const extracted =
@@ -618,18 +804,31 @@ export function triageCommandFailure(
     extractGeneric(out, name);
 
   if (extracted) {
-    return { verdict: "error", ...extracted };
+    // Pure code/test failures (TS, ESLint, failing unit tests) shouldn't be
+    // tagged as Antigravity errors unless the output itself hit a sandbox or
+    // permission denial.
+    if (
+      ["typescript", "eslint", "tests_failed"].includes(extracted.kind) &&
+      !explicitSandboxOutput &&
+      !PERMISSION_OUTPUT_SIGNAL.test(out)
+    ) {
+      return { verdict: "error", ...extracted };
+    }
+    return decorateCommandTriage({ verdict: "error", ...extracted });
   }
 
   const tail = lines(out).slice(-2).join(" · ");
-  return {
-    verdict: "error",
-    kind: "command_failed",
-    headline: `${name} exited with code ${exitCode}`,
-    detail: tail ? clip(tail, 200) : null,
-    explanation: null,
-    searchQuery: null
-  };
+  return decorateCommandTriage(
+    {
+      verdict: "error",
+      kind: "command_failed",
+      headline: `${name} exited with code ${exitCode}`,
+      detail: tail ? clip(tail, 200) : null,
+      explanation: null,
+      searchQuery: null
+    },
+    tail || undefined
+  );
 }
 
 function sentenceHead(text: string): { headline: string; rest: string } {
@@ -654,8 +853,17 @@ function mcpErrorText(body: string): string | null {
   }
 }
 
+export interface ToolTriageOptions {
+  /** Resolved MCP server name (e.g. from call_mcp_tool ServerName arg). */
+  mcpServer?: string | null;
+}
+
 /** Triage for a tool call that failed without a shell exit code (status ERROR, MCP isError, denied, …). */
-export function triageToolFailure(toolName: string, body: string): ErrorTriage {
+export function triageToolFailure(
+  toolName: string,
+  body: string,
+  options?: ToolTriageOptions
+): ErrorTriage {
   let text = (mcpErrorText(body) ?? body ?? "").replace(/\s+/g, " ").trim();
   let prev = "";
   while (text !== prev) {
@@ -678,26 +886,63 @@ export function triageToolFailure(toolName: string, body: string): ErrorTriage {
   const body2 = hook ? text.slice(hook[0].length) : text;
   const { headline, rest } = sentenceHead(body2);
 
+  const isMcpTool =
+    Boolean(options?.mcpServer) ||
+    toolName.startsWith("mcp_") ||
+    toolName === "call_mcp_tool" ||
+    toolName === "list_resources" ||
+    toolName === "read_resource";
+  const rawServer =
+    options?.mcpServer ??
+    (toolName.startsWith("mcp_") ? toolName.slice(4).split("_")[0] : "");
+  const mcpServerLabel =
+    rawServer && rawServer.toLowerCase() !== "mcp" ? rawServer.split("_")[0] : "";
+
   if (known?.isAntigravityInternal) {
+    let internalSearchQuery: string | null = null;
+    if (known.title === "Blocked by sandbox") {
+      const toolPrefix = isMcpTool ? mcpServerLabel : toolName;
+      internalSearchQuery = withAntigravitySearchContext(
+        buildQuery(toolPrefix, text) ??
+          (`${toolPrefix} operation not permitted`.trim() || "operation not permitted"),
+        "sandbox"
+      );
+    } else if (known.title === "Blocked by pre-tool hook") {
+      internalSearchQuery = withAntigravitySearchContext(
+        buildQuery("", text) ?? "denied",
+        "pre-tool hook"
+      );
+    } else if (known.title === "Blocked by Plan Mode") {
+      internalSearchQuery = withAntigravitySearchContext(
+        buildQuery("", text) ?? "Plan mode read-only"
+      );
+    }
     return {
       verdict: "error",
       kind: `internal_${known.title.toLowerCase().replace(/[^a-z]+/g, "_").replace(/^_|_$/g, "")}`,
       headline: hook ? `Blocked by hook: ${headline}` : headline,
       detail: rest ? clip(rest, 220) : null,
       explanation: known.explanation,
-      searchQuery: null,
+      searchQuery: internalSearchQuery,
       internal: true
     };
   }
 
-  const prefix = toolName.startsWith("mcp_") ? toolName.replace(/^mcp_/, "").split("_")[0] : toolName;
+  // Simple missing-file probes on built-in filesystem tools don't benefit from web search.
+  const isMissingLocalPath = !isMcpTool && known?.title === "File or path not found";
+  const prefix = isMcpTool ? mcpServerLabel : toolName;
+  const baseQuery =
+    !isMissingLocalPath && looksSearchableToolError(text)
+      ? buildQuery(prefix, text)
+      : null;
+
   return {
     verdict: "error",
     kind: "tool_error",
     headline,
     detail: rest ? clip(rest, 220) : null,
     explanation: known?.explanation ?? null,
-    searchQuery: looksSearchable(text) ? buildQuery(prefix, headline) : null
+    searchQuery: withAntigravitySearchContext(baseQuery, isMcpTool ? "MCP" : undefined)
   };
 }
 

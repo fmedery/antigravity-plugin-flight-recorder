@@ -8,6 +8,7 @@ import {
 import { sanitizePreviewText } from "../shared/redact.js";
 import {
   applyAgentTake,
+  hasCommandSandboxNotice,
   parseCommandResult,
   triageCommandFailure,
   triageToolFailure,
@@ -995,21 +996,27 @@ export async function parseTranscriptFile(
         raw.status,
         body
       );
+      const classified = classifyTool(pending.toolName, pending.args, body);
+      recordSwarmToolSignals(pending.toolName, pending.args, classified);
+
       const { exitCode, output: commandOutput } = parseCommandResult(body);
       let errorTriage: ErrorTriage | null = null;
       if (exitCode !== null && exitCode !== 0) {
         const commandLine =
           typeof pending.args.CommandLine === "string" ? pending.args.CommandLine : "";
-        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput);
+        errorTriage = triageCommandFailure(commandLine, exitCode, commandOutput, {
+          hasSandboxNotice: hasCommandSandboxNotice(body),
+          rawBody: body
+        });
       } else if (baseIsError) {
-        errorTriage = triageToolFailure(pending.toolName, body);
+        errorTriage = triageToolFailure(pending.toolName, body, {
+          mcpServer: classified.mcpServer
+        });
       }
       const isError = errorTriage ? errorTriage.verdict === "error" : baseIsError;
       const errorPreview = errorTriage
         ? (basePreview ?? makePreview(body, 500))
         : basePreview;
-      const classified = classifyTool(pending.toolName, pending.args, body);
-      recordSwarmToolSignals(pending.toolName, pending.args, classified);
 
       if (classified.targetPath) candidatePaths.push(classified.targetPath);
       for (const hint of classified.commandPathHints) candidatePaths.push(hint);

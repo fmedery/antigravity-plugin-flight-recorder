@@ -70,7 +70,7 @@ import type { ErrorTriage } from "../shared/errorTriage.js";
 import type { SidebarConversationTitle } from "./conversationTitles.js";
 import { extractUnavailableModelError } from "./transcriptParser.js";
 
-export const ENRICHMENT_SCHEMA_VERSION = "4";
+export const ENRICHMENT_SCHEMA_VERSION = "6";
 
 function parseErrorTriageJson(raw: unknown): ErrorTriage | null {
   if (typeof raw !== "string" || !raw) return null;
