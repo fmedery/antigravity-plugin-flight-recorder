@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-31
+
 ### Added
 
 - **lifecycle:** Track `active`, `archived`, and `deleted` status separately from live `runStatus` for both conversations (`conversations.lifecycle_status`) and projects (`ProjectSummary.lifecycleStatus` / `isPathMissing`), detecting archived chats from live `ConversationService` (`annotations.archived`) and offline `annotations/*.pbtxt` (also mirrored in `scripts/sync-remote.mjs`) and detecting deleted chats/projects fail-open while preserving all historical totals as read-only history.
@@ -352,7 +354,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - Added secret redaction (`src/shared/redact.ts`), ANSI/OSC control-character stripping, POSIX `0700`/`0600` data permissions, ReDoS-safe pricing glob matching, bounded hook ingestion, `SECURITY.md`, and `MIT` `LICENSE`.
 
-[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/fmedery/antigravity-plugin-flight-recorder/compare/v0.14.2...v0.15.0
